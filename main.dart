@@ -747,6 +747,8 @@ class LocalStore {
   static String personalNumber = '';
   static String status = '';
   static String photoPath = '';
+  static String photoName = '';
+  static String photoSyncedPath = '';
   static List contacts = [];
   static List messages = [];
 
@@ -757,6 +759,8 @@ class LocalStore {
     await p.setString('personalNumber', personalNumber);
     await p.setString('status', status);
     await p.setString('photoPath', photoPath);
+    await p.setString('photoName', photoName);
+    await p.setString('photoSyncedPath', photoSyncedPath);
     await p.setString('contacts', jsonEncode(contacts));
     await p.setString('messages', jsonEncode(messages));
   }
@@ -768,6 +772,8 @@ class LocalStore {
     personalNumber = p.getString('personalNumber') ?? '';
     status = p.getString('status') ?? '';
     photoPath = p.getString('photoPath') ?? '';
+    photoName = p.getString('photoName') ?? '';
+    photoSyncedPath = p.getString('photoSyncedPath') ?? '';
     try {
       final c = p.getString('contacts');
       if (c != null && c.isNotEmpty) contacts = jsonDecode(c) as List;
@@ -1706,6 +1712,16 @@ class _Screen3ProfileState extends State<Screen3Profile> {
     LocalStore.status = status;
     if (widget.edit) LocalStore.name = newName;
     await LocalStore.save();
+    if (ProfilePhoto.pending) {
+      final photoOk = await ProfilePhoto.sync();
+      if (!photoOk && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('تم الحفظ لكن تعذر رفع الصورة، سيعاد المحاولة تلقائيا'),
+          ),
+        );
+      }
+    }
     if (!mounted) return;
     setState(() => _loading = false);
     if (widget.edit) {
@@ -1854,6 +1870,79 @@ class _Screen3ProfileState extends State<Screen3Profile> {
   }
 }
 
+// رفع صورتي الشخصية الى الخادم حتى تظهر عند اصدقائي
+class ProfilePhoto {
+  static bool _running = false;
+  static String _lastPath = '';
+  static String _lastName = '';
+
+  static bool get pending =>
+      LocalStore.photoPath.isNotEmpty &&
+      LocalStore.photoPath != LocalStore.photoSyncedPath;
+
+  static Future<bool> sync() async {
+    if (!pending) return true;
+    if (_running) return false;
+    _running = true;
+    try {
+      final path = LocalStore.photoPath;
+      final f = File(path);
+      if (!await f.exists()) return false;
+      String name = _lastName;
+      if (_lastPath != path || name.isEmpty) {
+        name = await ApiClient.uploadImage(f);
+        _lastPath = path;
+        _lastName = name;
+      }
+      await ApiClient.updateRows(
+        'profiles',
+        {'personal_number': 'eq.${LocalStore.personalNumber}'},
+        {'photo_name': name},
+      );
+      LocalStore.photoName = name;
+      LocalStore.photoSyncedPath = path;
+      await LocalStore.save();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _running = false;
+    }
+  }
+}
+
+// صورة شخصية دائرية (صورة الصديق او الرمز الافتراضي)
+class UserAvatar extends StatelessWidget {
+  final String photo;
+  final double radius;
+  final Color bg;
+  const UserAvatar({
+    super.key,
+    this.photo = '',
+    this.radius = 20,
+    this.bg = kRoyal,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (photo.isEmpty) {
+      return CircleAvatar(
+        radius: radius,
+        backgroundColor: bg,
+        child: Icon(Icons.person, color: Colors.white, size: radius * 1.1),
+      );
+    }
+    final d = radius * 2;
+    return ClipOval(
+      child: SizedBox(
+        width: d,
+        height: d,
+        child: RemoteImage(name: photo, width: d, height: d),
+      ),
+    );
+  }
+}
+
 class RemoteImage extends StatefulWidget {
   final String name;
   final double? width;
@@ -1941,6 +2030,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       if (mounted) setState(() {});
     });
     Presence.start();
+    ProfilePhoto.sync();
     _load();
     _timer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (!_inChat && !_busy) _load(silent: true);
@@ -2018,6 +2108,32 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         }
       }
 
+      // صور الاصدقاء (في طلب منفصل حتى لا تتعطل القائمة اذا لم يُشغَّل كود SQL)
+      final photos = <String, String>{};
+      for (final c in _contacts) {
+        final cn = (c['friend_number'] ?? '').toString();
+        final cp = (c['photo'] ?? '').toString();
+        if (cn.isNotEmpty && cp.isNotEmpty) photos[cn] = cp;
+      }
+      if (nums.isNotEmpty) {
+        try {
+          final pr = await ApiClient.getRows('profiles', {
+            'select': 'personal_number,photo_name',
+            'personal_number': 'in.(${nums.join(',')})',
+          });
+          for (final p in pr) {
+            final pn = (p['personal_number'] ?? '').toString();
+            final ph = (p['photo_name'] ?? '').toString();
+            if (pn.isEmpty) continue;
+            if (ph.isEmpty) {
+              photos.remove(pn);
+            } else {
+              photos[pn] = ph;
+            }
+          }
+        } catch (_) {}
+      }
+
       final merged = [];
       for (final n in nums) {
         final p = profMap[n];
@@ -2026,6 +2142,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
           'friend_number': n,
           'is_online': presenceOnline(p),
           'status': (p?['status'] ?? '').toString(),
+          'photo': photos[n] ?? '',
           'unread': counts[n] ?? 0,
         });
       }
@@ -2360,10 +2477,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                     gradient: kGoldGradient,
                     shape: BoxShape.circle,
                   ),
-                  child: const CircleAvatar(
-                    backgroundColor: kRoyal,
-                    child: Icon(Icons.person, color: Colors.white),
-                  ),
+                  child: UserAvatar(photo: (f['photo'] ?? '').toString()),
                 ),
                 Positioned(bottom: 0, left: 0, child: _presenceDot(online)),
               ],
@@ -2398,6 +2512,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                     friendName: name,
                     friendNumber: num,
                     isOnline: online,
+                    friendPhoto: (f['photo'] ?? '').toString(),
                   ),
                 ),
               );
@@ -2436,6 +2551,55 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     }
     return const Icon(Icons.chat_bubble_outline, color: kRoyal);
   }
+
+  Widget _settingsMenu() => PopupMenuButton<int>(
+        tooltip: 'الاعدادات',
+        icon: const Icon(Icons.settings, color: kGold, size: 22),
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: kGold.withOpacity(0.6)),
+        ),
+        onSelected: (v) async {
+          if (v == 1) {
+            await Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const Screen3Profile(edit: true),
+              ),
+            );
+            if (mounted) setState(() {});
+            _load(silent: true);
+          } else {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const NotesScreen()),
+            );
+          }
+        },
+        itemBuilder: (c) => const [
+          PopupMenuItem<int>(
+            value: 1,
+            child: Row(
+              children: [
+                Icon(Icons.person, color: kRoyal, size: 20),
+                SizedBox(width: 10),
+                Text('تعديل الملف الشخصي'),
+              ],
+            ),
+          ),
+          PopupMenuItem<int>(
+            value: 2,
+            child: Row(
+              children: [
+                Icon(Icons.edit_note, color: kRoyal, size: 22),
+                SizedBox(width: 10),
+                Text('ملاحظات'),
+              ],
+            ),
+          ),
+        ],
+      );
 
   Widget _groupsList() {
     if (_groups.isEmpty) {
@@ -2509,6 +2673,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         ),
         actions: [
           IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+          _settingsMenu(),
         ],
         bottom: TabBar(
           controller: _tab,
@@ -2933,6 +3098,7 @@ class Screen5Chat extends StatefulWidget {
   final String friendNumber;
   final bool isOnline;
   final int? groupId;
+  final String friendPhoto;
 
   const Screen5Chat({
     super.key,
@@ -2940,6 +3106,7 @@ class Screen5Chat extends StatefulWidget {
     this.friendNumber = '',
     this.isOnline = false,
     this.groupId,
+    this.friendPhoto = '',
   });
 
   @override
@@ -3262,54 +3429,6 @@ class _Screen5ChatState extends State<Screen5Chat> {
     await _load();
   }
 
-  Widget _settingsMenu() => PopupMenuButton<int>(
-        tooltip: 'الاعدادات',
-        icon: const Icon(Icons.settings, color: kGold, size: 22),
-        color: Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: kGold.withOpacity(0.6)),
-        ),
-        onSelected: (v) async {
-          if (v == 1) {
-            await Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => const Screen3Profile(edit: true),
-              ),
-            );
-            if (mounted) setState(() {});
-          } else {
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const NotesScreen()),
-            );
-          }
-        },
-        itemBuilder: (c) => const [
-          PopupMenuItem<int>(
-            value: 1,
-            child: Row(
-              children: [
-                Icon(Icons.person, color: kRoyal, size: 20),
-                SizedBox(width: 10),
-                Text('تعديل الملف الشخصي'),
-              ],
-            ),
-          ),
-          PopupMenuItem<int>(
-            value: 2,
-            child: Row(
-              children: [
-                Icon(Icons.edit_note, color: kRoyal, size: 22),
-                SizedBox(width: 10),
-                Text('ملاحظات'),
-              ],
-            ),
-          ),
-        ],
-      );
-
   // حذف الرسالة من جهة المرسل فقط
   Future<void> _deleteMine(Map m) async {
     final id = m['id'];
@@ -3512,13 +3631,23 @@ class _Screen5ChatState extends State<Screen5Chat> {
         ),
         actions: [
           IconButton(icon: const Icon(Icons.people), onPressed: _showMembers),
-          _settingsMenu(),
         ],
       );
     }
     return iqAppBar(
       center: false,
-      title: Column(
+      title: Row(children: [
+        Container(
+          padding: const EdgeInsets.all(2),
+          decoration: const BoxDecoration(
+            gradient: kGoldGradient,
+            shape: BoxShape.circle,
+          ),
+          child: UserAvatar(photo: widget.friendPhoto, radius: 17),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
@@ -3550,7 +3679,8 @@ class _Screen5ChatState extends State<Screen5Chat> {
           ),
         ],
       ),
-      actions: [_settingsMenu()],
+        ),
+      ]),
     );
   }
 
