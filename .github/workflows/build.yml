@@ -20,7 +20,7 @@ jobs:
       - name: Backup root files
         run: |
           mkdir -p /tmp/backup
-          cp main.dart pubspec.yaml /tmp/backup/
+          cp main.dart pubspec.yaml google-services.json /tmp/backup/
           cp icon.png iraq_map.png ishtar_gate.jfif /tmp/backup/
 
       - name: Create Flutter structure
@@ -37,12 +37,24 @@ jobs:
         run: |
           sed -i 's/android:label="[^"]*"/android:label="شلونكم چات - IQ"/' android/app/src/main/AndroidManifest.xml
 
-      - name: Add permissions (internet and vibrate)
+      - name: Add permissions (internet, vibrate, notifications)
         run: |
           M=android/app/src/main/AndroidManifest.xml
           grep -q "android.permission.INTERNET" $M || sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' $M
           grep -q "android.permission.VIBRATE" $M || sed -i 's|<application|<uses-permission android:name="android.permission.VIBRATE"/>\n    <application|' $M
+          grep -q "android.permission.POST_NOTIFICATIONS" $M || sed -i 's|<application|<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application|' $M
           grep -n "uses-permission" $M
+
+      - name: Add Firebase (google-services)
+        run: |
+          cp /tmp/backup/google-services.json android/app/google-services.json
+          S=android/settings.gradle.kts
+          A=android/app/build.gradle.kts
+          grep -q "com.google.gms.google-services" $S || sed -i '/id("org.jetbrains.kotlin.android")/a\    id("com.google.gms.google-services") version "4.4.2" apply false' $S
+          grep -q "com.google.gms.google-services" $A || sed -i '/id("dev.flutter.flutter-gradle-plugin")/a\    id("com.google.gms.google-services")' $A
+          grep -n "google-services" $S $A
+          grep -q "com.google.gms.google-services" $S
+          grep -q "com.google.gms.google-services" $A
 
       - name: Fix NDK
         run: |
