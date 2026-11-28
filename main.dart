@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -387,6 +389,58 @@ const int kOfflineAfterSeconds = 20;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const ShlonkumApp());
+}
+
+// ===================== الاشعارات (Firebase) =====================
+@pragma('vm:entry-point')
+Future<void> iqBackgroundHandler(RemoteMessage message) async {
+  try {
+    await Firebase.initializeApp();
+  } catch (_) {}
+}
+
+class Push {
+  static bool _ready = false;
+  static bool _starting = false;
+  static String lastError = '';
+
+  // يهيئ Firebase ويطلب صلاحية الاشعارات ويسجل رمز هذا الجهاز على الخادم
+  static Future<void> init() async {
+    if (_ready || _starting) return;
+    _starting = true;
+    try {
+      await Firebase.initializeApp();
+      FirebaseMessaging.onBackgroundMessage(iqBackgroundHandler);
+      final fm = FirebaseMessaging.instance;
+      await fm.requestPermission(alert: true, badge: true, sound: true);
+      await _register(await fm.getToken());
+      fm.onTokenRefresh.listen(_register);
+      _ready = true;
+    } catch (e) {
+      lastError = '$e';
+    }
+    _starting = false;
+  }
+
+  static Future<void> _register(String? token) async {
+    if (token == null || token.isEmpty) return;
+    final me = LocalStore.personalNumber;
+    if (me.isEmpty) return;
+    try {
+      await ApiClient.insertRow('devices', {
+        'token': token,
+        'personal_number': me,
+      });
+    } catch (_) {
+      try {
+        await ApiClient.updateRows(
+          'devices',
+          {'token': 'eq.$token'},
+          {'personal_number': me},
+        );
+      } catch (_) {}
+    }
+  }
 }
 
 class ApiClient {
@@ -2031,6 +2085,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     });
     Presence.start();
     ProfilePhoto.sync();
+    Push.init();
     _load();
     _timer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (!_inChat && !_busy) _load(silent: true);
