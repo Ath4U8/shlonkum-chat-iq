@@ -927,7 +927,6 @@ class LocalStore {
 }
 
 class GroupSeen {
-  class GroupSeen {
   static Map<String, int> _m = {};
   static bool _loaded = false;
 
