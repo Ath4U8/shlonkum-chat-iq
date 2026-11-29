@@ -943,7 +943,7 @@ class GroupSeen {
     _loaded = true;
   }
 
-  static Future> all() async {
+  static Future<Map<String, int>> all() async {
     await _ensure();
     return Map<String, int>.from(_m);
   }
