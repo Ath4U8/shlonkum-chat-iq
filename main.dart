@@ -3925,7 +3925,7 @@ class _Screen5ChatState extends State<Screen5Chat> {
   }
 }
 
-// ===================== الالعاب =====================
+// ===================== الالعاب (3D عالية الجرافيك) =====================
 final Random _gRng = Random();
 
 class GameStore {
@@ -3940,168 +3940,132 @@ class GameStore {
   }
 }
 
-// شارة للشاشات الفاتحة
-Widget gameChip(String text, {Color color = kRoyal}) => Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withOpacity(0.5)),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontWeight: FontWeight.bold,
-          color: color,
-          fontSize: 14,
-        ),
-      ),
-    );
-
-// شارة للشاشات الداكنة
-Widget gChip(String text, {Color color = kGoldLight}) => Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withOpacity(0.7)),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontWeight: FontWeight.bold,
-          color: color,
-          fontSize: 14,
-        ),
-      ),
-    );
-
-// خلفية الالعاب: ازرق ملكي داكن مع نمط هندسي
-class GameScaffold extends StatelessWidget {
-  final String title;
-  final Widget body;
-  const GameScaffold({super.key, required this.title, required this.body});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: kNight,
-      appBar: iqAppBar(title: Text(title)),
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [kNight, Color(0xFF12307F)],
-                ),
-              ),
-            ),
-          ),
-          const GeoPattern(color: Color(0x14FFFFFF), cell: 54),
-          body,
-        ],
-      ),
-    );
-  }
-}
-
 class GamesTab extends StatelessWidget {
   const GamesTab({super.key});
 
   Widget _card(
     BuildContext context, {
+    required String badge,
     required String emoji,
     required String title,
     required String sub,
     required List<Color> colors,
-    required String bestKey,
-    required String Function(int) bestLabel,
     required Widget screen,
   }) {
-    return GestureDetector(
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => screen),
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        gradient: kGoldGradient,
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x330A1B52),
+            blurRadius: 14,
+            offset: Offset(0, 7),
+          ),
+        ],
       ),
+      padding: const EdgeInsets.all(1.8),
       child: Container(
-        padding: const EdgeInsets.all(2),
         decoration: BoxDecoration(
-          gradient: kGoldGradient,
-          borderRadius: BorderRadius.circular(22),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x40000000),
-              blurRadius: 12,
-              offset: Offset(0, 6),
-            ),
-          ],
+          gradient: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.white, Color(0xFFF6F2E6)],
+          ),
+          borderRadius: BorderRadius.circular(20.5),
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(20),
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topRight,
-                      end: Alignment.bottomLeft,
-                      colors: colors,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20.5),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => screen),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Align(
+                    alignment: Alignment.topRight,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.first.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: colors.first.withOpacity(0.35),
+                        ),
+                      ),
+                      child: Text(
+                        badge,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: colors.first,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-              const GeoPattern(color: Color(0x22FFFFFF), cell: 40),
-              Padding(
-                padding: const EdgeInsets.all(10),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 74,
-                      height: 74,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.white.withOpacity(0.16),
-                        border: Border.all(color: kGoldLight, width: 2),
-                        boxShadow: [
-                          BoxShadow(
-                            color: kGoldLight.withOpacity(0.35),
-                            blurRadius: 14,
-                          ),
+                  Container(
+                    width: 72,
+                    height: 72,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(
+                        center: const Alignment(-0.32, -0.35),
+                        radius: 0.92,
+                        colors: [
+                          Color.lerp(colors.last, Colors.white, 0.35)!,
+                          colors.last,
+                          colors.first,
                         ],
                       ),
-                      child: Text(emoji, style: const TextStyle(fontSize: 38)),
+                      border: Border.all(color: kGoldLight, width: 2.2),
+                      boxShadow: [
+                        BoxShadow(
+                          color: colors.first.withOpacity(0.42),
+                          blurRadius: 12,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 10),
-                    Text(
-                      title,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
+                    alignment: Alignment.center,
+                    child: Text(emoji, style: const TextStyle(fontSize: 34)),
+                  ),
+                  Column(
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.bold,
+                          color: kNight,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      sub,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 12, color: Colors.white70),
-                    ),
-                    const SizedBox(height: 8),
-                    FutureBuilder<int>(
-                      future: GameStore.getInt(bestKey),
-                      builder: (c, s) => gChip(bestLabel(s.data ?? 0)),
-                    ),
-                  ],
-                ),
+                      const SizedBox(height: 3),
+                      Text(
+                        sub,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: Colors.black54,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -4111,50 +4075,46 @@ class GamesTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GridView.count(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(16),
       crossAxisCount: 2,
-      mainAxisSpacing: 14,
-      crossAxisSpacing: 14,
-      childAspectRatio: 0.8,
+      mainAxisSpacing: 16,
+      crossAxisSpacing: 16,
+      childAspectRatio: 0.88,
       children: [
         _card(
           context,
+          badge: 'تحدي 3D',
           emoji: '🧠',
           title: 'بنك المعلومات',
           sub: '10 أسئلة ووقت محدود',
-          colors: const [Color(0xFF6A1B9A), Color(0xFF283593)],
-          bestKey: 'trivia_best',
-          bestLabel: (v) => 'أعلى نتيجة: $v',
+          colors: const [kNight, kRoyal],
           screen: const TriviaScreen(),
         ),
         _card(
           context,
-          emoji: '❌⭕',
+          badge: 'ذكاء 3D',
+          emoji: '⚔️',
           title: 'X - O',
-          sub: 'تحدَّ الحاسوب',
-          colors: const [Color(0xFF00897B), Color(0xFF1B3A8F)],
-          bestKey: 'xo_wins',
-          bestLabel: (v) => 'انتصاراتك: $v',
+          sub: 'ضد الحاسوب',
+          colors: const [Color(0xFF006B68), kTurquoise],
           screen: const TicTacToeScreen(),
         ),
         _card(
           context,
+          badge: 'ألغاز 3D',
           emoji: '🧪',
           title: 'فرز المياه',
           sub: 'مراحل متدرجة',
-          colors: const [Color(0xFF0288D1), Color(0xFF1A237E)],
-          bestKey: 'water_level',
-          bestLabel: (v) => 'المرحلة ${v < 1 ? 1 : v}',
+          colors: const [Color(0xFF0D47A1), Color(0xFF26C6DA)],
           screen: const WaterSortScreen(),
         ),
         _card(
           context,
+          badge: 'تراثي 3D',
           emoji: '💍',
           title: 'محيبس',
           sub: 'خمّن واخفِ الخاتم',
-          colors: const [Color(0xFFB9852C), Color(0xFF5D3A12)],
-          bestKey: 'mehibes_best',
-          bestLabel: (v) => 'أفضل نتيجة: $v',
+          colors: const [kGoldDeep, kGold],
           screen: const MehibesScreen(),
         ),
       ],
@@ -4162,7 +4122,444 @@ class GamesTab extends StatelessWidget {
   }
 }
 
-// ---------------------- بنك المعلومات ----------------------
+Widget gameChip(String text, {Color color = kRoyal}) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Colors.white, color.withOpacity(0.12)],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withOpacity(0.55), width: 1.3),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x180A1B52),
+            blurRadius: 6,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontWeight: FontWeight.bold,
+          color: color,
+          fontSize: 13.5,
+        ),
+      ),
+    );
+
+class Orb3D extends StatelessWidget {
+  final String emoji;
+  final Color c1;
+  final Color c2;
+  final double size;
+  const Orb3D({
+    super.key,
+    required this.emoji,
+    this.c1 = kNight,
+    this.c2 = kRoyal,
+    this.size = 84,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          center: const Alignment(-0.32, -0.35),
+          radius: 0.92,
+          colors: [
+            Color.lerp(c2, Colors.white, 0.35)!,
+            c2,
+            c1,
+          ],
+        ),
+        border: Border.all(color: kGoldLight, width: 2.4),
+        boxShadow: [
+          BoxShadow(
+            color: c1.withOpacity(0.45),
+            blurRadius: 16,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      alignment: Alignment.center,
+      child: Text(emoji, style: TextStyle(fontSize: size * 0.48)),
+    );
+  }
+}
+
+// ---------------------- الرسامات ثلاثية الأبعاد ----------------------
+
+class Piece3DPainter extends CustomPainter {
+  final String mark; // 'X' أو 'O'
+  final bool highlight;
+  final double pop;
+
+  Piece3DPainter({
+    required this.mark,
+    this.highlight = false,
+    this.pop = 1.0,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (mark.isEmpty) return;
+    final s = size.shortestSide;
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final scale = 0.72 + 0.28 * pop;
+
+    canvas.save();
+    canvas.translate(cx, cy);
+    canvas.scale(scale);
+    canvas.translate(-cx, -cy);
+
+    final shadowPaint = Paint()
+      ..color = const Color(0x3A0A1B52)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
+
+    final baseColor = mark == 'X' ? kRoyal : kTurquoise;
+    final lightColor =
+        mark == 'X' ? const Color(0xFF5A88F5) : const Color(0xFF5BF5DE);
+    final darkColor = mark == 'X' ? kNight : const Color(0xFF006B68);
+
+    if (mark == 'X') {
+      final stroke = s * 0.16;
+      final pad = s * 0.23;
+
+      canvas.save();
+      canvas.translate(0, s * 0.068);
+      final sh = Paint()
+        ..color = shadowPaint.color
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = shadowPaint.maskFilter;
+      canvas.drawLine(Offset(pad, pad), Offset(s - pad, s - pad), sh);
+      canvas.drawLine(Offset(s - pad, pad), Offset(pad, s - pad), sh);
+      canvas.restore();
+
+      canvas.save();
+      canvas.translate(0, s * 0.036);
+      final depth = Paint()
+        ..color = darkColor
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(Offset(pad, pad), Offset(s - pad, s - pad), depth);
+      canvas.drawLine(Offset(s - pad, pad), Offset(pad, s - pad), depth);
+      canvas.restore();
+
+      final rect = Offset.zero & size;
+      final face = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [lightColor, baseColor],
+        ).createShader(rect)
+        ..strokeWidth = stroke
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(Offset(pad, pad), Offset(s - pad, s - pad), face);
+      canvas.drawLine(Offset(s - pad, pad), Offset(pad, s - pad), face);
+
+      final spec = Paint()
+        ..color = Colors.white.withOpacity(0.58)
+        ..strokeWidth = stroke * 0.24
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(
+        Offset(pad + 2, pad - 1),
+        Offset(s - pad - 4, s - pad - 5),
+        spec,
+      );
+    } else {
+      final radius = s * 0.29;
+      final stroke = s * 0.15;
+      final center = Offset(cx, cy);
+
+      canvas.drawCircle(
+        center.translate(0, s * 0.068),
+        radius,
+        Paint()
+          ..color = shadowPaint.color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke
+          ..maskFilter = shadowPaint.maskFilter,
+      );
+
+      canvas.drawCircle(
+        center.translate(0, s * 0.036),
+        radius,
+        Paint()
+          ..color = darkColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke,
+      );
+
+      final rect = Rect.fromCircle(center: center, radius: radius);
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..shader = SweepGradient(
+            colors: [lightColor, baseColor, darkColor, lightColor],
+          ).createShader(rect)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke,
+      );
+
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius - stroke * 0.15),
+        -2.5,
+        1.1,
+        false,
+        Paint()
+          ..color = Colors.white.withOpacity(0.68)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke * 0.25
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+
+    if (highlight) {
+      canvas.drawCircle(
+        Offset(cx, cy),
+        s * 0.43,
+        Paint()
+          ..color = kGold.withOpacity(0.35)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.5,
+      );
+    }
+
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant Piece3DPainter old) =>
+      old.mark != mark || old.highlight != highlight || old.pop != pop;
+}
+
+class Piece3DWidget extends StatefulWidget {
+  final String mark;
+  final bool highlight;
+  const Piece3DWidget({
+    super.key,
+    required this.mark,
+    this.highlight = false,
+  });
+
+  @override
+  State<Piece3DWidget> createState() => _Piece3DWidgetState();
+}
+
+class _Piece3DWidgetState extends State<Piece3DWidget>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 280),
+  )..forward();
+
+  @override
+  void didUpdateWidget(covariant Piece3DWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mark != widget.mark && widget.mark.isNotEmpty) {
+      _c.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (_, __) => CustomPaint(
+        painter: Piece3DPainter(
+          mark: widget.mark,
+          highlight: widget.highlight,
+          pop: Curves.easeOutBack.transform(_c.value.clamp(0.0, 1.0)),
+        ),
+      ),
+    );
+  }
+}
+
+class Tube3DPainter extends CustomPainter {
+  final List<int> layers;
+  final List<Color> palette;
+  final bool selected;
+
+  Tube3DPainter({
+    required this.layers,
+    required this.palette,
+    required this.selected,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(w * 0.5, h - 2),
+        width: w * 0.9,
+        height: 11,
+      ),
+      Paint()
+        ..color = const Color(0x380A1B52)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+    );
+
+    final tubeRect = RRect.fromRectAndCorners(
+      Rect.fromLTWH(4, 8, w - 8, h - 14),
+      topLeft: const Radius.circular(9),
+      topRight: const Radius.circular(9),
+      bottomLeft: Radius.circular(w * 0.42),
+      bottomRight: Radius.circular(w * 0.42),
+    );
+
+    canvas.drawRRect(
+      tubeRect,
+      Paint()
+        ..shader = LinearGradient(
+          colors: [
+            Colors.white.withOpacity(0.88),
+            const Color(0xFFDCE7FF).withOpacity(0.45),
+            Colors.white.withOpacity(0.78),
+          ],
+        ).createShader(tubeRect.outerRect),
+    );
+
+    const cap = 4;
+    final usableH = h - 26;
+    final slotH = usableH / cap;
+
+    canvas.save();
+    canvas.clipRRect(
+      RRect.fromRectAndCorners(
+        Rect.fromLTWH(7, 12, w - 14, h - 20),
+        topLeft: const Radius.circular(6),
+        topRight: const Radius.circular(6),
+        bottomLeft: Radius.circular(w * 0.36),
+        bottomRight: Radius.circular(w * 0.36),
+      ),
+    );
+
+    for (int idx = 0; idx < layers.length; idx++) {
+      final c = palette[layers[idx] % palette.length];
+      final top = (h - 11) - (idx + 1) * slotH;
+      final r = Rect.fromLTWH(6, top + 1, w - 12, slotH - 2);
+
+      canvas.drawRect(
+        r,
+        Paint()
+          ..shader = LinearGradient(
+            colors: [
+              c.withOpacity(0.95),
+              Colors.white.withOpacity(0.34),
+              c,
+            ],
+            stops: const [0.0, 0.34, 1.0],
+          ).createShader(r),
+      );
+
+      canvas.drawOval(
+        Rect.fromLTWH(7, top - 2, w - 14, 7),
+        Paint()..color = Colors.white.withOpacity(0.38),
+      );
+    }
+    canvas.restore();
+
+    // لمعة زجاجية عمودية
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.18, 14, w * 0.11, h - 30),
+        const Radius.circular(8),
+      ),
+      Paint()..color = Colors.white.withOpacity(0.45),
+    );
+
+    // فوهة الأنبوب العلوية
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(2, 5, w - 4, 6),
+        const Radius.circular(4),
+      ),
+      Paint()..color = selected ? kTurquoise : kGoldLight,
+    );
+
+    canvas.drawRRect(
+      tubeRect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = selected ? 3.2 : 2.0
+        ..color = selected ? kTurquoise : kGold,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant Tube3DPainter old) =>
+      old.selected != selected ||
+      old.layers.length != layers.length ||
+      old.layers.join(',') != layers.join(',');
+}
+
+class TimerRing3DPainter extends CustomPainter {
+  final double progress;
+  final Color color;
+  TimerRing3DPainter({required this.progress, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final r = size.shortestSide * 0.42;
+
+    canvas.drawCircle(
+      c.translate(0, 3),
+      r,
+      Paint()
+        ..color = const Color(0x280A1B52)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 7,
+    );
+
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..color = Colors.black12
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 6,
+    );
+
+    canvas.drawArc(
+      Rect.fromCircle(center: c, radius: r),
+      -pi / 2,
+      2 * pi * progress.clamp(0.0, 1.0),
+      false,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 6.5
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant TimerRing3DPainter old) =>
+      old.progress != progress || old.color != color;
+}
+
+// ---------------------- بنك المعلومات (3D) ----------------------
 class TriviaQ {
   final String cat;
   final String q;
@@ -4170,35 +4567,6 @@ class TriviaQ {
   final List<String> options;
   TriviaQ(this.cat, this.q, this.correct, this.options);
 }
-
-// ترتيب ثابت للفئات وايقونة لكل فئة
-const List<String> kCatOrder = [
-  'عراقيات',
-  'جغرافيا',
-  'علوم',
-  'دين وتاريخ',
-  'ثقافة عامة',
-  'رياضة',
-  'حيوانات',
-  'ألغاز وذكاء',
-  'أكل وشرب',
-  'تكنولوجيا',
-  'أمثال',
-];
-
-const Map<String, String> kCatIcons = {
-  'عراقيات': '🇮🇶',
-  'جغرافيا': '🌍',
-  'علوم': '🔬',
-  'دين وتاريخ': '🕌',
-  'ثقافة عامة': '🎭',
-  'رياضة': '⚽',
-  'حيوانات': '🦁',
-  'ألغاز وذكاء': '🧩',
-  'أكل وشرب': '🍽️',
-  'تكنولوجيا': '💻',
-  'أمثال': '📜',
-};
 
 // نسخة احتياطية صغيرة تعمل اذا تعذر قراءة الاسئلة من Supabase
 // الترتيب: الفئة، السؤال، الجواب الصحيح، ثلاثة اجوبة خاطئة
@@ -4220,42 +4588,6 @@ const List<List<String>> kFallbackQs = [
   ['ثقافة عامة', 'كم عدد ألوان قوس قزح؟', '7', '5', '6', '8'],
 ];
 
-class _RingPainter extends CustomPainter {
-  final double progress;
-  final Color color;
-  _RingPainter(this.progress, this.color);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final r = size.width / 2 - 5;
-    final bg = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 6
-      ..color = Colors.white24;
-    canvas.drawCircle(center, r, bg);
-    final glow = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 10
-      ..strokeCap = StrokeCap.round
-      ..color = color.withOpacity(0.35)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
-    final fg = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 6
-      ..strokeCap = StrokeCap.round
-      ..color = color;
-    final rect = Rect.fromCircle(center: center, radius: r);
-    final sweep = 2 * pi * progress.clamp(0.0, 1.0);
-    canvas.drawArc(rect, -pi / 2, sweep, false, glow);
-    canvas.drawArc(rect, -pi / 2, sweep, false, fg);
-  }
-
-  @override
-  bool shouldRepaint(covariant _RingPainter old) =>
-      old.progress != progress || old.color != color;
-}
-
 class TriviaScreen extends StatefulWidget {
   const TriviaScreen({super.key});
 
@@ -4266,7 +4598,6 @@ class TriviaScreen extends StatefulWidget {
 class _TriviaScreenState extends State<TriviaScreen> {
   static const int _perQ = 15;
   static const int _count = 10;
-  static const List<String> _letters = ['أ', 'ب', 'ج', 'د'];
 
   List<List<String>> _bank = [];
   bool _loading = true;
@@ -4296,8 +4627,6 @@ class _TriviaScreenState extends State<TriviaScreen> {
     super.dispose();
   }
 
-  String _clean(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
-
   Future<void> _init() async {
     _best = await GameStore.getInt('trivia_best');
     final bank = <List<String>>[];
@@ -4309,16 +4638,15 @@ class _TriviaScreenState extends State<TriviaScreen> {
       });
       for (final r in rows) {
         final m = r as Map;
-        final q = _clean((m['question'] ?? '').toString());
-        final c = _clean((m['correct'] ?? '').toString());
+        final q = (m['question'] ?? '').toString().trim();
+        final c = (m['correct'] ?? '').toString().trim();
         final w = [
-          _clean((m['wrong1'] ?? '').toString()),
-          _clean((m['wrong2'] ?? '').toString()),
-          _clean((m['wrong3'] ?? '').toString()),
+          (m['wrong1'] ?? '').toString().trim(),
+          (m['wrong2'] ?? '').toString().trim(),
+          (m['wrong3'] ?? '').toString().trim(),
         ].where((e) => e.isNotEmpty).toList();
         if (q.isEmpty || c.isEmpty || w.length < 3) continue;
-        final cat = _clean((m['category'] ?? 'عام').toString());
-        bank.add([cat.isEmpty ? 'عام' : cat, q, c, ...w]);
+        bank.add([(m['category'] ?? 'عام').toString(), q, c, ...w]);
       }
     } catch (_) {}
     _fromServer = bank.length >= _count;
@@ -4334,38 +4662,25 @@ class _TriviaScreenState extends State<TriviaScreen> {
     });
   }
 
-  Map<String, int> get _catCounts {
-    final m = <String, int>{};
-    for (final b in _bank) {
-      m[b[0]] = (m[b[0]] ?? 0) + 1;
-    }
-    return m;
-  }
-
-  // فئات مرتبة ترتيبا ثابتا، والفئات الجديدة بعدها
   List<String> get _cats {
-    final counts = _catCounts;
-    final ordered = <String>[];
-    for (final c in kCatOrder) {
-      if (counts.containsKey(c)) ordered.add(c);
+    final s = <String>{};
+    for (final b in _bank) {
+      s.add(b[0]);
     }
-    final rest = counts.keys.where((c) => !kCatOrder.contains(c)).toList()
-      ..sort();
-    return [...ordered, ...rest];
+    return ['الكل', ...s];
   }
 
-  void _start(String cat) {
-    // كل فئة تلعب باسئلتها فقط، دون خلط مع فئات اخرى
-    final pool =
-        cat == 'الكل' ? [..._bank] : _bank.where((b) => b[0] == cat).toList();
-    if (pool.isEmpty) return;
+  void _start() {
+    var pool = _cat == 'الكل'
+        ? [..._bank]
+        : _bank.where((b) => b[0] == _cat).toList();
+    if (pool.length < _count) pool = [..._bank];
     pool.shuffle(_gRng);
     _round = pool.take(_count).map((b) {
       final opts = [b[2], b[3], b[4], b[5]]..shuffle(_gRng);
       return TriviaQ(b[0], b[1], b[2], opts);
     }).toList();
     setState(() {
-      _cat = cat;
       _started = true;
       _finished = false;
       _i = 0;
@@ -4402,12 +4717,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
         _right++;
       }
     });
-    if (ok) {
-      HapticFeedback.lightImpact();
-    } else {
-      HapticFeedback.heavyImpact();
-    }
-    Future.delayed(const Duration(milliseconds: 1500), _next);
+    Future.delayed(const Duration(milliseconds: 1400), _next);
   }
 
   Future<void> _next() async {
@@ -4429,129 +4739,58 @@ class _TriviaScreenState extends State<TriviaScreen> {
     _runTimer();
   }
 
-  Widget _catTile(String cat, int count) {
-    final icon = cat == 'الكل' ? '🎯' : (kCatIcons[cat] ?? '❓');
-    return GestureDetector(
-      onTap: () => _start(cat),
-      child: Container(
-        padding: const EdgeInsets.all(1.6),
-        decoration: BoxDecoration(
-          gradient: kGoldGradient,
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16.5),
-            gradient: const LinearGradient(
-              begin: Alignment.topRight,
-              end: Alignment.bottomLeft,
-              colors: [Color(0xFF1B3A8F), Color(0xFF0E2266)],
-            ),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(icon, style: const TextStyle(fontSize: 34)),
-              const SizedBox(height: 6),
-              Text(
-                cat,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 15,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                '$count سؤال',
-                style: const TextStyle(color: kGoldLight, fontSize: 12),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _menu() {
-    final counts = _catCounts;
-    final cats = _cats;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(18),
       children: [
-        const SizedBox(height: 4),
-        Center(
-          child: Container(
-            width: 92,
-            height: 92,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: Colors.white.withOpacity(0.1),
-              border: Border.all(color: kGoldLight, width: 2),
-              boxShadow: [
-                BoxShadow(
-                  color: kGoldLight.withOpacity(0.4),
-                  blurRadius: 20,
-                ),
-              ],
-            ),
-            child: const Text('🧠', style: TextStyle(fontSize: 48)),
-          ),
-        ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
+        const Center(child: Orb3D(emoji: '🧠', c1: kNight, c2: kRoyal, size: 88)),
+        const SizedBox(height: 12),
         const Center(
           child: Text(
             'بنك المعلومات',
             style: TextStyle(
               fontSize: 26,
               fontWeight: FontWeight.bold,
-              color: Colors.white,
+              color: kNight,
             ),
           ),
         ),
         const SizedBox(height: 6),
-        const Center(
+        Center(
           child: Text(
             '10 أسئلة، لكل سؤال 15 ثانية، وكل ما أجبت أسرع زادت نقاطك',
             textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.white70),
+            style: TextStyle(color: Colors.black.withOpacity(0.6)),
           ),
         ),
-        const SizedBox(height: 12),
-        Center(child: gChip('أعلى نتيجة: $_best')),
-        const OrnamentDivider(),
-        const Center(
-          child: Text(
-            'اختر الفئة',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: kGoldLight,
-            ),
-          ),
+        const SizedBox(height: 14),
+        Center(child: gameChip('أعلى نتيجة: $_best', color: kGoldDeep)),
+        const SizedBox(height: 18),
+        iqLabel('اختر الفئة'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: _cats
+              .map(
+                (c) => ChoiceChip(
+                  label: Text(c),
+                  selected: _cat == c,
+                  selectedColor: kGoldLight,
+                  onSelected: (_) => setState(() => _cat = c),
+                ),
+              )
+              .toList(),
         ),
-        const SizedBox(height: 12),
-        GridView.count(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          crossAxisCount: 2,
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 12,
-          childAspectRatio: 1.35,
-          children: [
-            _catTile('الكل', _bank.length),
-            for (final c in cats) _catTile(c, counts[c] ?? 0),
-          ],
-        ),
+        const SizedBox(height: 22),
+        GradientButton(label: 'ابدأ اللعب', onPressed: _start),
         if (!_fromServer) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           const Center(
             child: Text(
               'تعذر تحميل الأسئلة من الخادم، تم استخدام أسئلة قليلة محفوظة بالتطبيق',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: Colors.white54),
+              style: TextStyle(fontSize: 12, color: Colors.black45),
             ),
           ),
         ],
@@ -4559,273 +4798,213 @@ class _TriviaScreenState extends State<TriviaScreen> {
     );
   }
 
-  Widget _timerRing() {
-    final danger = _left <= 5;
-    final color = danger ? const Color(0xFFFF5252) : kTurquoise;
-    return SizedBox(
-      width: 56,
-      height: 56,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          TweenAnimationBuilder<double>(
-            tween: Tween<double>(end: _left / _perQ),
-            duration: const Duration(milliseconds: 900),
-            builder: (c, v, _) => CustomPaint(
-              size: const Size(56, 56),
-              painter: _RingPainter(v, color),
-            ),
-          ),
-          Text(
-            '$_left',
-            style: TextStyle(
-              color: color,
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _optionBtn(TriviaQ q, int k) {
-    final answered = _picked != null;
-    final isCorrect = q.options[k] == q.correct;
-    final isWrongPick = answered && k == _picked && !isCorrect;
-    Color bg = Colors.white.withOpacity(0.10);
-    Color border = kGoldLight.withOpacity(0.55);
-    IconData? trail;
-    Color trailColor = Colors.white;
-    if (answered && isCorrect) {
-      bg = const Color(0xFF1E8E5A).withOpacity(0.45);
-      border = const Color(0xFF4CE08A);
-      trail = Icons.check_circle;
-      trailColor = const Color(0xFF4CE08A);
-    } else if (isWrongPick) {
-      bg = const Color(0xFFC62828).withOpacity(0.45);
-      border = const Color(0xFFFF6B6B);
-      trail = Icons.cancel;
-      trailColor = const Color(0xFFFF6B6B);
-    }
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: AnimatedScale(
-        scale: answered && isCorrect ? 1.03 : 1.0,
-        duration: const Duration(milliseconds: 250),
-        child: GestureDetector(
-          onTap: answered ? null : () => _answer(k),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 250),
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: border, width: 1.8),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  alignment: Alignment.center,
-                  decoration: const BoxDecoration(
-                    gradient: kGoldGradient,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Text(
-                    _letters[k],
-                    style: const TextStyle(
-                      color: kNight,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    q.options[k],
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-                if (trail != null) Icon(trail, color: trailColor),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _quiz() {
     final q = _round[_i];
-    final icon = kCatIcons[q.cat] ?? '❓';
+    final timerColor = _left <= 5 ? Colors.red : kTurquoise;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            gChip('${_i + 1} / ${_round.length}'),
-            gChip('النقاط: $_score', color: kGoldLight),
-            _timerRing(),
-          ],
-        ),
-        const SizedBox(height: 10),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: TweenAnimationBuilder<double>(
-            tween: Tween<double>(end: (_i + 1) / _round.length),
-            duration: const Duration(milliseconds: 400),
-            builder: (c, v, _) => LinearProgressIndicator(
-              value: v,
-              minHeight: 7,
-              color: kGold,
-              backgroundColor: Colors.white12,
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 350),
-          transitionBuilder: (child, anim) => FadeTransition(
-            opacity: anim,
-            child: SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(0.12, 0),
-                end: Offset.zero,
-              ).animate(anim),
-              child: child,
-            ),
-          ),
-          child: KeyedSubtree(
-            key: ValueKey(_i),
-            child: Column(
-              children: [
-                GoldCard(
-                  padding: const EdgeInsets.all(18),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: Column(
-                      children: [
-                        Text(
-                          '$icon ${q.cat}',
-                          style: const TextStyle(
-                            color: kGoldDeep,
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          q.q,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                            color: kNight,
-                            height: 1.4,
-                          ),
-                        ),
-                      ],
+            gameChip('السؤال ${_i + 1} / ${_round.length}'),
+            SizedBox(
+              width: 56,
+              height: 56,
+              child: CustomPaint(
+                painter: TimerRing3DPainter(
+                  progress: _left / _perQ,
+                  color: timerColor,
+                ),
+                child: Center(
+                  child: Text(
+                    '$_left',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                      color: timerColor,
                     ),
                   ),
                 ),
-                const SizedBox(height: 16),
-                for (int k = 0; k < q.options.length; k++) _optionBtn(q, k),
+              ),
+            ),
+            gameChip('النقاط: $_score', color: kGoldDeep),
+          ],
+        ),
+        const SizedBox(height: 14),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 260),
+          transitionBuilder: (child, anim) => ScaleTransition(
+            scale: Tween<double>(begin: 0.96, end: 1.0).animate(anim),
+            child: FadeTransition(opacity: anim, child: child),
+          ),
+          child: Container(
+            key: ValueKey('q_$_i'),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              gradient: kGoldGradient,
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x360A1B52),
+                  blurRadius: 14,
+                  offset: Offset(0, 7),
+                ),
               ],
+            ),
+            padding: const EdgeInsets.all(1.8),
+            child: Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.white, Color(0xFFF7F9FF)],
+                ),
+                borderRadius: BorderRadius.circular(18.5),
+              ),
+              child: Column(
+                children: [
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: kRoyal.withOpacity(0.08),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      q.cat,
+                      style: const TextStyle(
+                        color: kRoyal,
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    q.q,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: kNight,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
+        const SizedBox(height: 14),
+        for (int k = 0; k < q.options.length; k++) _optionBtn(q, k),
       ],
     );
   }
 
-  Widget _result() {
-    final stars = _right >= 8 ? 3 : (_right >= 5 ? 2 : (_right >= 1 ? 1 : 0));
-    final isBest = _score >= _best && _score > 0;
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        const SizedBox(height: 24),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            for (int k = 0; k < 3; k++)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: k < stars
-                    ? TweenAnimationBuilder<double>(
-                        tween: Tween<double>(begin: 0, end: 1),
-                        duration: Duration(milliseconds: 500 + k * 300),
-                        curve: Curves.elasticOut,
-                        builder: (c, v, _) => Transform.scale(
-                          scale: v,
-                          child: const Icon(
-                            Icons.star_rounded,
-                            size: 64,
-                            color: kGoldLight,
-                          ),
-                        ),
-                      )
-                    : const Icon(
-                        Icons.star_rounded,
-                        size: 64,
-                        color: Colors.white24,
-                      ),
-              ),
+  Widget _optionBtn(TriviaQ q, int k) {
+    Color cTop = Colors.white;
+    Color cBot = const Color(0xFFF3F6FF);
+    Color border = kGold.withOpacity(0.7);
+    if (_picked != null) {
+      if (q.options[k] == q.correct) {
+        cTop = const Color(0xFFE7FAEE);
+        cBot = const Color(0xFFC8F0D7);
+        border = Colors.green;
+      } else if (k == _picked) {
+        cTop = const Color(0xFFFFECEC);
+        cBot = const Color(0xFFF9CACA);
+        border = Colors.red;
+      }
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [cTop, cBot],
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: border, width: 1.8),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x260A1B52),
+              blurRadius: 8,
+              offset: Offset(0, 4),
+            ),
           ],
         ),
-        const SizedBox(height: 14),
-        Center(
-          child: Text(
-            _right >= 8 ? 'ممتاز! عاشت ايدك' : (_right >= 5 ? 'حلو، كمّل' : 'حاول مرة ثانية'),
-            style: const TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Center(
-          child: Text(
-            'أجبت صح على $_right من ${_round.length}',
-            style: const TextStyle(fontSize: 17, color: Colors.white70),
-          ),
-        ),
-        const SizedBox(height: 14),
-        Center(child: gChip('نقاطك: $_score')),
-        if (isBest)
-          const Padding(
-            padding: EdgeInsets.only(top: 12),
-            child: Center(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: _picked == null ? () => _answer(k) : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 14),
               child: Text(
-                '🎉 هذي أعلى نتيجة وصلتلها!',
-                style: TextStyle(
+                q.options[k],
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 17,
                   fontWeight: FontWeight.bold,
-                  color: Color(0xFF4CE08A),
+                  color: kNight,
                 ),
               ),
             ),
           ),
-        const SizedBox(height: 28),
-        GradientButton(label: 'العب مرة ثانية', onPressed: () => _start(_cat)),
+        ),
+      ),
+    );
+  }
+
+  Widget _result() {
+    final isBest = _score >= _best && _score > 0;
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        const SizedBox(height: 20),
+        Center(
+          child: Orb3D(
+            emoji: _right >= 8 ? '🏆' : (_right >= 5 ? '👏' : '💪'),
+            c1: kGoldDeep,
+            c2: kGold,
+            size: 94,
+          ),
+        ),
+        const SizedBox(height: 14),
+        Center(
+          child: Text(
+            'أجبت صح على $_right من ${_round.length}',
+            style: const TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+              color: kNight,
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Center(child: gameChip('نقاطك: $_score', color: kGoldDeep)),
+        if (isBest)
+          const Padding(
+            padding: EdgeInsets.only(top: 10),
+            child: Center(
+              child: Text(
+                '🎉 هذي أعلى نتيجة وصلتلها!',
+                style: TextStyle(fontWeight: FontWeight.bold, color: kTurquoise),
+              ),
+            ),
+          ),
+        const SizedBox(height: 26),
+        GradientButton(label: 'العب مرة ثانية', onPressed: _start),
         const SizedBox(height: 10),
         TextButton(
           onPressed: () => setState(() {
             _started = false;
             _finished = false;
           }),
-          child: const Text(
-            'تغيير الفئة',
-            style: TextStyle(color: kGoldLight, fontSize: 16),
-          ),
+          child: const Text('تغيير الفئة'),
         ),
       ],
     );
@@ -4835,7 +5014,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
   Widget build(BuildContext context) {
     Widget body;
     if (_loading) {
-      body = const Center(child: CircularProgressIndicator(color: kGold));
+      body = const Center(child: CircularProgressIndicator(color: kRoyal));
     } else if (!_started) {
       body = _menu();
     } else if (_finished) {
@@ -4843,11 +5022,20 @@ class _TriviaScreenState extends State<TriviaScreen> {
     } else {
       body = _quiz();
     }
-    return GameScaffold(title: 'بنك المعلومات', body: body);
+    return Scaffold(
+      backgroundColor: kBeige,
+      appBar: iqAppBar(title: const Text('بنك المعلومات')),
+      body: Stack(
+        children: [
+          const GeoPattern(color: Color(0x0F1B3A8F), cell: 54),
+          body,
+        ],
+      ),
+    );
   }
 }
 
-// ---------------------- X - O ----------------------
+// ---------------------- X - O (3D) ----------------------
 const List<List<int>> _kLines = [
   [0, 1, 2],
   [3, 4, 5],
@@ -4858,154 +5046,6 @@ const List<List<int>> _kLines = [
   [0, 4, 8],
   [2, 4, 6],
 ];
-
-// لوح اللعبة: خلفية زرقاء مع اطار ذهبي وخطوط شبكة متوهجة
-class _XoBoardPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final rr = RRect.fromRectAndRadius(rect, const Radius.circular(24));
-    final fill = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [Color(0xFF1B3A8F), Color(0xFF0B1B55)],
-      ).createShader(rect);
-    canvas.drawRRect(rr, fill);
-    final border = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3
-      ..color = kGold;
-    canvas.drawRRect(rr.deflate(1.5), border);
-
-    const m = 18.0;
-    final glow = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 9
-      ..strokeCap = StrokeCap.round
-      ..color = kGoldLight.withOpacity(0.28)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
-    final line = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.5
-      ..strokeCap = StrokeCap.round
-      ..color = kGoldLight;
-    for (int k = 1; k <= 2; k++) {
-      final x = size.width * k / 3;
-      final y = size.height * k / 3;
-      canvas.drawLine(Offset(x, m), Offset(x, size.height - m), glow);
-      canvas.drawLine(Offset(x, m), Offset(x, size.height - m), line);
-      canvas.drawLine(Offset(m, y), Offset(size.width - m, y), glow);
-      canvas.drawLine(Offset(m, y), Offset(size.width - m, y), line);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-// علامة X تُرسم بحركة (ضربتان)
-class _XPainter extends CustomPainter {
-  final double t;
-  _XPainter(this.t);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final m = size.width * 0.24;
-    final a = Offset(m, m);
-    final b = Offset(size.width - m, size.height - m);
-    final c = Offset(size.width - m, m);
-    final d = Offset(m, size.height - m);
-    final t1 = (t * 2).clamp(0.0, 1.0);
-    final t2 = ((t - 0.5) * 2).clamp(0.0, 1.0);
-    final glow = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 18
-      ..strokeCap = StrokeCap.round
-      ..color = kGoldLight.withOpacity(0.35)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
-    final p = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 11
-      ..strokeCap = StrokeCap.round
-      ..color = kGoldLight;
-    final e1 = Offset.lerp(a, b, t1)!;
-    canvas.drawLine(a, e1, glow);
-    canvas.drawLine(a, e1, p);
-    if (t2 > 0) {
-      final e2 = Offset.lerp(c, d, t2)!;
-      canvas.drawLine(c, e2, glow);
-      canvas.drawLine(c, e2, p);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _XPainter old) => old.t != t;
-}
-
-// علامة O تُرسم بحركة (قوس يكتمل)
-class _OPainter extends CustomPainter {
-  final double t;
-  _OPainter(this.t);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final r = size.width * 0.28;
-    final center = Offset(size.width / 2, size.height / 2);
-    final rect = Rect.fromCircle(center: center, radius: r);
-    final glow = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 18
-      ..strokeCap = StrokeCap.round
-      ..color = kTurquoise.withOpacity(0.4)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
-    final p = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 11
-      ..strokeCap = StrokeCap.round
-      ..color = kTurquoise;
-    final sweep = 2 * pi * t;
-    canvas.drawArc(rect, -pi / 2, sweep, false, glow);
-    canvas.drawArc(rect, -pi / 2, sweep, false, p);
-  }
-
-  @override
-  bool shouldRepaint(covariant _OPainter old) => old.t != t;
-}
-
-// خط الفوز الذهبي
-class _WinLinePainter extends CustomPainter {
-  final List<int> line;
-  final double t;
-  _WinLinePainter(this.line, this.t);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (line.length < 3) return;
-    final cell = size.width / 3;
-    Offset cc(int i) => Offset((i % 3 + 0.5) * cell, (i ~/ 3 + 0.5) * cell);
-    final a = cc(line[0]);
-    final b = cc(line[2]);
-    final e = Offset.lerp(a, b, t)!;
-    final glow = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 22
-      ..strokeCap = StrokeCap.round
-      ..color = Colors.white.withOpacity(0.45)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
-    final p = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 8
-      ..strokeCap = StrokeCap.round
-      ..color = Colors.white;
-    canvas.drawLine(a, e, glow);
-    canvas.drawLine(a, e, p);
-  }
-
-  @override
-  bool shouldRepaint(covariant _WinLinePainter old) =>
-      old.t != t || old.line != line;
-}
 
 class TicTacToeScreen extends StatefulWidget {
   const TicTacToeScreen({super.key});
@@ -5110,8 +5150,6 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
     if (r == 'X') {
       _wins++;
       _msg = '🎉 فزت! عاشت ايدك';
-      HapticFeedback.mediumImpact();
-      GameStore.getInt('xo_wins').then((v) => GameStore.setInt('xo_wins', v + 1));
     } else if (r == 'O') {
       _losses++;
       _msg = 'الحاسوب فاز... حاول مرة ثانية';
@@ -5135,7 +5173,6 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
 
   void _tap(int i) {
     if (_locked || _b[i] != '') return;
-    HapticFeedback.selectionClick();
     setState(() {
       _b[i] = 'X';
       _finish();
@@ -5147,146 +5184,151 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
     }
   }
 
-  Widget _mark(int i) {
+  Widget _cell(int i) {
     final v = _b[i];
-    if (v.isEmpty) return const SizedBox.expand();
-    return TweenAnimationBuilder<double>(
-      key: ValueKey('$i$v'),
-      tween: Tween<double>(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 380),
-      curve: Curves.easeOut,
-      builder: (c, t, _) => SizedBox.expand(
-        child: CustomPaint(
-          painter: v == 'X' ? _XPainter(t) : _OPainter(t),
+    final isWin = _win.contains(i);
+    return GestureDetector(
+      onTap: () => _tap(i),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: isWin
+                ? [kGoldLight, const Color(0xFFFFF5D2)]
+                : [Colors.white, const Color(0xFFEEF3FF)],
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isWin ? kGoldDeep : kGold.withOpacity(0.85),
+            width: isWin ? 2.4 : 1.6,
+          ),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x2B0A1B52),
+              blurRadius: 8,
+              offset: Offset(0, 4),
+            ),
+          ],
         ),
-      ),
-    );
-  }
-
-  Widget _board(double side) {
-    return SizedBox(
-      width: side,
-      height: side,
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: CustomPaint(painter: _XoBoardPainter()),
-          ),
-          Positioned.fill(
-            child: GridView.count(
-              padding: EdgeInsets.zero,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisCount: 3,
-              children: [
-                for (int i = 0; i < 9; i++)
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => _tap(i),
-                    child: _mark(i),
-                  ),
-              ],
-            ),
-          ),
-          if (_win.length == 3)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: TweenAnimationBuilder<double>(
-                  key: ValueKey(_win.join(',')),
-                  tween: Tween<double>(begin: 0, end: 1),
-                  duration: const Duration(milliseconds: 550),
-                  curve: Curves.easeInOut,
-                  builder: (c, t, _) => CustomPaint(
-                    painter: _WinLinePainter(_win, t),
-                  ),
-                ),
-              ),
-            ),
-        ],
+        padding: const EdgeInsets.all(6),
+        child: Piece3DWidget(mark: v, highlight: isWin),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final side = min(MediaQuery.of(context).size.width - 40, 360.0);
-    return GameScaffold(
-      title: 'X - O',
-      body: ListView(
-        padding: const EdgeInsets.all(18),
+    return Scaffold(
+      backgroundColor: kBeige,
+      appBar: iqAppBar(title: const Text('X - O')),
+      body: Stack(
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          const GeoPattern(color: Color(0x0F1B3A8F), cell: 54),
+          ListView(
+            padding: const EdgeInsets.all(18),
             children: [
-              ChoiceChip(
-                label: const Text('سهل'),
-                selected: !_hard,
-                selectedColor: kGoldLight,
-                backgroundColor: Colors.white12,
-                labelStyle: TextStyle(
-                  color: !_hard ? kNight : Colors.white,
-                  fontWeight: FontWeight.bold,
-                ),
-                onSelected: (_) {
-                  setState(() => _hard = false);
-                  _reset(first: true);
-                },
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  ChoiceChip(
+                    label: const Text('سهل'),
+                    selected: !_hard,
+                    selectedColor: kGoldLight,
+                    onSelected: (_) {
+                      setState(() => _hard = false);
+                      _reset(first: true);
+                    },
+                  ),
+                  const SizedBox(width: 10),
+                  ChoiceChip(
+                    label: const Text('صعب'),
+                    selected: _hard,
+                    selectedColor: kGoldLight,
+                    onSelected: (_) {
+                      setState(() => _hard = true);
+                      _reset(first: true);
+                    },
+                  ),
+                ],
               ),
-              const SizedBox(width: 10),
-              ChoiceChip(
-                label: const Text('صعب'),
-                selected: _hard,
-                selectedColor: kGoldLight,
-                backgroundColor: Colors.white12,
-                labelStyle: TextStyle(
-                  color: _hard ? kNight : Colors.white,
-                  fontWeight: FontWeight.bold,
-                ),
-                onSelected: (_) {
-                  setState(() => _hard = true);
-                  _reset(first: true);
-                },
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  gameChip('فوز: $_wins', color: Colors.green),
+                  gameChip('تعادل: $_draws', color: kGoldDeep),
+                  gameChip('خسارة: $_losses', color: Colors.red),
+                ],
               ),
+              const SizedBox(height: 16),
+              Center(
+                child: Text(
+                  _msg,
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.bold,
+                    color: kNight,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Center(
+                child: Transform(
+                  alignment: Alignment.center,
+                  transform: Matrix4.identity()
+                    ..setEntry(3, 2, 0.0011)
+                    ..rotateX(-0.07),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          kRoyal.withOpacity(0.08),
+                          kNight.withOpacity(0.16),
+                        ],
+                      ),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: kGold, width: 2.0),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x360A1B52),
+                          blurRadius: 18,
+                          offset: Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: ConstrainedBox(
+                      constraints:
+                          const BoxConstraints(maxWidth: 340, maxHeight: 340),
+                      child: AspectRatio(
+                        aspectRatio: 1,
+                        child: GridView.count(
+                          physics: const NeverScrollableScrollPhysics(),
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 10,
+                          crossAxisSpacing: 10,
+                          children: [for (int i = 0; i < 9; i++) _cell(i)],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 22),
+              GradientButton(label: 'جولة جديدة', onPressed: () => _reset()),
             ],
           ),
-          const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              gChip('فوز: $_wins', color: const Color(0xFF4CE08A)),
-              gChip('تعادل: $_draws', color: kGoldLight),
-              gChip('خسارة: $_losses', color: const Color(0xFFFF6B6B)),
-            ],
-          ),
-          const SizedBox(height: 18),
-          Center(
-            child: TweenAnimationBuilder<double>(
-              key: ValueKey(_msg),
-              tween: Tween<double>(begin: 0.85, end: 1),
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOutBack,
-              builder: (c, v, child) => Transform.scale(scale: v, child: child),
-              child: Text(
-                _msg,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 21,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 18),
-          Center(child: _board(side)),
-          const SizedBox(height: 24),
-          GradientButton(label: 'جولة جديدة', onPressed: () => _reset()),
         ],
       ),
     );
   }
 }
 
-// ---------------------- فرز المياه الملونة ----------------------
+// ---------------------- فرز المياه الملونة (3D) ----------------------
 const List<Color> _kWaterColors = [
   Color(0xFFE53935),
   Color(0xFF1E88E5),
@@ -5433,40 +5475,20 @@ class _WaterSortScreenState extends State<WaterSortScreen> {
     final selected = _sel == i;
     return GestureDetector(
       onTap: () => _tap(i),
-      child: Padding(
-        padding: EdgeInsets.only(top: selected ? 0 : 14, bottom: selected ? 14 : 0),
-        child: Container(
-          width: 52,
-          height: 156,
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: Colors.white.withOpacity(0.85),
-            borderRadius: const BorderRadius.only(
-              bottomLeft: Radius.circular(26),
-              bottomRight: Radius.circular(26),
-              topLeft: Radius.circular(6),
-              topRight: Radius.circular(6),
+      child: AnimatedPadding(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+        padding:
+            EdgeInsets.only(top: selected ? 0 : 14, bottom: selected ? 14 : 0),
+        child: SizedBox(
+          width: 56,
+          height: 164,
+          child: CustomPaint(
+            painter: Tube3DPainter(
+              layers: t,
+              palette: _kWaterColors,
+              selected: selected,
             ),
-            border: Border.all(
-              color: selected ? kTurquoise : kGold,
-              width: selected ? 3 : 2,
-            ),
-          ),
-          alignment: Alignment.bottomCenter,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            verticalDirection: VerticalDirection.up,
-            children: [
-              for (final c in t)
-                Container(
-                  height: 34,
-                  margin: const EdgeInsets.only(top: 2),
-                  decoration: BoxDecoration(
-                    color: _kWaterColors[c],
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-            ],
           ),
         ),
       ),
@@ -5500,11 +5522,31 @@ class _WaterSortScreenState extends State<WaterSortScreen> {
                 ),
               ),
               const SizedBox(height: 14),
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 12,
-                runSpacing: 10,
-                children: [for (int i = 0; i < _tubes.length; i++) _tube(i)],
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 16),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.white, Color(0xFFECEFF8)],
+                  ),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: kGold, width: 1.6),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x280A1B52),
+                      blurRadius: 14,
+                      offset: Offset(0, 7),
+                    ),
+                  ],
+                ),
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 12,
+                  runSpacing: 10,
+                  children: [for (int i = 0; i < _tubes.length; i++) _tube(i)],
+                ),
               ),
               const SizedBox(height: 22),
               Row(
@@ -5534,7 +5576,7 @@ class _WaterSortScreenState extends State<WaterSortScreen> {
   }
 }
 
-// ---------------------- محيبس ----------------------
+// ---------------------- محيبس (3D) ----------------------
 class MehibesScreen extends StatefulWidget {
   const MehibesScreen({super.key});
 
@@ -5605,10 +5647,6 @@ class _MehibesScreenState extends State<MehibesScreen> {
 
   void _next() {
     if (_round >= _rounds) {
-      final s = _score;
-      GameStore.getInt('mehibes_best').then((b) {
-        if (s > b) GameStore.setInt('mehibes_best', s);
-      });
       setState(() => _done = true);
       return;
     }
@@ -5635,7 +5673,9 @@ class _MehibesScreenState extends State<MehibesScreen> {
           : 'دورك تخبّي: اختار القبضة اللي تخبّي بيها الخاتم';
     }
     if (_youGuess) {
-      return _guess == _ring ? '🎉 لگيته! نقطة إلك' : 'ما لگيته... الخاتم كان بقبضة ثانية';
+      return _guess == _ring
+          ? '🎉 لگيته! نقطة إلك'
+          : 'ما لگيته... الخاتم كان بقبضة ثانية';
     }
     return _guess != _ring
         ? '😎 الحاسوب ما لگاه! نقطة إلك'
@@ -5645,28 +5685,45 @@ class _MehibesScreenState extends State<MehibesScreen> {
   Widget _fist(int i) {
     String face = '✊';
     Color border = kGold;
+    List<Color> sphereColors = [Colors.white, const Color(0xFFE7EEFF)];
     if (_revealed) {
       if (i == _ring) {
         face = '💍';
         border = kTurquoise;
+        sphereColors = [const Color(0xFFE0FFF9), const Color(0xFFA7F3E6)];
       }
-      if (i == _guess && i != _ring) border = Colors.red;
+      if (i == _guess && i != _ring) {
+        border = Colors.red;
+        sphereColors = [const Color(0xFFFFEBEB), const Color(0xFFFFCACA)];
+      }
     }
     return GestureDetector(
       onTap: () => _tap(i),
-      child: Container(
-        width: 78,
-        height: 78,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: Colors.white,
-          border: Border.all(color: border, width: 3),
-          boxShadow: const [
-            BoxShadow(color: Color(0x261B3A8F), blurRadius: 8, offset: Offset(0, 4)),
-          ],
+      child: AnimatedScale(
+        duration: const Duration(milliseconds: 220),
+        scale: _revealed && i == _ring ? 1.09 : 1.0,
+        child: Container(
+          width: 82,
+          height: 82,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: RadialGradient(
+              center: const Alignment(-0.35, -0.35),
+              radius: 0.9,
+              colors: sphereColors,
+            ),
+            border: Border.all(color: border, width: 3),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x3B0A1B52),
+                blurRadius: 12,
+                offset: Offset(0, 7),
+              ),
+            ],
+          ),
+          alignment: Alignment.center,
+          child: Text(face, style: const TextStyle(fontSize: 38)),
         ),
-        alignment: Alignment.center,
-        child: Text(face, style: const TextStyle(fontSize: 38)),
       ),
     );
   }
@@ -5682,12 +5739,14 @@ class _MehibesScreenState extends State<MehibesScreen> {
         children: [
           const SizedBox(height: 20),
           Center(
-            child: Text(
-              won ? '🏆' : (draw ? '🤝' : '💪'),
-              style: const TextStyle(fontSize: 80),
+            child: Orb3D(
+              emoji: won ? '🏆' : (draw ? '🤝' : '💪'),
+              c1: kGoldDeep,
+              c2: kGold,
+              size: 94,
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 14),
           Center(
             child: Text(
               won ? 'فزت بالمحيبس!' : (draw ? 'تعادل' : 'الحاسوب فاز هالمرة'),
@@ -5720,9 +5779,9 @@ class _MehibesScreenState extends State<MehibesScreen> {
               gameChip('نقاطك: $_score', color: kGoldDeep),
             ],
           ),
-          const SizedBox(height: 22),
-          const Center(child: Text('💍', style: TextStyle(fontSize: 54))),
-          const SizedBox(height: 10),
+          const SizedBox(height: 20),
+          const Center(child: Orb3D(emoji: '💍', c1: kGoldDeep, c2: kGold, size: 78)),
+          const SizedBox(height: 12),
           Center(
             child: Text(
               _info,
@@ -5734,12 +5793,31 @@ class _MehibesScreenState extends State<MehibesScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 28),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 14,
-            runSpacing: 14,
-            children: [for (int i = 0; i < _fists; i++) _fist(i)],
+          const SizedBox(height: 24),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 22),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xFFFDFBF5), Color(0xFFEAE0C5)],
+              ),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: kGold, width: 1.8),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x300A1B52),
+                  blurRadius: 14,
+                  offset: Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 14,
+              runSpacing: 14,
+              children: [for (int i = 0; i < _fists; i++) _fist(i)],
+            ),
           ),
           const SizedBox(height: 30),
           if (_revealed)
