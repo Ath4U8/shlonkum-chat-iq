@@ -10,6 +10,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -24,98 +25,40 @@ const List<String> kApiBaseUrls = [
 // جداول هذا التطبيق منفصلة عن جداول التطبيقات الاخرى بنفس مشروع Supabase
 const String kTablePrefix = 'iq_';
 const String kApiAnonKey = 'sb_publishable_nbqpxqvicOkjDlrtQmbrug_J0r557Sv';
-const String kArabicFont = 'Noto Naskh Arabic';
 
-const Color kRoyal = Color(0xFF1B3A8F);
-const Color kTurquoise = Color(0xFF00C2A8);
-const Color kGold = Color(0xFFD9A441);
-const Color kBeige = Color(0xFFFBF7EE);
+const Color kRoyal = Color(0xFF2146C7);
+const Color kTurquoise = Color(0xFF00D4B8);
+const Color kGold = Color(0xFFE6B143);
+const Color kBeige = Color(0xFFFBF6EA);
 
-const Color kNight = Color(0xFF0A1B52);
-const Color kGoldLight = Color(0xFFF3D98B);
-const Color kGoldDeep = Color(0xFFB9852C);
+const Color kNight = Color(0xFF091A55);
+const Color kGoldLight = Color(0xFFFFE29A);
+const Color kGoldDeep = Color(0xFFBF8A22);
+const Color kViolet = Color(0xFF7C3AED);
+const Color kCoral = Color(0xFFFF6B6B);
 
 const LinearGradient kHeaderGradient = LinearGradient(
   begin: Alignment.topRight,
   end: Alignment.bottomLeft,
-  colors: [kNight, kRoyal, Color(0xFF2858C8)],
+  colors: [kNight, Color(0xFF1B3AA8), Color(0xFF2E6BE6)],
 );
 const LinearGradient kGoldGradient = LinearGradient(
   begin: Alignment.topLeft,
   end: Alignment.bottomRight,
-  colors: [Color(0xFFFFE599), kGoldLight, kGold, kGoldDeep],
+  colors: [Color(0xFFFFF0B8), kGold, kGoldDeep],
 );
 const LinearGradient kMineGradient = LinearGradient(
   begin: Alignment.topRight,
   end: Alignment.bottomLeft,
-  colors: [Color(0xFF00D4B8), Color(0xFF009688)],
+  colors: [Color(0xFF14E3C6), Color(0xFF00B89C), Color(0xFF008E8A)],
+);
+const LinearGradient kLuxuryBgGradient = LinearGradient(
+  begin: Alignment.topCenter,
+  end: Alignment.bottomCenter,
+  colors: [Color(0xFFFFFCF3), kBeige, Color(0xFFF3E7CC)],
 );
 
-// انتقال عصري ناعم بين الشاشات
-Route<T> iqRoute<T>(Widget page, {int ms = 320}) {
-  return PageRouteBuilder<T>(
-    transitionDuration: Duration(milliseconds: ms),
-    reverseTransitionDuration: Duration(milliseconds: (ms * 0.8).round()),
-    pageBuilder: (_, __, ___) => page,
-    transitionsBuilder: (_, anim, __, child) {
-      final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
-      return FadeTransition(
-        opacity: curved,
-        child: SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0.04, 0.02),
-            end: Offset.zero,
-          ).animate(curved),
-          child: child,
-        ),
-      );
-    },
-  );
-}
-
-// تفاعل لمسي ناعم عند الضغط
-class PressScale extends StatefulWidget {
-  final Widget child;
-  final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
-  final double scale;
-  const PressScale({
-    super.key,
-    required this.child,
-    this.onTap,
-    this.onLongPress,
-    this.scale = 0.97,
-  });
-
-  @override
-  State<PressScale> createState() => _PressScaleState();
-}
-
-class _PressScaleState extends State<PressScale> {
-  bool _down = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onTapDown: widget.onTap != null || widget.onLongPress != null
-          ? (_) => setState(() => _down = true)
-          : null,
-      onTapUp: (_) => setState(() => _down = false),
-      onTapCancel: () => setState(() => _down = false),
-      onTap: widget.onTap,
-      onLongPress: widget.onLongPress,
-      child: AnimatedScale(
-        scale: _down ? widget.scale : 1.0,
-        duration: const Duration(milliseconds: 110),
-        curve: Curves.easeOut,
-        child: widget.child,
-      ),
-    );
-  }
-}
-
-// نمط هندسي عباسي: نجوم ثمانية مرسومة بالكود
+// نمط هندسي عباسي: نجوم ثمانية متشابكة مع معينات صغيرة بينها
 class GeoPatternPainter extends CustomPainter {
   final Color color;
   final double cell;
@@ -126,12 +69,23 @@ class GeoPatternPainter extends CustomPainter {
     final p = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.85;
+      ..strokeWidth = 0.9;
     for (double y = 0; y < size.height + cell; y += cell) {
       for (double x = 0; x < size.width + cell; x += cell) {
-        _star(canvas, p, Offset(x, y), cell * 0.42);
+        _star(canvas, p, Offset(x, y), cell * 0.43);
+        _diamond(canvas, p, Offset(x + cell / 2, y + cell / 2), cell * 0.12);
       }
     }
+  }
+
+  void _diamond(Canvas canvas, Paint p, Offset o, double r) {
+    final path = Path()
+      ..moveTo(o.dx, o.dy - r)
+      ..lineTo(o.dx + r, o.dy)
+      ..lineTo(o.dx, o.dy + r)
+      ..lineTo(o.dx - r, o.dy)
+      ..close();
+    canvas.drawPath(path, p);
   }
 
   void _star(Canvas canvas, Paint p, Offset c, double r) {
@@ -162,7 +116,7 @@ class GeoPattern extends StatelessWidget {
   final double cell;
   const GeoPattern({
     super.key,
-    this.color = const Color(0x1CFFFFFF),
+    this.color = const Color(0x1EFFFFFF),
     this.cell = 46,
   });
 
@@ -176,7 +130,102 @@ class GeoPattern extends StatelessWidget {
   }
 }
 
-// قوس عراقي مدبب
+// خلفية فاخرة: تدرج دافئ + هالات ملونة + زخارف + بوابة عشتار بشفافية
+class LuxuryBackdrop extends StatelessWidget {
+  const LuxuryBackdrop({super.key});
+
+  static Widget _blob(double s, Color c, double a) => Container(
+        width: s,
+        height: s,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: [c.withOpacity(a), c.withOpacity(0)],
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(decoration: const BoxDecoration(gradient: kLuxuryBgGradient)),
+            Positioned(top: -90, left: -70, child: _blob(270, kTurquoise, 0.22)),
+            Positioned(top: 200, right: -110, child: _blob(290, kViolet, 0.10)),
+            Positioned(bottom: -70, left: -40, child: _blob(270, kGold, 0.24)),
+            Positioned(bottom: 130, right: -80, child: _blob(230, kCoral, 0.10)),
+            CustomPaint(
+              painter: GeoPatternPainter(
+                color: const Color(0x162146C7),
+                cell: 54,
+              ),
+            ),
+            const IshtarWatermark(),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ظهور متدرج مع انزلاق خفيف (للقوائم والبطاقات)
+class FadeSlideIn extends StatelessWidget {
+  final int index;
+  final Widget child;
+  const FadeSlideIn({super.key, required this.child, this.index = 0});
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: Duration(milliseconds: 380 + min(index, 7) * 70),
+      curve: Curves.easeOutCubic,
+      builder: (_, t, c) => Opacity(
+        opacity: t,
+        child: Transform.translate(offset: Offset(0, 22 * (1 - t)), child: c),
+      ),
+      child: child,
+    );
+  }
+}
+
+// انتقال عصري بين الشاشات: تلاشي + انزلاق + تكبير خفيف
+class IqPageTransitions extends PageTransitionsBuilder {
+  const IqPageTransitions();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0.08, 0.0),
+          end: Offset.zero,
+        ).animate(curved),
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+// قوس عراقي مدبب بإطار ثلاثي الأبعاد ولمعة ذهبية
 class ArchClipper extends CustomClipper<Path> {
   @override
   Path getClip(Size s) {
@@ -213,11 +262,17 @@ class ArchFrame extends StatelessWidget {
       width: width,
       height: height,
       decoration: BoxDecoration(
-        boxShadow: [
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [
           BoxShadow(
-            color: kGold.withOpacity(0.35),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
+            color: Color(0x660A1B52),
+            blurRadius: 22,
+            offset: Offset(0, 10),
+          ),
+          BoxShadow(
+            color: Color(0x66FFE29A),
+            blurRadius: 16,
+            offset: Offset(0, -2),
           ),
         ],
       ),
@@ -233,7 +288,7 @@ class ArchFrame extends StatelessWidget {
           ),
           Positioned.fill(
             child: Padding(
-              padding: const EdgeInsets.all(3.5),
+              padding: const EdgeInsets.all(4.5),
               child: ClipPath(
                 clipper: ArchClipper(),
                 child: Container(
@@ -241,7 +296,7 @@ class ArchFrame extends StatelessWidget {
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [Colors.white, Color(0xFFFFFCF5)],
+                      colors: [Colors.white, Color(0xFFFFF6DC)],
                     ),
                   ),
                   child: child,
@@ -258,56 +313,48 @@ class ArchFrame extends StatelessWidget {
 class OrnamentDivider extends StatelessWidget {
   const OrnamentDivider({super.key});
 
+  Widget _line(List<Color> colors) => Expanded(
+        child: Container(
+          height: 1.6,
+          decoration: BoxDecoration(gradient: LinearGradient(colors: colors)),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
-          Expanded(
-            child: Container(
-              height: 1.3,
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Color(0x00D9A441), kGold],
-                ),
-              ),
-            ),
-          ),
+          _line(const [Color(0x00E6B143), kGold, kGoldLight]),
           const SizedBox(width: 8),
           Container(
-            width: 12,
-            height: 12,
+            padding: const EdgeInsets.all(3),
             decoration: BoxDecoration(
-              color: kGoldLight,
               shape: BoxShape.circle,
-              border: Border.all(color: kGoldDeep, width: 1.2),
+              border: Border.all(color: kGold.withOpacity(0.6)),
             ),
-            child: Center(
-              child: Transform.rotate(
-                angle: pi / 4,
-                child: Container(width: 5, height: 5, color: kRoyal),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Container(
-              height: 1.3,
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [kGold, Color(0x00D9A441)],
+            child: Transform.rotate(
+              angle: pi / 4,
+              child: Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  gradient: kGoldGradient,
+                  borderRadius: BorderRadius.circular(2),
                 ),
               ),
             ),
           ),
+          const SizedBox(width: 8),
+          _line(const [kGoldLight, kGold, Color(0x00E6B143)]),
         ],
       ),
     );
   }
 }
 
-// بطاقة بإطار ذهبي رفيع وظل ناعم
+// بطاقة فاخرة: اطار ذهبي معدني + معينات زخرفية في الزوايا + ظل ملون
 class GoldCard extends StatelessWidget {
   final Widget child;
   final EdgeInsets padding;
@@ -319,41 +366,67 @@ class GoldCard extends StatelessWidget {
     this.margin = EdgeInsets.zero,
   });
 
+  Widget _gem() => IgnorePointer(
+        child: Transform.rotate(
+          angle: pi / 4,
+          child: Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              gradient: kGoldGradient,
+              borderRadius: BorderRadius.circular(1.5),
+            ),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     return Container(
       margin: margin,
-      padding: const EdgeInsets.all(1.6),
+      padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
         gradient: kGoldGradient,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(22),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x281B3A8F),
-            blurRadius: 12,
-            offset: Offset(0, 5),
+            color: Color(0x332146C7),
+            blurRadius: 18,
+            offset: Offset(0, 8),
+          ),
+          BoxShadow(
+            color: Color(0x40E6B143),
+            blurRadius: 8,
+            offset: Offset(0, 3),
           ),
         ],
       ),
       child: Container(
         decoration: BoxDecoration(
           gradient: const LinearGradient(
-            begin: Alignment.topRight,
-            end: Alignment.bottomLeft,
-            colors: [Colors.white, Color(0xFFFFFDF8)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Colors.white, Color(0xFFFFFDF7), Color(0xFFFBF1DA)],
           ),
-          borderRadius: BorderRadius.circular(18.4),
+          borderRadius: BorderRadius.circular(20),
         ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: Padding(padding: padding, child: child),
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            Material(
+              type: MaterialType.transparency,
+              child: Padding(padding: padding, child: child),
+            ),
+            Positioned(top: 6, right: 6, child: _gem()),
+            Positioned(bottom: 6, left: 6, child: _gem()),
+          ],
         ),
       ),
     );
   }
 }
 
-class GradientButton extends StatelessWidget {
+class GradientButton extends StatefulWidget {
   final String label;
   final VoidCallback? onPressed;
   final bool loading;
@@ -365,46 +438,148 @@ class GradientButton extends StatelessWidget {
   });
 
   @override
+  State<GradientButton> createState() => _GradientButtonState();
+}
+
+class _GradientButtonState extends State<GradientButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shine;
+  bool _down = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _shine = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2800),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _shine.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return PressScale(
-      onTap: onPressed,
-      child: Opacity(
-        opacity: onPressed == null ? 0.72 : 1,
-        child: Container(
-          width: double.infinity,
-          height: 55,
-          decoration: BoxDecoration(
-            gradient: kHeaderGradient,
-            borderRadius: BorderRadius.circular(17),
-            border: Border.all(color: kGoldLight, width: 1.6),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x451B3A8F),
-                blurRadius: 14,
-                offset: Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Center(
-            child: loading
-                ? const SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: CircularProgressIndicator(
-                      color: kGoldLight,
-                      strokeWidth: 2.5,
-                    ),
-                  )
-                : Text(
-                    label,
-                    style: const TextStyle(
-                      fontFamily: kArabicFont,
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 0.4,
+    return Opacity(
+      opacity: widget.onPressed == null ? 0.75 : 1,
+      child: Listener(
+        onPointerDown: (_) => setState(() => _down = true),
+        onPointerUp: (_) => setState(() => _down = false),
+        onPointerCancel: (_) => setState(() => _down = false),
+        child: AnimatedScale(
+          scale: _down ? 0.97 : 1,
+          duration: const Duration(milliseconds: 120),
+          child: Container(
+            width: double.infinity,
+            height: 58,
+            decoration: BoxDecoration(
+              gradient: kHeaderGradient,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: kGoldLight, width: 1.8),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x662146C7),
+                  blurRadius: 18,
+                  offset: Offset(0, 8),
+                ),
+                BoxShadow(
+                  color: Color(0x40E6B143),
+                  blurRadius: 8,
+                  offset: Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(18),
+                      child: LayoutBuilder(
+                        builder: (ctx, c) => AnimatedBuilder(
+                          animation: _shine,
+                          builder: (_, __) {
+                            final x = -80 + (c.maxWidth + 160) * _shine.value;
+                            return Transform.translate(
+                              offset: Offset(x, 0),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Transform.rotate(
+                                  angle: 0.4,
+                                  child: Container(
+                                    width: 34,
+                                    height: 110,
+                                    color: Colors.white.withOpacity(0.17),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
                     ),
                   ),
+                ),
+                Positioned(
+                  top: 2,
+                  left: 16,
+                  right: 16,
+                  child: IgnorePointer(
+                    child: Container(
+                      height: 12,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.white.withOpacity(0.3),
+                            Colors.white.withOpacity(0.0),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: widget.onPressed,
+                    child: Center(
+                      child: widget.loading
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                color: kGoldLight,
+                                strokeWidth: 2.6,
+                              ),
+                            )
+                          : Text(
+                              widget.label,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 19,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 0.5,
+                                shadows: [
+                                  Shadow(
+                                    color: Color(0x66000000),
+                                    blurRadius: 4,
+                                    offset: Offset(0, 1.5),
+                                  ),
+                                ],
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -424,24 +599,52 @@ PreferredSizeWidget iqAppBar({
     scrolledUnderElevation: 0,
     foregroundColor: Colors.white,
     centerTitle: center,
-    title: DefaultTextStyle.merge(
-      style: const TextStyle(fontFamily: kArabicFont),
-      child: title,
-    ),
+    title: title,
     actions: actions,
     bottom: bottom,
     flexibleSpace: Stack(
       fit: StackFit.expand,
       children: [
         Container(decoration: const BoxDecoration(gradient: kHeaderGradient)),
-        const GeoPattern(),
+        const GeoPattern(color: Color(0x26FFE29A), cell: 44),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            child: Container(
+              height: 40,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.white.withOpacity(0.16),
+                    Colors.white.withOpacity(0.0),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
         Positioned(
           left: 0,
           right: 0,
           bottom: 0,
           child: Container(
-            height: 3.2,
-            decoration: const BoxDecoration(gradient: kGoldGradient),
+            height: 3.5,
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [kGoldDeep, kGoldLight, kGold, kGoldLight, kGoldDeep],
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Color(0x80E6B143),
+                  blurRadius: 8,
+                  offset: Offset(0, -1),
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -451,19 +654,19 @@ PreferredSizeWidget iqAppBar({
 
 InputDecoration iqInput(String hint, {Widget? suffix}) {
   OutlineInputBorder b(Color c, double w) => OutlineInputBorder(
-        borderRadius: BorderRadius.circular(15),
+        borderRadius: BorderRadius.circular(18),
         borderSide: BorderSide(color: c, width: w),
       );
   return InputDecoration(
     hintText: hint,
-    hintStyle: const TextStyle(fontFamily: kArabicFont, fontSize: 13.5),
+    hintStyle: const TextStyle(color: Colors.black38),
     filled: true,
     fillColor: Colors.white,
     suffixIcon: suffix,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-    border: b(kGold, 1),
-    enabledBorder: b(kGold.withOpacity(0.65), 1.1),
-    focusedBorder: b(kRoyal, 1.9),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+    border: b(kGold, 1.3),
+    enabledBorder: b(kGold.withOpacity(0.7), 1.3),
+    focusedBorder: b(kTurquoise, 2.2),
   );
 }
 
@@ -471,14 +674,27 @@ Widget iqLabel(String t) => Align(
       alignment: Alignment.centerRight,
       child: Padding(
         padding: const EdgeInsets.only(bottom: 7),
-        child: Text(
-          t,
-          style: const TextStyle(
-            fontFamily: kArabicFont,
-            fontSize: 15.5,
-            fontWeight: FontWeight.bold,
-            color: kRoyal,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 5,
+              height: 17,
+              margin: const EdgeInsets.only(left: 7),
+              decoration: BoxDecoration(
+                gradient: kGoldGradient,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+            Text(
+              t,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: kRoyal,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -504,6 +720,7 @@ class Push {
   static bool _starting = false;
   static String lastError = '';
 
+  // يهيئ Firebase ويطلب صلاحية الاشعارات ويسجل رمز هذا الجهاز على الخادم
   static Future<void> init() async {
     if (_ready || _starting) return;
     _starting = true;
@@ -543,9 +760,11 @@ class Push {
 }
 
 class ApiClient {
+  // آخر عنوان نجح الاتصال به، يُجرَّب اولا في الطلبات التالية
   static int _preferred = 0;
   static int get preferredIndex => _preferred;
 
+  // فرق الوقت بين ساعة الخادم وساعة هذا الهاتف (من ترويسة Date)
   static Duration _clockOffset = Duration.zero;
   static Duration get clockOffset => _clockOffset;
 
@@ -571,6 +790,7 @@ class ApiClient {
   static String imageUrl(String name, int baseIndex) =>
       '${kApiBaseUrls[baseIndex]}/storage/v1/object/public/iq-images/$name';
 
+  // يجرب العناوين بالترتيب، وينتقل للتالي فقط عند فشل الشبكة
   static Future<http.Response> _request(
     String method,
     String table,
@@ -624,6 +844,7 @@ class ApiClient {
     }
   }
 
+  // اضافة صف او اكثر وارجاع الصفوف المضافة
   static Future<List> insertReturning(String table, Object body) async {
     final res = await _request('POST', table, null, body: body);
     if (res.statusCode < 200 || res.statusCode >= 300) {
@@ -644,6 +865,7 @@ class ApiClient {
     }
   }
 
+  // رفع صورة الى Supabase Storage وارجاع اسم الملف
   static Future<String> uploadImage(File file) async {
     final bytes = await file.readAsBytes();
     final isPng = file.path.toLowerCase().endsWith('.png');
@@ -710,6 +932,7 @@ class ApiClient {
     return m[ext] ?? 'application/octet-stream';
   }
 
+  // رفع ملف (مستند / صوت / فيديو) وارجاع "المخزن/اسم الملف"
   static Future<String> uploadFile(File file, String originalName) async {
     final bytes = await file.readAsBytes();
     var ext = originalName.contains('.')
@@ -751,6 +974,7 @@ class ApiClient {
     throw Exception(errors.join('\n'));
   }
 
+  // اول عنوان يعمل لتنزيل الملف
   static Future<String> resolveFileUrl(String path) async {
     var first = '';
     for (final i in _order) {
@@ -767,6 +991,7 @@ class ApiClient {
   }
 }
 
+// هل الصديق متصل الان: متصل فقط اذا آخر ظهور له خلال 20 ثانية
 bool presenceOnline(Map? p) {
   if (p == null) return false;
   if (p['is_online'] != true) return false;
@@ -776,6 +1001,7 @@ bool presenceOnline(Map? p) {
   return now.difference(ls.toUtc()).inSeconds < kOfflineAfterSeconds;
 }
 
+// يرسل نبضة كل 5 ثوانٍ وانت داخل التطبيق، ويوقفها عند الخروج منه
 class Presence with WidgetsBindingObserver {
   static final Presence _i = Presence._();
   Presence._();
@@ -825,10 +1051,12 @@ class Presence with WidgetsBindingObserver {
   }
 }
 
+// صوت واهتزاز عند وصول رسالة (والتطبيق مفتوح)
 class Alerts {
   static final AudioPlayer _player = AudioPlayer();
   static Uint8List? _wav;
 
+  // نغمة قصيرة من نوتتين تُولَّد داخل التطبيق بدون ملف صوت
   static Uint8List _makeWav() {
     const rate = 22050;
     final n = (rate * 0.45).toInt();
@@ -926,6 +1154,7 @@ class LocalStore {
   }
 }
 
+// آخر رسالة قرأتها في كل مجموعة (لحساب الرسائل غير المقروءة)
 class GroupSeen {
   static Map<String, int> _m = {};
   static bool _loaded = false;
@@ -956,6 +1185,9 @@ class GroupSeen {
     await p.setString('groupSeen', jsonEncode(_m));
   }
 }
+
+// ===================== الايموجي والملصقات =====================
+
 class EmojiTab {
   final String title;
   final List<String> items;
@@ -964,29 +1196,56 @@ class EmojiTab {
 
 const List<EmojiTab> kEmojiTabs = [
   EmojiTab('😀 وجوه', [
-    '😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣',
-    '😊', '😇', '🙂', '😉', '😍', '😘', '😋', '😜',
-    '🤔', '😎', '😴', '😢', '😭', '😡', '😱', '🙄',
-    '😏', '😌', '😔', '😞', '😤', '😳', '🤗', '🤐',
-    '🤩', '🥳', '🤓', '🧐', '🤠', '🤡', '🥺', '🤯',
+    '😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣', '😊', '😇', '🙂', '🙃',
+    '😉', '😌', '😍', '🥰', '😘', '😗', '😙', '😚', '😋', '😛', '😝', '😜',
+    '🤪', '🤨', '🧐', '🤓', '😎', '🤩', '🥳', '😏', '😒', '😞', '😔', '😟',
+    '😕', '🙁', '😣', '😖', '😫', '😩', '🥺', '😢', '😭', '😤', '😠', '😡',
+    '🤬', '🤯', '😳', '🥵', '🥶', '😱', '😨', '😰', '😥', '😓', '🤗', '🤔',
+    '🤭', '🤫', '🤥', '😶', '😐', '😑', '😬', '🙄', '😯', '😦', '😧', '😮',
+    '😲', '🥱', '😴', '🤤', '😪', '😵', '🤐', '🥴', '🤢', '🤮', '🤧', '😷',
+    '🤒', '🤕', '🤑', '🤠', '😈', '👿', '👹', '👺', '🤡', '💩', '👻', '💀',
+    '👽', '🤖',
   ]),
-  EmojiTab('❤️ قلوب وأيدي', [
-    '❤️', '💙', '💚', '💛', '🧡', '💜', '🖤', '💔',
-    '💕', '💖', '👍', '👎', '👏', '🙏', '🤝', '✌️',
-    '👋', '💪', '🤲', '👌', '🙌', '✋', '👀', '🔥',
-    '🫶', '🫰', '🤟', '🤙', '✨', '💫', '🌹', '💐',
+  EmojiTab('👋 أيدي', [
+    '👋', '🤚', '🖐️', '✋', '🖖', '👌', '✌️', '🤞', '🤟', '🤘', '🤙', '👈',
+    '👉', '👆', '👇', '☝️', '👍', '👎', '✊', '👊', '🤛', '🤜', '👏', '🙌',
+    '👐', '🤲', '🤝', '🙏', '✍️', '💅', '🤳', '💪', '👀', '👁️', '👅', '👄',
+    '🧠', '👑', '🎩', '👓', '🕶️', '💍', '👔', '👗',
   ]),
-  EmojiTab('🍵 طعام', [
-    '☕', '🍵', '🍞', '🍚', '🍗', '🍖', '🍕', '🍔',
-    '🍟', '🍉', '🍇', '🍎', '🍌', '🍊', '🍋', '🥛',
-    '🍯', '🍰', '🍪', '🍫', '🍦', '🥗', '🌶️', '🍽️',
-    '🥐', '🥙', '🧆', '🍮', '🍩', '🍓', '🍒', '🥤',
+  EmojiTab('❤️ قلوب', [
+    '❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💔', '❣️', '💕',
+    '💞', '💓', '💗', '💖', '💘', '💝', '💟', '✨', '⭐', '🌟', '💫', '🔥',
+    '💥', '💯', '✅', '❌', '❗', '❓', '💢', '💤', '🎵', '🎶', '🔔', '🧿',
+    '☪️', '🌙', '☮️', '♾️',
   ]),
-  EmojiTab('⚽ متفرقات', [
-    '⚽', '🏀', '🏈', '🎾', '🏐', '🏆', '🥇', '🎮',
-    '🎵', '🎶', '🎉', '🎊', '🎁', '🚗', '✈️', '🌙',
-    '⭐', '☀️', '🌧️', '🌴', '🕌', '🇮🇶', '📍', '💯',
-    '🎯', '🎨', '📸', '💎', '👑', '⚡', '🌈', '🕊️',
+  EmojiTab('🍽️ طعام', [
+    '☕', '🍵', '🥛', '🍞', '🥐', '🥖', '🧀', '🍳', '🥞', '🥓', '🥩', '🍗',
+    '🍖', '🌭', '🍔', '🍟', '🍕', '🥪', '🌮', '🌯', '🥗', '🍝', '🍜', '🍲',
+    '🍛', '🍣', '🍚', '🍤', '🍢', '🥙', '🍎', '🍉', '🍇', '🍓', '🍒', '🍑',
+    '🍍', '🥭', '🍌', '🍊', '🍋', '🥥', '🥑', '🍅', '🥕', '🌽', '🌶️', '🥔',
+    '🍯', '🍰', '🎂', '🍪', '🍫', '🍬', '🍦', '🍩', '🍿', '🥤', '🍽️',
+  ]),
+  EmojiTab('🐪 طبيعة', [
+    '🐶', '🐱', '🐭', '🐹', '🐰', '🦊', '🐻', '🐼', '🦁', '🐯', '🐮', '🐷',
+    '🐸', '🐵', '🐔', '🐧', '🐦', '🦅', '🦉', '🦇', '🐴', '🦄', '🐝', '🦋',
+    '🐢', '🐍', '🐬', '🐳', '🐟', '🐙', '🦀', '🐪', '🐫', '🦒', '🐘', '🌴',
+    '🌳', '🌵', '🌹', '🌺', '🌻', '🌼', '🌷', '🍀', '🌍', '🌙', '☀️', '🌈',
+    '☁️', '🌧️', '⛈️', '❄️', '🌊',
+  ]),
+  EmojiTab('⚽ نشاط', [
+    '⚽', '🏀', '🏈', '🎾', '🏐', '🏉', '🎱', '🏓', '🥊', '🏹', '🎯', '🎮',
+    '🕹️', '🎲', '🧩', '🎨', '🎬', '🎤', '🎧', '🎸', '🎹', '🥁', '🏆', '🥇',
+    '🥈', '🥉', '🏅', '🎉', '🎊', '🎁', '🎈', '🎂',
+  ]),
+  EmojiTab('🚗 أشياء', [
+    '🚗', '🚕', '🚌', '✈️', '🚀', '🚢', '⛵', '🏠', '🏢', '🕌', '🕋', '⛪',
+    '🏰', '🗼', '🌉', '🌅', '🌄', '📱', '💻', '⌚', '📷', '🔦', '💡', '📚',
+    '✏️', '📌', '📍', '🔑', '💰', '💳', '💎', '🎒', '🧳', '☂️',
+  ]),
+  EmojiTab('🇮🇶 أعلام', [
+    '🇮🇶', '🇸🇦', '🇰🇼', '🇦🇪', '🇶🇦', '🇧🇭', '🇴🇲', '🇯🇴', '🇱🇧', '🇸🇾',
+    '🇪🇬', '🇲🇦', '🇩🇿', '🇹🇳', '🇱🇾', '🇸🇩', '🇾🇪', '🇵🇸', '🇹🇷', '🇮🇷',
+    '🏺', '🌴', '🕌', '🌙', '🐪', '☕', '🍵', '🧿', '🌉', '🛶',
   ]),
 ];
 
@@ -1005,7 +1264,7 @@ const List<IqSticker> kStickers = [
   IqSticker('حبيبي', '❤️', Color(0xFFC0392B)),
   IqSticker('گلبي', '💙', kRoyal),
   IqSticker('عاشت ايدك', '👏', Color(0xFF27AE60)),
-  IqSticker('تدلل', '👑', kGold),
+  IqSticker('تدلل', '👑', kGoldDeep),
   IqSticker('تسلم', '🙏', Color(0xFF2C3E50)),
   IqSticker('ما قصرت', '💪', Color(0xFF8E44AD)),
   IqSticker('يابه', '😮', Color(0xFFE67E22)),
@@ -1021,8 +1280,45 @@ const List<IqSticker> kStickers = [
   IqSticker('تصبح على خير', '🌙', Color(0xFF2C3E50)),
   IqSticker('الله يسلمك', '🤝', Color(0xFF16A085)),
   IqSticker('يا وجه الخير', '😊', Color(0xFFE67E22)),
-  IqSticker('ماكو مثلك', '🌟', kGold),
+  IqSticker('ماكو مثلك', '🌟', kGoldDeep),
   IqSticker('عراقي وافتخر', '🇮🇶', Color(0xFFC0392B)),
+  // ملصقات جديدة
+  IqSticker('هلا بيك', '🌹', Color(0xFFD81B60)),
+  IqSticker('مرحبتين', '🤗', Color(0xFFF57C00)),
+  IqSticker('تعال گهوة', '☕', Color(0xFF6D4C41)),
+  IqSticker('ما شاء الله', '🧿', Color(0xFF0277BD)),
+  IqSticker('الله يحفظك', '🤲', Color(0xFF00695C)),
+  IqSticker('يسلمو ايدك', '🙌', Color(0xFF2E7D32)),
+  IqSticker('مبروك', '🎊', Color(0xFF8E24AA)),
+  IqSticker('عيدكم مبارك', '🌙', Color(0xFF1565C0)),
+  IqSticker('رمضان كريم', '🕌', Color(0xFF4527A0)),
+  IqSticker('كل عام وانتم بخير', '🎉', Color(0xFFEF6C00)),
+  IqSticker('صح لسانك', '👍', Color(0xFF388E3C)),
+  IqSticker('حياك الله', '🌴', Color(0xFF00897B)),
+  IqSticker('زين', '👌', Color(0xFF5E35B1)),
+  IqSticker('تمام', '✅', Color(0xFF2E7D32)),
+  IqSticker('ماكو مشكلة', '😌', Color(0xFF00838F)),
+  IqSticker('لحظة', '⏳', Color(0xFF6A1B9A)),
+  IqSticker('اني جاي', '🏃', Color(0xFFD84315)),
+  IqSticker('وين انت؟', '👀', Color(0xFF283593)),
+  IqSticker('اشتقتلك', '💞', Color(0xFFC2185B)),
+  IqSticker('الله وياك', '🤍', Color(0xFF455A64)),
+  IqSticker('يا حلو', '😍', Color(0xFFE91E63)),
+  IqSticker('ضحكتني', '😂', Color(0xFFF9A825)),
+  IqSticker('خوش سالفة', '😄', Color(0xFFEF6C00)),
+  IqSticker('يا ويلي', '😱', Color(0xFFB71C1C)),
+  IqSticker('عاشت الاسامي', '💫', Color(0xFF7B1FA2)),
+  IqSticker('بغداد', '🌉', Color(0xFF1A237E)),
+  IqSticker('البصرة', '🌴', Color(0xFF00796B)),
+  IqSticker('كربلاء', '🕌', Color(0xFF004D40)),
+  IqSticker('دلة وقهوة', '☕', Color(0xFF4E342E)),
+  IqSticker('سمچ مسگوف', '🐟', Color(0xFF0277BD)),
+  IqSticker('باچة', '🍲', Color(0xFFBF360C)),
+  IqSticker('كباب', '🍢', Color(0xFFD84315)),
+  IqSticker('اسود الرافدين', '🦁', Color(0xFFB8860B)),
+  IqSticker('دجلة والفرات', '🌊', Color(0xFF0288D1)),
+  IqSticker('بابل', '🏺', Color(0xFF8D6E63)),
+  IqSticker('كرة وجنون', '⚽', Color(0xFF2E7D32)),
 ];
 
 IqSticker? findSticker(String text) {
@@ -1032,42 +1328,114 @@ IqSticker? findSticker(String text) {
   return null;
 }
 
+// ملصق عراقي فاخر: تدرج لوني + زخارف + اطار ذهبي مزدوج + اشراقة خلف الرمز
 Widget stickerCard(IqSticker s) {
+  final light = shadeColor(s.color, 0.14);
+  final dark = shadeColor(s.color, -0.16);
   return Container(
-    padding: const EdgeInsets.all(6),
     decoration: BoxDecoration(
       gradient: LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [shadeColor(s.color, 0.12), s.color, shadeColor(s.color, -0.14)],
+        begin: Alignment.topRight,
+        end: Alignment.bottomLeft,
+        colors: [light, s.color, dark],
       ),
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(20),
       border: Border.all(color: kGoldLight, width: 2),
       boxShadow: [
         BoxShadow(
-          color: s.color.withOpacity(0.35),
-          blurRadius: 8,
-          offset: const Offset(0, 3),
+          color: s.color.withOpacity(0.45),
+          blurRadius: 10,
+          offset: const Offset(0, 5),
         ),
       ],
     ),
-    child: Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Text(s.emoji, style: const TextStyle(fontSize: 32)),
-        const SizedBox(height: 4),
-        Text(
-          s.text,
-          maxLines: 2,
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            fontFamily: kArabicFont,
-            color: Colors.white,
-            fontSize: 14.5,
-            fontWeight: FontWeight.bold,
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const GeoPattern(color: Color(0x2AFFFFFF), cell: 30),
+          Positioned(
+            top: -18,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: Container(
+                width: 90,
+                height: 90,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      Colors.white.withOpacity(0.34),
+                      Colors.white.withOpacity(0.0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
-        ),
-      ],
+          Positioned(
+            top: 5,
+            right: 5,
+            child: Transform.rotate(
+              angle: pi / 4,
+              child: Container(width: 6, height: 6, color: kGoldLight),
+            ),
+          ),
+          Positioned(
+            bottom: 5,
+            left: 5,
+            child: Transform.rotate(
+              angle: pi / 4,
+              child: Container(width: 6, height: 6, color: kGoldLight),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(6),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  s.emoji,
+                  style: const TextStyle(
+                    fontSize: 34,
+                    shadows: [
+                      Shadow(
+                        color: Color(0x66000000),
+                        blurRadius: 6,
+                        offset: Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Flexible(
+                  child: Text(
+                    s.text,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.reemKufi(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      height: 1.15,
+                      shadows: const [
+                        Shadow(
+                          color: Color(0x88000000),
+                          blurRadius: 4,
+                          offset: Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -1088,46 +1456,82 @@ class StickerPanel extends StatefulWidget {
 class _StickerPanelState extends State<StickerPanel> {
   int _tab = 0;
 
+  Widget _tabBtn(String label, bool on, VoidCallback tap) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+      child: GestureDetector(
+        onTap: tap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            gradient: on ? kGoldGradient : null,
+            color: on ? null : Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: on ? kGoldDeep : kGold.withOpacity(0.5),
+              width: 1.3,
+            ),
+            boxShadow: on
+                ? const [
+                    BoxShadow(
+                      color: Color(0x55E6B143),
+                      blurRadius: 8,
+                      offset: Offset(0, 3),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 14,
+              color: on ? kNight : kRoyal,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final last = kEmojiTabs.length;
     return Container(
-      height: 285,
+      height: 300,
       decoration: const BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Colors.white, Color(0xFFFFFCF4)],
+          colors: [Colors.white, Color(0xFFFBF1DA)],
         ),
-        border: Border(top: BorderSide(color: kGold, width: 1.6)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+        border: Border(top: BorderSide(color: kGold, width: 2)),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x332146C7),
+            blurRadius: 16,
+            offset: Offset(0, -5),
+          ),
+        ],
       ),
       child: Column(
         children: [
           SizedBox(
-            height: 48,
+            height: 50,
             child: ListView(
               scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
               children: [
-                for (int i = 0; i <= last; i++)
-                  Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                    child: ChoiceChip(
-                      label: Text(
-                        i < last ? kEmojiTabs[i].title : '🇮🇶 ملصقات عراقية',
-                        style: TextStyle(
-                          fontFamily: kArabicFont,
-                          fontWeight: FontWeight.bold,
-                          color: _tab == i ? kNight : kRoyal,
-                        ),
-                      ),
-                      selected: _tab == i,
-                      selectedColor: kGoldLight,
-                      backgroundColor: kBeige,
-                      side: const BorderSide(color: kGold),
-                      onSelected: (_) => setState(() => _tab = i),
-                    ),
-                  ),
+                _tabBtn('🇮🇶 ملصقات عراقية', _tab == last, () {
+                  setState(() => _tab = last);
+                }),
+                for (int i = 0; i < last; i++)
+                  _tabBtn(kEmojiTabs[i].title, _tab == i, () {
+                    setState(() => _tab = i);
+                  }),
               ],
             ),
           ),
@@ -1135,28 +1539,27 @@ class _StickerPanelState extends State<StickerPanel> {
             child: _tab < last
                 ? GridView.count(
                     crossAxisCount: 8,
-                    padding: const EdgeInsets.all(6),
+                    padding: const EdgeInsets.all(8),
                     children: [
                       for (final e in kEmojiTabs[_tab].items)
                         InkWell(
-                          borderRadius: BorderRadius.circular(10),
+                          borderRadius: BorderRadius.circular(12),
                           onTap: () => widget.onEmoji(e),
                           child: Center(
-                            child:
-                                Text(e, style: const TextStyle(fontSize: 26)),
+                            child: Text(e, style: const TextStyle(fontSize: 27)),
                           ),
                         ),
                     ],
                   )
                 : GridView.count(
                     crossAxisCount: 3,
-                    padding: const EdgeInsets.all(8),
-                    mainAxisSpacing: 8,
-                    crossAxisSpacing: 8,
-                    childAspectRatio: 1.15,
+                    padding: const EdgeInsets.fromLTRB(10, 6, 10, 12),
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: 1.08,
                     children: [
                       for (final s in kStickers)
-                        PressScale(
+                        GestureDetector(
                           onTap: () => widget.onSticker(s),
                           child: stickerCard(s),
                         ),
@@ -1179,7 +1582,7 @@ class IshtarWatermark extends StatelessWidget {
     return Positioned.fill(
       child: IgnorePointer(
         child: Opacity(
-          opacity: 0.10,
+          opacity: 0.12,
           child: Image.asset(
             'assets/ishtar_gate.jfif',
             fit: BoxFit.cover,
@@ -1221,16 +1624,31 @@ class ShlonkumApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       title: 'شلونكم چات - IQ',
       theme: ThemeData(
-        fontFamily: kArabicFont,
         primaryColor: kRoyal,
         colorScheme: ColorScheme.fromSeed(seedColor: kRoyal),
         scaffoldBackgroundColor: kBeige,
-        snackBarTheme: const SnackBarThemeData(
-          backgroundColor: kNight,
-          contentTextStyle: TextStyle(
-            fontFamily: kArabicFont,
+        textTheme: GoogleFonts.tajawalTextTheme(),
+        pageTransitionsTheme: const PageTransitionsTheme(
+          builders: {
+            TargetPlatform.android: IqPageTransitions(),
+            TargetPlatform.iOS: IqPageTransitions(),
+          },
+        ),
+        appBarTheme: AppBarTheme(
+          titleTextStyle: GoogleFonts.reemKufi(
+            fontSize: 22,
+            fontWeight: FontWeight.bold,
             color: Colors.white,
           ),
+        ),
+        snackBarTheme: SnackBarThemeData(
+          backgroundColor: kNight,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: kGold.withOpacity(0.6)),
+          ),
+          contentTextStyle: GoogleFonts.tajawal(color: Colors.white, fontSize: 14),
         ),
         useMaterial3: true,
       ),
@@ -1250,26 +1668,82 @@ class SplashGate extends StatefulWidget {
   State<SplashGate> createState() => _SplashGateState();
 }
 
-class _SplashGateState extends State<SplashGate> {
+class _OrnamentRingPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size s) {
+    final c = Offset(s.width / 2, s.height / 2);
+    final r = s.width / 2 - 8;
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = kGoldLight.withOpacity(0.5),
+    );
+    canvas.drawCircle(
+      c,
+      r - 10,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8
+        ..color = kGoldLight.withOpacity(0.3),
+    );
+    for (int i = 0; i < 24; i++) {
+      final a = i * 2 * pi / 24;
+      final big = i.isEven;
+      final p = c + Offset(cos(a) * r, sin(a) * r);
+      final d = big ? 6.0 : 3.5;
+      final path = Path()
+        ..moveTo(p.dx, p.dy - d)
+        ..lineTo(p.dx + d, p.dy)
+        ..lineTo(p.dx, p.dy + d)
+        ..lineTo(p.dx - d, p.dy)
+        ..close();
+      canvas.drawPath(
+        path,
+        Paint()..color = big ? kGoldLight : kGold.withOpacity(0.8),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
+class _SplashGateState extends State<SplashGate>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _spin;
+
   @override
   void initState() {
     super.initState();
+    _spin = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 16),
+    )..repeat();
     _check();
   }
 
+  @override
+  void dispose() {
+    _spin.dispose();
+    super.dispose();
+  }
+
   Future<void> _check() async {
-    await Future.delayed(const Duration(milliseconds: 550));
+    await Future.delayed(const Duration(milliseconds: 500));
     final has = await LocalStore.load();
     if (!mounted) return;
     if (has) {
       Navigator.pushReplacement(
         context,
-        iqRoute(const Screen4Contacts()),
+        MaterialPageRoute(builder: (_) => const Screen4Contacts()),
       );
     } else {
       Navigator.pushReplacement(
         context,
-        iqRoute(const Screen1Register()),
+        MaterialPageRoute(builder: (_) => const Screen1Register()),
       );
     }
   }
@@ -1282,60 +1756,80 @@ class _SplashGateState extends State<SplashGate> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            const GeoPattern(),
+            const GeoPattern(color: Color(0x22FFE29A), cell: 50),
+            Positioned(top: -90, right: -70, child: LuxuryBackdrop._blob(300, kTurquoise, 0.35)),
+            Positioned(bottom: -100, left: -70, child: LuxuryBackdrop._blob(300, kGold, 0.30)),
             Center(
               child: TweenAnimationBuilder<double>(
                 tween: Tween(begin: 0, end: 1),
-                duration: const Duration(milliseconds: 900),
+                duration: const Duration(milliseconds: 1000),
                 curve: Curves.easeOutCubic,
                 builder: (c, v, child) => Opacity(
                   opacity: v,
-                  child: Transform.scale(scale: 0.88 + 0.12 * v, child: child),
+                  child: Transform.scale(scale: 0.86 + 0.14 * v, child: child),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    ArchFrame(
-                      width: 132,
-                      height: 152,
-                      child: Padding(
-                        padding: const EdgeInsets.all(18),
-                        child: Image.asset(
-                          'assets/iraq_map.png',
-                          fit: BoxFit.contain,
-                          errorBuilder: (c, e, s) =>
-                              const Icon(Icons.map, size: 60, color: kRoyal),
+                    Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        SizedBox(
+                          width: 250,
+                          height: 250,
+                          child: RotationTransition(
+                            turns: _spin,
+                            child: CustomPaint(painter: _OrnamentRingPainter()),
+                          ),
+                        ),
+                        ArchFrame(
+                          width: 130,
+                          height: 150,
+                          child: Padding(
+                            padding: const EdgeInsets.all(18),
+                            child: Image.asset(
+                              'assets/iraq_map.png',
+                              fit: BoxFit.contain,
+                              errorBuilder: (c, e, s) =>
+                                  const Icon(Icons.map, size: 60, color: kRoyal),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    ShaderMask(
+                      blendMode: BlendMode.srcIn,
+                      shaderCallback: (r) => const LinearGradient(
+                        colors: [Colors.white, kGoldLight, Colors.white],
+                      ).createShader(r),
+                      child: Text(
+                        'شلونكم چات',
+                        style: GoogleFonts.reemKufi(
+                          fontSize: 42,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
                         ),
                       ),
                     ),
-                    const SizedBox(height: 22),
-                    const Text(
-                      'شلونكم چات',
-                      style: TextStyle(
-                        fontFamily: kArabicFont,
-                        fontSize: 33,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     const Text(
                       'IQ',
                       style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
                         color: kGoldLight,
-                        letterSpacing: 8,
+                        letterSpacing: 10,
                       ),
                     ),
-                    const SizedBox(height: 24),
-                    const SizedBox(width: 120, child: OrnamentDivider()),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 18),
+                    const SizedBox(width: 130, child: OrnamentDivider()),
+                    const SizedBox(height: 10),
                     const SizedBox(
                       width: 26,
                       height: 26,
                       child: CircularProgressIndicator(
-                        color: kGoldLight,
+                        color: kGold,
                         strokeWidth: 2.5,
                       ),
                     ),
@@ -1354,7 +1848,7 @@ bool isStrongPassword(String p) {
   if (p.length < 8) return false;
   final hasUpper = p.contains(RegExp(r'[A-Z]'));
   final hasDigit = p.contains(RegExp(r'[0-9]'));
-  final hasSpecial = p.contains(RegExp(r'[^A-Za-z0-9]'));
+  final hasSpecial = p.contains(RegExp(r'[!@#$%^&*(),.?":{}|<>]'));
   return hasUpper && hasDigit && hasSpecial;
 }
 
@@ -1405,6 +1899,7 @@ class _Screen1RegisterState extends State<Screen1Register> {
     String num = '';
     bool isReturning = false;
 
+    // 1) حساب محفوظ على الجهاز بنفس الاسم وكلمة المرور
     if (LocalStore.name == name &&
         LocalStore.password == pass &&
         LocalStore.personalNumber.length == 9) {
@@ -1412,6 +1907,7 @@ class _Screen1RegisterState extends State<Screen1Register> {
       isReturning = true;
     }
 
+    // 2) الخادم
     try {
       final rows = await ApiClient.getRows('profiles', {
         'select': 'personal_number,status',
@@ -1423,11 +1919,12 @@ class _Screen1RegisterState extends State<Screen1Register> {
       if (rows.isNotEmpty) {
         final serverNum = (rows[0]['personal_number'] ?? '').toString().trim();
         if (serverNum.length == 9) {
-          num = serverNum;
+          num = serverNum; // رقم الخادم هو المرجع
           LocalStore.status = (rows[0]['status'] ?? '').toString();
           isReturning = true;
         }
       } else if (isReturning) {
+        // الحساب موجود محليا وغير موجود بالخادم: ارفعه بنفس الرقم
         try {
           await ApiClient.insertRow('profiles', {
             'name': name,
@@ -1439,6 +1936,7 @@ class _Screen1RegisterState extends State<Screen1Register> {
           });
         } catch (_) {}
       } else {
+        // حساب جديد فعلا
         num = generatePersonalNumber();
         for (int i = 0; i < 5; i++) {
           final ex = await ApiClient.getRows('profiles', {
@@ -1460,6 +1958,7 @@ class _Screen1RegisterState extends State<Screen1Register> {
       }
     } catch (e) {
       if (num.isEmpty) {
+        // لا حساب محلي ولا وصول للخادم: لا نولّد رقما جديدا ابدا
         if (mounted) {
           setState(() {
             _loading = false;
@@ -1469,6 +1968,7 @@ class _Screen1RegisterState extends State<Screen1Register> {
         }
         return;
       }
+      // يوجد رقم محلي: نكمل به دون الخادم
     }
 
     LocalStore.name = name;
@@ -1481,12 +1981,12 @@ class _Screen1RegisterState extends State<Screen1Register> {
     if (isReturning) {
       Navigator.pushReplacement(
         context,
-        iqRoute(const Screen4Contacts()),
+        MaterialPageRoute(builder: (_) => const Screen4Contacts()),
       );
     } else {
       Navigator.pushReplacement(
         context,
-        iqRoute(Screen2PersonalNumber(number: num)),
+        MaterialPageRoute(builder: (_) => Screen2PersonalNumber(number: num)),
       );
     }
   }
@@ -1502,18 +2002,18 @@ class _Screen1RegisterState extends State<Screen1Register> {
               width: double.infinity,
               decoration: const BoxDecoration(
                 gradient: kHeaderGradient,
-                borderRadius: BorderRadius.vertical(bottom: Radius.circular(42)),
+                borderRadius: BorderRadius.vertical(bottom: Radius.circular(40)),
                 boxShadow: [
                   BoxShadow(
                     color: Color(0x551B3A8F),
-                    blurRadius: 18,
-                    offset: Offset(0, 7),
+                    blurRadius: 16,
+                    offset: Offset(0, 6),
                   ),
                 ],
               ),
               child: ClipRRect(
                 borderRadius:
-                    const BorderRadius.vertical(bottom: Radius.circular(42)),
+                    const BorderRadius.vertical(bottom: Radius.circular(40)),
                 child: Stack(
                   alignment: Alignment.topCenter,
                   children: [
@@ -1553,8 +2053,7 @@ class _Screen1RegisterState extends State<Screen1Register> {
                             const Text(
                               'شلونكم چات - IQ',
                               style: TextStyle(
-                                fontFamily: kArabicFont,
-                                fontSize: 30,
+                                fontSize: 32,
                                 fontWeight: FontWeight.bold,
                                 color: Colors.white,
                               ),
@@ -1563,8 +2062,7 @@ class _Screen1RegisterState extends State<Screen1Register> {
                             const Text(
                               'تطبيق تواصل اجتماعي عراقي',
                               style: TextStyle(
-                                fontFamily: kArabicFont,
-                                fontSize: 17,
+                                fontSize: 18,
                                 fontWeight: FontWeight.w600,
                                 color: kGoldLight,
                               ),
@@ -1576,7 +2074,6 @@ class _Screen1RegisterState extends State<Screen1Register> {
                                 'سجل بدون رقم تلفون او ايميل واحصل على رقم شخصي',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
-                                  fontFamily: kArabicFont,
                                   fontSize: 14.5,
                                   fontWeight: FontWeight.w600,
                                   height: 1.4,
@@ -1600,76 +2097,61 @@ class _Screen1RegisterState extends State<Screen1Register> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-              child: GoldCard(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  children: [
-                    iqLabel('سجل اسمك'),
-                    TextField(
-                      controller: _name,
-                      decoration: iqInput('اسم المستخدم ( عربي او انكليزي )'),
-                    ),
-                    const SizedBox(height: 18),
-                    iqLabel('انشاء كلمة مرور قوية'),
-                    TextField(
-                      controller: _pass,
-                      obscureText: _obscure,
-                      textDirection: TextDirection.ltr,
-                      decoration: iqInput(
-                        'Password',
-                        suffix: IconButton(
-                          icon: Icon(
-                            _obscure ? Icons.visibility : Icons.visibility_off,
-                            color: kRoyal,
-                          ),
-                          onPressed: () => setState(() => _obscure = !_obscure),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFF8E6),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: kGold.withOpacity(0.55)),
-                      ),
-                      child: const Text(
-                        'كلمة المرور يجب ان تكون 8 احرف، وتحتوي على حرف كبير ورقم وحرف خاص',
-                        style: TextStyle(
-                          fontFamily: kArabicFont,
-                          fontSize: 12.5,
-                          color: Colors.black54,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                    const SizedBox(height: 22),
-                    GradientButton(
-                      label: 'تسجيل',
-                      loading: _loading,
-                      onPressed: _loading ? null : _register,
-                    ),
-                    if (_msg.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        _msg,
-                        style: const TextStyle(color: Colors.red, fontSize: 13),
-                        textAlign: TextAlign.center,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 24),
+              padding: const EdgeInsets.fromLTRB(24, 26, 24, 16),
               child: Column(
                 children: [
-                  OrnamentDivider(),
-                  CreatorWatermark(),
+                  iqLabel('سجل اسمك'),
+                  TextField(
+                    controller: _name,
+                    decoration: iqInput('اسم المستخدم ( عربي او انكليزي )'),
+                  ),
+                  const SizedBox(height: 18),
+                  iqLabel('انشاء كلمة مرور قوية'),
+                  TextField(
+                    controller: _pass,
+                    obscureText: _obscure,
+                    textDirection: TextDirection.ltr,
+                    decoration: iqInput(
+                      'Password',
+                      suffix: IconButton(
+                        icon: Icon(
+                          _obscure ? Icons.visibility : Icons.visibility_off,
+                          color: kRoyal,
+                        ),
+                        onPressed: () => setState(() => _obscure = !_obscure),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF8E6),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: kGold.withOpacity(0.5)),
+                    ),
+                    child: const Text(
+                      'كلمة المرور يجب ان تكون 8 احرف، وتحتوي على حرف كبير ورقم وحرف خاص',
+                      style: TextStyle(fontSize: 13, color: Colors.black54),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  GradientButton(
+                    label: 'تسجيل',
+                    loading: _loading,
+                    onPressed: _loading ? null : _register,
+                  ),
+                  const SizedBox(height: 10),
+                  if (_msg.isNotEmpty)
+                    Text(
+                      _msg,
+                      style: const TextStyle(color: Colors.red),
+                      textAlign: TextAlign.center,
+                    ),
+                  const OrnamentDivider(),
+                  const CreatorWatermark(),
                 ],
               ),
             ),
@@ -1690,8 +2172,7 @@ class Screen2PersonalNumber extends StatelessWidget {
       backgroundColor: kBeige,
       body: Stack(
         children: [
-          const GeoPattern(color: Color(0x0F1B3A8F), cell: 54),
-          const IshtarWatermark(),
+          const LuxuryBackdrop(),
           SafeArea(
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
@@ -1715,8 +2196,7 @@ class Screen2PersonalNumber extends StatelessWidget {
                   const Text(
                     'شلونكم چات - IQ',
                     style: TextStyle(
-                      fontFamily: kArabicFont,
-                      fontSize: 26,
+                      fontSize: 28,
                       fontWeight: FontWeight.bold,
                       color: kRoyal,
                     ),
@@ -1728,14 +2208,13 @@ class Screen2PersonalNumber extends StatelessWidget {
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
                       color: const Color(0xFFFFEDED),
-                      borderRadius: BorderRadius.circular(15),
-                      border: Border.all(color: Colors.red.withOpacity(0.35)),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.red.withOpacity(0.3)),
                     ),
                     child: const Text(
                       'احفظ رقمك الشخصي فمن خلاله تضيف جهات اتصالك ويضيفونك',
                       style: TextStyle(
-                        fontFamily: kArabicFont,
-                        fontSize: 15,
+                        fontSize: 16,
                         fontWeight: FontWeight.bold,
                         color: Colors.red,
                       ),
@@ -1746,7 +2225,7 @@ class Screen2PersonalNumber extends StatelessWidget {
                   GoldCard(
                     padding: EdgeInsets.zero,
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(18),
+                      borderRadius: BorderRadius.circular(16),
                       child: Column(
                         children: [
                           Container(
@@ -1758,7 +2237,6 @@ class Screen2PersonalNumber extends StatelessWidget {
                               'بطاقة الرقم الشخصي',
                               textAlign: TextAlign.center,
                               style: TextStyle(
-                                fontFamily: kArabicFont,
                                 color: kGoldLight,
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
@@ -1783,7 +2261,6 @@ class Screen2PersonalNumber extends StatelessWidget {
                                 const Text(
                                   'اضغط مطولا للنسخ',
                                   style: TextStyle(
-                                    fontFamily: kArabicFont,
                                     fontSize: 12,
                                     color: Colors.black45,
                                   ),
@@ -1800,7 +2277,7 @@ class Screen2PersonalNumber extends StatelessWidget {
                     label: 'ادخل',
                     onPressed: () => Navigator.pushReplacement(
                       context,
-                      iqRoute(const Screen3Profile()),
+                      MaterialPageRoute(builder: (_) => const Screen3Profile()),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -1915,7 +2392,7 @@ class _Screen3ProfileState extends State<Screen3Profile> {
     }
     Navigator.pushReplacement(
       context,
-      iqRoute(const Screen4Contacts()),
+      MaterialPageRoute(builder: (_) => const Screen4Contacts()),
     );
   }
 
@@ -1933,29 +2410,21 @@ class _Screen3ProfileState extends State<Screen3Profile> {
       ),
       body: Stack(
         children: [
-          const GeoPattern(color: Color(0x0F1B3A8F), cell: 54),
-          const IshtarWatermark(),
+          const LuxuryBackdrop(),
           SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: Column(
               children: [
                 const SizedBox(height: 10),
-                PressScale(
+                GestureDetector(
                   onTap: _pickPhoto,
                   child: Stack(
                     children: [
                       Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
+                        padding: const EdgeInsets.all(3.5),
+                        decoration: const BoxDecoration(
                           gradient: kGoldGradient,
                           shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: kGold.withOpacity(0.35),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
                         ),
                         child: CircleAvatar(
                           radius: 58,
@@ -1978,14 +2447,14 @@ class _Screen3ProfileState extends State<Screen3Profile> {
                           width: 36,
                           height: 36,
                           decoration: BoxDecoration(
-                            gradient: kGoldGradient,
+                            color: kGold,
                             shape: BoxShape.circle,
                             border: Border.all(color: Colors.white, width: 2),
                           ),
                           child: const Icon(
                             Icons.camera_alt,
                             size: 18,
-                            color: kNight,
+                            color: Colors.white,
                           ),
                         ),
                       ),
@@ -2009,7 +2478,7 @@ class _Screen3ProfileState extends State<Screen3Profile> {
                                 controller: _nameCtrl,
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
-                                  fontSize: 19,
+                                  fontSize: 20,
                                   fontWeight: FontWeight.bold,
                                   color: kRoyal,
                                 ),
@@ -2019,7 +2488,7 @@ class _Screen3ProfileState extends State<Screen3Profile> {
                             : Text(
                                 LocalStore.name,
                                 style: const TextStyle(
-                                  fontSize: 19,
+                                  fontSize: 20,
                                   fontWeight: FontWeight.bold,
                                   color: kRoyal,
                                 ),
@@ -2062,6 +2531,7 @@ class _Screen3ProfileState extends State<Screen3Profile> {
   }
 }
 
+// رفع صورتي الشخصية الى الخادم حتى تظهر عند اصدقائي
 class ProfilePhoto {
   static bool _running = false;
   static String _lastPath = '';
@@ -2102,6 +2572,7 @@ class ProfilePhoto {
   }
 }
 
+// صورة شخصية دائرية (صورة الصديق او الرمز الافتراضي)
 class UserAvatar extends StatelessWidget {
   final String photo;
   final double radius;
@@ -2264,6 +2735,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         if (n.isNotEmpty && !nums.contains(n)) nums.add(n);
       }
 
+      // الرسائل غير المقروءة (للعداد وللتعرف على من راسلني ولم اضفه)
       final unreadRows = await ApiClient.getRows('messages', {
         'select': 'sender_number',
         'receiver_number': 'eq.$me',
@@ -2298,6 +2770,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         }
       }
 
+      // صور الاصدقاء (في طلب منفصل حتى لا تتعطل القائمة اذا لم يُشغَّل كود SQL)
       final photos = <String, String>{};
       for (final c in _contacts) {
         final cn = (c['friend_number'] ?? '').toString();
@@ -2347,6 +2820,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       if (_contacts.isEmpty) _contacts = List.from(LocalStore.contacts);
     }
 
+    // المجموعات (منفصلة حتى لا تتعطل قائمة الاصدقاء اذا لم يُشغَّل كود SQL)
     try {
       final mem = await ApiClient.getRows('group_members', {
         'select': 'group_id',
@@ -2389,6 +2863,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             gcounts[gid] = (gcounts[gid] ?? 0) + 1;
           }
         }
+        // مجموعة جديدة بالنسبة لي: لا نعتبر رسائلها القديمة غير مقروءة
         for (final g in ids) {
           if (seen['$g'] == null) {
             await GroupSeen.set(g, firstMax[g] ?? 0);
@@ -2496,6 +2971,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     );
     if (confirm != true) return;
 
+    // اضافة متبادلة: انت تضيفه وهو يضيفك تلقائيا ليتمكن من مراسلتك
     try {
       await ApiClient.insertRow('contacts', {
         'owner_number': LocalStore.personalNumber,
@@ -2623,25 +3099,16 @@ class _Screen4ContactsState extends State<Screen4Contacts>
           color: online ? Colors.green : Colors.red,
           shape: BoxShape.circle,
           border: Border.all(color: Colors.white, width: 2),
-          boxShadow: [
-            BoxShadow(
-              color: (online ? Colors.green : Colors.red).withOpacity(0.45),
-              blurRadius: 5,
-            ),
-          ],
         ),
       );
 
   Widget _emptyNote(String t) => Center(
         child: Padding(
           padding: const EdgeInsets.all(30),
-          child: GoldCard(
-            padding: const EdgeInsets.all(22),
-            child: Text(
-              t,
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.black54, fontSize: 15),
-            ),
+          child: Text(
+            t,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.black54, fontSize: 15),
           ),
         ),
       );
@@ -2660,64 +3127,64 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             (f['friend_number'] ?? f['personal_number'] ?? '').toString();
         final online = f['is_online'] == true;
         final unread = (f['unread'] ?? 0) as int;
-        return PressScale(
-          onTap: () async {
-            _inChat = true;
-            await Navigator.push(
-              context,
-              iqRoute(
-                Screen5Chat(
-                  friendName: name,
-                  friendNumber: num,
-                  isOnline: online,
-                  friendPhoto: (f['photo'] ?? '').toString(),
-                ),
-              ),
-            );
-            _inChat = false;
-            _load(silent: true);
-          },
+        return FadeSlideIn(
+          index: i,
           child: GoldCard(
-            margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            padding: EdgeInsets.zero,
-            child: ListTile(
-              leading: Stack(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(2.2),
-                    decoration: const BoxDecoration(
-                      gradient: kGoldGradient,
-                      shape: BoxShape.circle,
-                    ),
-                    child: UserAvatar(photo: (f['photo'] ?? '').toString()),
+          margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          padding: EdgeInsets.zero,
+          child: ListTile(
+            leading: Stack(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: const BoxDecoration(
+                    gradient: kGoldGradient,
+                    shape: BoxShape.circle,
                   ),
-                  Positioned(bottom: 0, left: 0, child: _presenceDot(online)),
-                ],
-              ),
-              title: Text(
-                name,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: kNight,
+                  child: UserAvatar(photo: (f['photo'] ?? '').toString()),
                 ),
-              ),
-              subtitle: Row(
-                children: [
-                  Text(num, textDirection: TextDirection.ltr),
-                  const SizedBox(width: 8),
-                  Text(
-                    online ? 'متصل' : 'غير متصل',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: online ? Colors.green : Colors.red,
-                    ),
-                  ),
-                ],
-              ),
-              trailing: _unreadBadge(unread),
+                Positioned(bottom: 0, left: 0, child: _presenceDot(online)),
+              ],
             ),
+            title: Text(
+              name,
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                color: kNight,
+              ),
+            ),
+            subtitle: Row(
+              children: [
+                Text(num, textDirection: TextDirection.ltr),
+                const SizedBox(width: 8),
+                Text(
+                  online ? 'متصل' : 'غير متصل',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: online ? Colors.green : Colors.red,
+                  ),
+                ),
+              ],
+            ),
+            trailing: _unreadBadge(unread),
+            onTap: () async {
+              _inChat = true;
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => Screen5Chat(
+                    friendName: name,
+                    friendNumber: num,
+                    isOnline: online,
+                    friendPhoto: (f['photo'] ?? '').toString(),
+                  ),
+                ),
+              );
+              _inChat = false;
+              _load(silent: true);
+            },
           ),
+        ),
         );
       },
     );
@@ -2728,9 +3195,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFFFF4D4D), Color(0xFFC62828)],
-          ),
+          color: Colors.red,
           borderRadius: BorderRadius.circular(14),
           boxShadow: const [
             BoxShadow(
@@ -2754,7 +3219,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
 
   Widget _settingsMenu() => PopupMenuButton<int>(
         tooltip: 'الاعدادات',
-        icon: const Icon(Icons.settings, color: kGoldLight, size: 22),
+        icon: const Icon(Icons.settings, color: kGold, size: 22),
         color: Colors.white,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
@@ -2764,14 +3229,16 @@ class _Screen4ContactsState extends State<Screen4Contacts>
           if (v == 1) {
             await Navigator.push(
               context,
-              iqRoute(const Screen3Profile(edit: true)),
+              MaterialPageRoute(
+                builder: (_) => const Screen3Profile(edit: true),
+              ),
             );
             if (mounted) setState(() {});
             _load(silent: true);
           } else {
             Navigator.push(
               context,
-              iqRoute(const NotesScreen()),
+              MaterialPageRoute(builder: (_) => const NotesScreen()),
             );
           }
         },
@@ -2811,47 +3278,48 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         final name = (g['name'] ?? 'مجموعة').toString();
         final gid = g['id'] as int;
         final unread = (g['unread'] ?? 0) as int;
-        return PressScale(
-          onTap: () async {
-            _inChat = true;
-            await Navigator.push(
-              context,
-              iqRoute(
-                Screen5Chat(
-                  friendName: name,
-                  groupId: gid,
-                ),
-              ),
-            );
-            _inChat = false;
-            _load(silent: true);
-          },
+        return FadeSlideIn(
+          index: i,
           child: GoldCard(
-            margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            padding: EdgeInsets.zero,
-            child: ListTile(
-              leading: Container(
-                padding: const EdgeInsets.all(2.2),
-                decoration: const BoxDecoration(
-                  gradient: kGoldGradient,
-                  shape: BoxShape.circle,
-                ),
-                child: const CircleAvatar(
-                  backgroundColor: kTurquoise,
-                  child: Icon(Icons.groups, color: Colors.white),
-                ),
+          margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          padding: EdgeInsets.zero,
+          child: ListTile(
+            leading: Container(
+              padding: const EdgeInsets.all(2),
+              decoration: const BoxDecoration(
+                gradient: kGoldGradient,
+                shape: BoxShape.circle,
               ),
-              title: Text(
-                name,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: kNight,
-                ),
+              child: const CircleAvatar(
+                backgroundColor: kTurquoise,
+                child: Icon(Icons.groups, color: Colors.white),
               ),
-              subtitle: const Text('مجموعة'),
-              trailing: _unreadBadge(unread),
             ),
+            title: Text(
+              name,
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                color: kNight,
+              ),
+            ),
+            subtitle: const Text('مجموعة'),
+            trailing: _unreadBadge(unread),
+            onTap: () async {
+              _inChat = true;
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => Screen5Chat(
+                    friendName: name,
+                    groupId: gid,
+                  ),
+                ),
+              );
+              _inChat = false;
+              _load(silent: true);
+            },
           ),
+        ),
         );
       },
     );
@@ -2867,8 +3335,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
           'شلونكم چات',
           style: TextStyle(
             fontWeight: FontWeight.bold,
-            fontSize: 20,
-            letterSpacing: 0.4,
+            fontSize: 21,
+            letterSpacing: 0.5,
           ),
         ),
         actions: [
@@ -2877,15 +3345,24 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         ],
         bottom: TabBar(
           controller: _tab,
-          indicatorColor: kGoldLight,
-          indicatorWeight: 3,
-          labelColor: kGoldLight,
-          unselectedLabelColor: Colors.white70,
-          labelStyle: const TextStyle(
-            fontFamily: kArabicFont,
-            fontWeight: FontWeight.bold,
-            fontSize: 14.5,
+          indicatorSize: TabBarIndicatorSize.tab,
+          indicatorPadding:
+              const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          indicator: BoxDecoration(
+            gradient: kGoldGradient,
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x66E6B143),
+                blurRadius: 8,
+                offset: Offset(0, 3),
+              ),
+            ],
           ),
+          dividerColor: Colors.transparent,
+          labelColor: kNight,
+          unselectedLabelColor: Colors.white70,
+          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
           tabs: const [
             Tab(text: 'الأصدقاء'),
             Tab(text: 'المجموعات'),
@@ -2895,8 +3372,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       ),
       body: Stack(
         children: [
-          const GeoPattern(color: Color(0x0F1B3A8F), cell: 54),
-          const IshtarWatermark(),
+          const LuxuryBackdrop(),
           _loading
               ? const Center(child: CircularProgressIndicator(color: kRoyal))
               : TabBarView(
@@ -2908,22 +3384,20 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       floatingActionButton: _tab.index == 2
           ? null
           : FloatingActionButton.extended(
-              onPressed: onFriends ? _addFriend : _createGroup,
-              backgroundColor: kGoldLight,
-              foregroundColor: kNight,
-              elevation: 6,
-              icon: Icon(onFriends ? Icons.person_add : Icons.group_add),
-              label: Text(
-                onFriends ? 'إضافة صديق' : 'مجموعة جديدة',
-                style: const TextStyle(
-                  fontFamily: kArabicFont,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
+        onPressed: onFriends ? _addFriend : _createGroup,
+        backgroundColor: kGold,
+        foregroundColor: kNight,
+        icon: Icon(onFriends ? Icons.person_add : Icons.group_add),
+        label: Text(
+          onFriends ? 'إضافة صديق' : 'مجموعة جديدة',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+      ),
     );
   }
 }
+
+// ===================== شاشة المحادثة (فردية او مجموعة) =====================
 
 // ===================== المرفقات (مستندات / صوت / فيديو) =====================
 String fmtSize(int b) {
@@ -3084,7 +3558,7 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
               isAudio
                   ? (_playing ? Icons.pause : Icons.play_arrow)
                   : fileIconFor(_name, widget.type),
-              color: kNight,
+              color: Colors.white,
               size: 26,
             ),
     );
@@ -3109,7 +3583,7 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
             value: prog,
             minHeight: 4,
             backgroundColor: sub.withOpacity(0.3),
-            color: kGoldLight,
+            color: kGold,
           ),
           const SizedBox(height: 4),
           Text(
@@ -3215,7 +3689,7 @@ class _NotesScreenState extends State<NotesScreen> {
       ),
       body: Stack(
         children: [
-          const GeoPattern(color: Color(0x0F1B3A8F), cell: 54),
+          const LuxuryBackdrop(),
           Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -3224,15 +3698,8 @@ class _NotesScreenState extends State<NotesScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(15),
-                    border: Border.all(color: kGold.withOpacity(0.75)),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x141B3A8F),
-                        blurRadius: 6,
-                        offset: Offset(0, 2),
-                      ),
-                    ],
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: kGold.withOpacity(0.7)),
                   ),
                   child: Row(
                     children: [
@@ -3275,13 +3742,13 @@ class _NotesScreenState extends State<NotesScreen> {
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: kGold, width: 1.3),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: kGold, width: 1.2),
                       boxShadow: const [
                         BoxShadow(
                           color: Color(0x1F1B3A8F),
-                          blurRadius: 10,
-                          offset: Offset(0, 4),
+                          blurRadius: 8,
+                          offset: Offset(0, 3),
                         ),
                       ],
                     ),
@@ -3291,7 +3758,7 @@ class _NotesScreenState extends State<NotesScreen> {
                       maxLines: null,
                       minLines: null,
                       textAlignVertical: TextAlignVertical.top,
-                      style: TextStyle(fontSize: _size, height: 1.55),
+                      style: TextStyle(fontSize: _size, height: 1.5),
                       decoration: const InputDecoration(
                         border: InputBorder.none,
                         hintText: 'اكتب ملاحظاتك هنا...',
@@ -3373,8 +3840,8 @@ class _Screen5ChatState extends State<Screen5Chat> {
       if (_scroll.hasClients) {
         _scroll.animateTo(
           _scroll.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
         );
       }
     });
@@ -3441,6 +3908,7 @@ class _Screen5ChatState extends State<Screen5Chat> {
               '(and(sender_number.eq.$me,receiver_number.eq.$peer),and(sender_number.eq.$peer,receiver_number.eq.$me))',
           'order': 'created_at.asc',
         });
+        // حالة الصديق (متصل / غير متصل)
         try {
           final p = await ApiClient.getRows('profiles', {
             'select': 'is_online,last_seen',
@@ -3451,6 +3919,7 @@ class _Screen5ChatState extends State<Screen5Chat> {
         } catch (_) {}
       }
 
+      // الرسائل التي حذفتها انت (عندك فقط) لا تظهر لك
       final vis = res
           .where((m) =>
               !(m['sender_number'] == me && m['hidden_for_sender'] == true))
@@ -3564,7 +4033,7 @@ class _Screen5ChatState extends State<Screen5Chat> {
       context: context,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (c) => SafeArea(
         child: Column(
@@ -3585,7 +4054,7 @@ class _Screen5ChatState extends State<Screen5Chat> {
       ListTile(
         leading: CircleAvatar(
           backgroundColor: kRoyal,
-          child: Icon(icon, color: kGoldLight),
+          child: Icon(icon, color: kGold),
         ),
         title: Text(label),
         onTap: () {
@@ -3643,6 +4112,7 @@ class _Screen5ChatState extends State<Screen5Chat> {
     await _load();
   }
 
+  // حذف الرسالة من جهة المرسل فقط
   Future<void> _deleteMine(Map m) async {
     final id = m['id'];
     if (id == null) return;
@@ -3752,8 +4222,8 @@ class _Screen5ChatState extends State<Screen5Chat> {
   void _openImage(Map m) {
     Navigator.push(
       context,
-      iqRoute(
-        Scaffold(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
           backgroundColor: Colors.black,
           appBar: AppBar(
             title: const Text('الصورة'),
@@ -3779,23 +4249,20 @@ class _Screen5ChatState extends State<Screen5Chat> {
       return const Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.done_all, size: 14, color: Colors.white),
-          SizedBox(width: 3),
-          Text(
-            'تمت القراءة',
-            style: TextStyle(fontSize: 10.5, color: Colors.white),
-          ),
+          Icon(Icons.done_all, size: 14, color: Colors.blue),
+          SizedBox(width: 2),
+          Text('تمت القراءة', style: TextStyle(fontSize: 10, color: Colors.blue)),
         ],
       );
     }
     return const Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.done, size: 14, color: Colors.white70),
-        SizedBox(width: 3),
+        Icon(Icons.done, size: 14, color: Colors.black45),
+        SizedBox(width: 2),
         Text(
           'تم الإرسال',
-          style: TextStyle(fontSize: 10.5, color: Colors.white70),
+          style: TextStyle(fontSize: 10, color: Colors.black45),
         ),
       ],
     );
@@ -3807,8 +4274,8 @@ class _Screen5ChatState extends State<Screen5Chat> {
       return GestureDetector(
         onTap: () => _openImage(m),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: _imageOf(m, w: 185, h: 145),
+          borderRadius: BorderRadius.circular(10),
+          child: _imageOf(m, w: 180, h: 140),
         ),
       );
     }
@@ -3819,16 +4286,12 @@ class _Screen5ChatState extends State<Screen5Chat> {
     if (type == 'sticker') {
       final s = findSticker(content);
       if (s != null) {
-        return SizedBox(width: 132, height: 112, child: stickerCard(s));
+        return SizedBox(width: 150, height: 130, child: stickerCard(s));
       }
     }
     return Text(
       content,
-      style: TextStyle(
-        fontSize: 15,
-        height: 1.45,
-        color: isMine ? Colors.white : Colors.black87,
-      ),
+      style: TextStyle(color: isMine ? Colors.white : Colors.black87),
     );
   }
 
@@ -3841,7 +4304,7 @@ class _Screen5ChatState extends State<Screen5Chat> {
           children: [
             Text(
               widget.friendName,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
             ),
             Text(
               _names.isEmpty ? 'مجموعة' : '${_names.length} عضو',
@@ -3858,7 +4321,7 @@ class _Screen5ChatState extends State<Screen5Chat> {
       center: false,
       title: Row(children: [
         Container(
-          padding: const EdgeInsets.all(2.2),
+          padding: const EdgeInsets.all(2),
           decoration: const BoxDecoration(
             gradient: kGoldGradient,
             shape: BoxShape.circle,
@@ -3868,38 +4331,37 @@ class _Screen5ChatState extends State<Screen5Chat> {
         const SizedBox(width: 10),
         Expanded(
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.friendName,
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+          ),
+          Row(
             children: [
               Text(
-                widget.friendName,
-                style:
-                    const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                widget.friendNumber,
+                style: const TextStyle(fontSize: 12, color: Colors.white70),
+                textDirection: TextDirection.ltr,
               ),
-              Row(
-                children: [
-                  Text(
-                    widget.friendNumber,
-                    style: const TextStyle(fontSize: 12, color: Colors.white70),
-                    textDirection: TextDirection.ltr,
-                  ),
-                  const SizedBox(width: 6),
-                  Container(
-                    width: 9,
-                    height: 9,
-                    decoration: BoxDecoration(
-                      color: _online ? Colors.greenAccent : Colors.redAccent,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    _online ? 'متصل' : 'غير متصل',
-                    style: const TextStyle(fontSize: 12, color: Colors.white70),
-                  ),
-                ],
+              const SizedBox(width: 6),
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: _online ? Colors.greenAccent : Colors.redAccent,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                _online ? 'متصل' : 'غير متصل',
+                style: const TextStyle(fontSize: 12, color: Colors.white70),
               ),
             ],
           ),
+        ],
+      ),
         ),
       ]),
     );
@@ -3918,8 +4380,7 @@ class _Screen5ChatState extends State<Screen5Chat> {
       appBar: _appBar(),
       body: Stack(
         children: [
-          const GeoPattern(color: Color(0x0F1B3A8F), cell: 54),
-          const IshtarWatermark(),
+          const LuxuryBackdrop(),
           Column(
             children: [
               Expanded(
@@ -3929,23 +4390,18 @@ class _Screen5ChatState extends State<Screen5Chat> {
                       )
                     : ListView.builder(
                         controller: _scroll,
-                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        padding: const EdgeInsets.symmetric(vertical: 8),
                         itemCount: shown.length,
                         itemBuilder: (c, i) {
                           final m = shown[i] as Map;
                           final isMine =
                               m['sender_number'] == LocalStore.personalNumber;
                           final sender = (m['sender_number'] ?? '').toString();
-                          final isSticker =
-                              (m['message_type'] ?? 'text') == 'sticker' &&
-                                  findSticker((m['content'] ?? '').toString()) !=
-                                      null;
                           return Align(
                             alignment: isMine
                                 ? Alignment.centerRight
                                 : Alignment.centerLeft,
-                            child: PressScale(
-                              scale: 0.985,
+                            child: GestureDetector(
                               onLongPress: (isMine && m['id'] != null)
                                   ? () => _msgMenu(m)
                                   : null,
@@ -3955,19 +4411,13 @@ class _Screen5ChatState extends State<Screen5Chat> {
                                   horizontal: 12,
                                   vertical: 4,
                                 ),
-                                padding: isSticker
-                                    ? const EdgeInsets.all(4)
-                                    : const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 10,
-                                      ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
                                 decoration: BoxDecoration(
-                                  gradient: isSticker
-                                      ? null
-                                      : (isMine ? kMineGradient : null),
-                                  color: isSticker
-                                      ? Colors.transparent
-                                      : (isMine ? null : Colors.white),
+                                  gradient: isMine ? kMineGradient : null,
+                                  color: isMine ? null : Colors.white,
                                   borderRadius: BorderRadius.only(
                                     topLeft: const Radius.circular(18),
                                     topRight: const Radius.circular(18),
@@ -3976,20 +4426,18 @@ class _Screen5ChatState extends State<Screen5Chat> {
                                     bottomRight:
                                         Radius.circular(isMine ? 4 : 18),
                                   ),
-                                  border: (isSticker || isMine)
+                                  border: isMine
                                       ? null
                                       : Border.all(
-                                          color: kGold.withOpacity(0.5),
+                                          color: kGold.withOpacity(0.45),
                                         ),
-                                  boxShadow: isSticker
-                                      ? null
-                                      : const [
-                                          BoxShadow(
-                                            color: Color(0x161B3A8F),
-                                            blurRadius: 7,
-                                            offset: Offset(0, 2),
-                                          ),
-                                        ],
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Color(0x141B3A8F),
+                                      blurRadius: 6,
+                                      offset: Offset(0, 2),
+                                    ),
+                                  ],
                                 ),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -4008,11 +4456,8 @@ class _Screen5ChatState extends State<Screen5Chat> {
                                         ),
                                       ),
                                     _bubbleBody(m, isMine),
-                                    if (!isMine) ...[],
-                                    if (isMine && !_isGroup) ...[
-                                      const SizedBox(height: 4),
-                                      _readIcon(m),
-                                    ],
+                                    const SizedBox(height: 4),
+                                    _readIcon(m),
                                   ],
                                 ),
                               ),
@@ -4029,20 +4474,27 @@ class _Screen5ChatState extends State<Screen5Chat> {
               Container(
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
                 decoration: const BoxDecoration(
-                  color: Colors.white,
-                  border: Border(top: BorderSide(color: kGold, width: 1.3)),
+                  gradient: LinearGradient(
+                    colors: [Colors.white, Color(0xFFFFF6E0)],
+                  ),
+                  border: Border(top: BorderSide(color: kGold, width: 1.6)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Color(0x222146C7),
+                      blurRadius: 12,
+                      offset: Offset(0, -4),
+                    ),
+                  ],
                 ),
                 child: SafeArea(
                   top: false,
                   child: Row(
                     children: [
                       IconButton(
-                        icon: Icon(
-                          _showPanel
-                              ? Icons.keyboard
-                              : Icons.emoji_emotions_outlined,
+                        icon: const Icon(
+                          Icons.emoji_emotions_outlined,
                           color: kRoyal,
-                          size: 27,
+                          size: 28,
                         ),
                         onPressed: () =>
                             setState(() => _showPanel = !_showPanel),
@@ -4069,14 +4521,13 @@ class _Screen5ChatState extends State<Screen5Chat> {
                               vertical: 10,
                             ),
                             border: ob(kGold, 1),
-                            enabledBorder: ob(kGold.withOpacity(0.65), 1),
-                            focusedBorder: ob(kRoyal, 1.7),
+                            enabledBorder: ob(kGold.withOpacity(0.6), 1),
+                            focusedBorder: ob(kRoyal, 1.6),
                           ),
                         ),
                       ),
                       const SizedBox(width: 8),
-                      PressScale(
-                        scale: 0.92,
+                      GestureDetector(
                         onTap: () => _sendText(_ctrl.text),
                         child: Container(
                           width: 46,
@@ -4085,13 +4536,13 @@ class _Screen5ChatState extends State<Screen5Chat> {
                             gradient: kHeaderGradient,
                             shape: BoxShape.circle,
                             border: Border.fromBorderSide(
-                              BorderSide(color: kGoldLight, width: 1.5),
+                              BorderSide(color: kGoldLight, width: 1.8),
                             ),
                             boxShadow: [
                               BoxShadow(
-                                color: Color(0x381B3A8F),
-                                blurRadius: 8,
-                                offset: Offset(0, 3),
+                                color: Color(0x662146C7),
+                                blurRadius: 10,
+                                offset: Offset(0, 4),
                               ),
                             ],
                           ),
@@ -4197,18 +4648,18 @@ class GlassCard extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            Colors.white.withOpacity(0.18),
-            Colors.white.withOpacity(0.06),
+            Colors.white.withOpacity(0.16),
+            Colors.white.withOpacity(0.05),
           ],
         ),
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(
-          color: border ?? kGoldLight.withOpacity(0.6),
-          width: 1.35,
+          color: border ?? kGoldLight.withOpacity(0.55),
+          width: 1.3,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.3),
+            color: Colors.black.withOpacity(0.28),
             blurRadius: 16,
             offset: const Offset(0, 7),
           ),
@@ -4223,9 +4674,9 @@ Widget statPill(String text, {Color color = kGoldLight, IconData? icon}) =>
     Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
       decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.3),
+        color: Colors.black.withOpacity(0.28),
         borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: color.withOpacity(0.75), width: 1.2),
+        border: Border.all(color: color.withOpacity(0.7), width: 1.2),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -4239,7 +4690,7 @@ Widget statPill(String text, {Color color = kGoldLight, IconData? icon}) =>
             style: TextStyle(
               color: color,
               fontWeight: FontWeight.bold,
-              fontSize: 13.5,
+              fontSize: 14,
             ),
           ),
         ],
@@ -4247,42 +4698,44 @@ Widget statPill(String text, {Color color = kGoldLight, IconData? icon}) =>
     );
 
 Widget goldButton(String label, VoidCallback? onTap, {IconData? icon}) {
-  return PressScale(
-    onTap: onTap,
-    child: Opacity(
-      opacity: onTap == null ? 0.5 : 1,
-      child: Container(
-        height: 53,
-        decoration: BoxDecoration(
-          gradient: kGoldGradient,
-          borderRadius: BorderRadius.circular(17),
-          border: Border.all(color: const Color(0xFFFFF0B8), width: 1.2),
-          boxShadow: [
-            BoxShadow(
-              color: kGold.withOpacity(0.45),
-              blurRadius: 14,
-              offset: const Offset(0, 5),
-            ),
-          ],
-        ),
-        child: Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (icon != null) ...[
-                Icon(icon, color: kNight, size: 22),
-                const SizedBox(width: 8),
-              ],
-              Text(
-                label,
-                style: const TextStyle(
-                  fontFamily: kArabicFont,
-                  color: kNight,
-                  fontSize: 16.5,
-                  fontWeight: FontWeight.bold,
+  return Opacity(
+    opacity: onTap == null ? 0.5 : 1,
+    child: Container(
+      height: 52,
+      decoration: BoxDecoration(
+        gradient: kGoldGradient,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: kGold.withOpacity(0.45),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, color: kNight, size: 22),
+                  const SizedBox(width: 8),
+                ],
+                Text(
+                  label,
+                  style: const TextStyle(
+                    color: kNight,
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -4298,8 +4751,8 @@ Widget glowCircle(String emoji, {double size = 96, Color glow = kGold}) =>
         shape: BoxShape.circle,
         gradient: RadialGradient(
           colors: [
-            Colors.white.withOpacity(0.24),
-            Colors.white.withOpacity(0.05),
+            Colors.white.withOpacity(0.22),
+            Colors.white.withOpacity(0.04),
           ],
         ),
         border: Border.all(color: kGoldLight, width: 2),
@@ -4351,7 +4804,7 @@ class _ConfettiBurstState extends State<ConfettiBurst>
     _ps = List.generate(
       80,
       (i) => _Particle(
-        -pi + _gRng.nextDouble() * pi,
+        -pi + _gRng.nextDouble() * pi, // الى الاعلى
         0.25 + _gRng.nextDouble() * 0.75,
         6 + _gRng.nextDouble() * 8,
         _gRng.nextDouble() * 8 - 4,
@@ -4403,11 +4856,7 @@ class _ConfettiPainter extends CustomPainter {
       canvas.rotate(p.spin * t * 3);
       canvas.drawRRect(
         RRect.fromRectAndRadius(
-          Rect.fromCenter(
-            center: Offset.zero,
-            width: p.size,
-            height: p.size * 0.55,
-          ),
+          Rect.fromCenter(center: Offset.zero, width: p.size, height: p.size * 0.55),
           const Radius.circular(2),
         ),
         Paint()..color = p.color.withOpacity(op),
@@ -4432,8 +4881,11 @@ class GamesTab extends StatelessWidget {
     List<Color> colors,
     Widget screen,
   ) {
-    return PressScale(
-      onTap: () => Navigator.push(context, iqRoute(screen)),
+    return GestureDetector(
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => screen),
+      ),
       child: Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -4441,8 +4893,8 @@ class GamesTab extends StatelessWidget {
             end: Alignment.bottomLeft,
             colors: colors,
           ),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: kGoldLight, width: 1.7),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: kGoldLight, width: 1.6),
           boxShadow: [
             BoxShadow(
               color: colors.last.withOpacity(0.55),
@@ -4455,8 +4907,12 @@ class GamesTab extends StatelessWidget {
           children: [
             Positioned.fill(
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(22),
-                child: const GeoPattern(color: Color(0x22FFFFFF), cell: 40),
+                borderRadius: BorderRadius.circular(20),
+                child: Stack(
+                  children: const [
+                    GeoPattern(color: Color(0x22FFFFFF), cell: 40),
+                  ],
+                ),
               ),
             ),
             Center(
@@ -4469,8 +4925,7 @@ class GamesTab extends StatelessWidget {
                     title,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
-                      fontFamily: kArabicFont,
-                      fontSize: 18,
+                      fontSize: 19,
                       fontWeight: FontWeight.bold,
                       color: Colors.white,
                     ),
@@ -4499,7 +4954,7 @@ class GamesTab extends StatelessWidget {
       crossAxisSpacing: 14,
       childAspectRatio: 0.88,
       children: [
-        _card(context, '🧠', 'بنك المعلومات', 'أسئلة متنوعة وفئات',
+        _card(context, '🧠', 'بنك المعلومات', '200 سؤال بفئات متنوعة',
             const [Color(0xFF6A3FD0), Color(0xFF2A1A7A)], const TriviaScreen()),
         _card(context, '❌', 'X - O', 'تحدَّ الحاسوب',
             const [Color(0xFF1B6BD6), Color(0xFF0A2A78)], const TicTacToeScreen()),
@@ -4563,6 +5018,8 @@ const List<List<Color>> kCatColors = [
   [Color(0xFF7D6608), Color(0xFF3B2F04)],
 ];
 
+// نسخة احتياطية صغيرة تعمل اذا تعذر قراءة الاسئلة من Supabase
+// الترتيب: الفئة، السؤال، الجواب الصحيح، ثلاثة اجوبة خاطئة
 const List<List<String>> kFallbackQs = [
   ['عراقيات', 'ما عاصمة العراق؟', 'بغداد', 'البصرة', 'الموصل', 'أربيل'],
   ['عراقيات', 'ما النهران الرئيسيان في العراق؟', 'دجلة والفرات', 'النيل والفرات', 'دجلة والنيل', 'الليطاني والفرات'],
@@ -4657,6 +5114,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
     super.dispose();
   }
 
+  // يجرب كل العناوين ويقبل اول رد ناجح (حتى لو الوسيط لا يعرف الجدول الجديد)
   Future<List> _fetchRows() async {
     final q = {
       'select': 'category,question,correct,wrong1,wrong2,wrong3',
@@ -4785,8 +5243,9 @@ class _TriviaScreenState extends State<TriviaScreen> {
     _runTimer();
   }
 
+  // ----- القائمة: اختيار الفئة -----
   Widget _catTile(String name, int count, List<Color> colors, String emoji) {
-    return PressScale(
+    return GestureDetector(
       onTap: () => _start(name),
       child: Container(
         decoration: BoxDecoration(
@@ -4796,7 +5255,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
             colors: colors,
           ),
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: kGoldLight.withOpacity(0.85), width: 1.4),
+          border: Border.all(color: kGoldLight.withOpacity(0.8), width: 1.3),
           boxShadow: [
             BoxShadow(
               color: colors.last.withOpacity(0.5),
@@ -4816,7 +5275,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
               style: const TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.bold,
-                fontSize: 14.5,
+                fontSize: 15,
               ),
             ),
             Text(
@@ -4847,7 +5306,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
           child: Text(
             'بنك المعلومات',
             style: TextStyle(
-              fontSize: 26,
+              fontSize: 28,
               fontWeight: FontWeight.bold,
               color: Colors.white,
             ),
@@ -4864,14 +5323,13 @@ class _TriviaScreenState extends State<TriviaScreen> {
         const SizedBox(height: 12),
         Center(child: statPill('أعلى نتيجة: $_best', icon: Icons.emoji_events)),
         const SizedBox(height: 16),
-        PressScale(
+        GestureDetector(
           onTap: () => _start('الكل'),
           child: Container(
             height: 70,
             decoration: BoxDecoration(
               gradient: kGoldGradient,
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: const Color(0xFFFFF0B8), width: 1.3),
               boxShadow: [
                 BoxShadow(
                   color: kGold.withOpacity(0.5),
@@ -4889,7 +5347,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
                   'كل الفئات (${_bank.length} سؤال)',
                   style: const TextStyle(
                     color: kNight,
-                    fontSize: 18,
+                    fontSize: 19,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -4954,6 +5412,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
     );
   }
 
+  // ----- شاشة السؤال -----
   Widget _quiz() {
     final q = _round[_i];
     final low = _left <= 5;
@@ -4965,12 +5424,10 @@ class _TriviaScreenState extends State<TriviaScreen> {
       children: [
         Row(
           children: [
-            statPill('$_score', icon: Icons.star_rounded),
+            statPill('${_score}', icon: Icons.star_rounded),
             const SizedBox(width: 8),
             if (_streak >= 2)
-              statPill('x$_streak',
-                  color: const Color(0xFFFF9F43),
-                  icon: Icons.local_fire_department),
+              statPill('x$_streak', color: const Color(0xFFFF9F43), icon: Icons.local_fire_department),
             const Spacer(),
             SizedBox(
               width: 58,
@@ -5021,15 +5478,11 @@ class _TriviaScreenState extends State<TriviaScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(kCatEmoji[q.cat] ?? '❓',
-                      style: const TextStyle(fontSize: 22)),
+                  Text(kCatEmoji[q.cat] ?? '❓', style: const TextStyle(fontSize: 22)),
                   const SizedBox(width: 6),
                   Text(
                     q.cat,
-                    style: const TextStyle(
-                        color: kGoldLight,
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold),
+                    style: const TextStyle(color: kGoldLight, fontSize: 14, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(width: 10),
                   Text(
@@ -5043,8 +5496,8 @@ class _TriviaScreenState extends State<TriviaScreen> {
                 q.q,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                  fontSize: 20,
-                  height: 1.55,
+                  fontSize: 22,
+                  height: 1.5,
                   fontWeight: FontWeight.bold,
                   color: Colors.white,
                 ),
@@ -5065,10 +5518,10 @@ class _TriviaScreenState extends State<TriviaScreen> {
     final showRight = revealed && isCorrect;
 
     List<Color> colors = [
-      Colors.white.withOpacity(0.15),
-      Colors.white.withOpacity(0.06),
+      Colors.white.withOpacity(0.14),
+      Colors.white.withOpacity(0.05),
     ];
-    Color border = kGoldLight.withOpacity(0.55);
+    Color border = kGoldLight.withOpacity(0.5);
     if (showRight) {
       colors = const [Color(0xFF1FBF75), Color(0xFF0B7A48)];
       border = const Color(0xFF7DFFB8);
@@ -5112,17 +5565,14 @@ class _TriviaScreenState extends State<TriviaScreen> {
                     height: 36,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      gradient:
-                          (showRight || isWrongPick) ? null : kGoldGradient,
+                      gradient: (showRight || isWrongPick) ? null : kGoldGradient,
                       color: (showRight || isWrongPick) ? Colors.white : null,
                     ),
                     alignment: Alignment.center,
                     child: showRight
-                        ? const Icon(Icons.check_rounded,
-                            color: Color(0xFF0B7A48), size: 24)
+                        ? const Icon(Icons.check_rounded, color: Color(0xFF0B7A48), size: 24)
                         : (isWrongPick
-                            ? const Icon(Icons.close_rounded,
-                                color: Color(0xFF8E1B1B), size: 24)
+                            ? const Icon(Icons.close_rounded, color: Color(0xFF8E1B1B), size: 24)
                             : Text(
                                 _letters[k],
                                 style: const TextStyle(
@@ -5137,7 +5587,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
                     child: Text(
                       q.options[k],
                       style: const TextStyle(
-                        fontSize: 16.5,
+                        fontSize: 17,
                         fontWeight: FontWeight.bold,
                         color: Colors.white,
                       ),
@@ -5166,14 +5616,13 @@ class _TriviaScreenState extends State<TriviaScreen> {
     return btn;
   }
 
+  // ----- النتيجة -----
   Widget _resultView() {
     final stars = _right >= 9 ? 3 : (_right >= 6 ? 2 : (_right >= 3 ? 1 : 0));
     final isBest = _score >= _best && _score > 0;
     final msg = _right >= 9
         ? 'أسطورة! معلوماتك خرافية 🔥'
-        : (_right >= 6
-            ? 'عاشت ايدك، نتيجة حلوة 👏'
-            : (_right >= 3 ? 'مو سيئ، كمل وتتحسن 💪' : 'لا تيأس، جرّب مرة ثانية 😄'));
+        : (_right >= 6 ? 'عاشت ايدك، نتيجة حلوة 👏' : (_right >= 3 ? 'مو سيئ، كمل وتتحسن 💪' : 'لا تيأس، جرّب مرة ثانية 😄'));
     return Stack(
       children: [
         ListView(
@@ -5195,11 +5644,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
                         size: s == 1 ? 96 : 76,
                         color: s < stars ? kGoldLight : Colors.white24,
                         shadows: s < stars
-                            ? [
-                                Shadow(
-                                    color: kGold.withOpacity(0.9),
-                                    blurRadius: 20)
-                              ]
+                            ? [Shadow(color: kGold.withOpacity(0.9), blurRadius: 20)]
                             : null,
                       ),
                     ),
@@ -5212,7 +5657,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
                 msg,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                  fontSize: 20,
+                  fontSize: 21,
                   fontWeight: FontWeight.bold,
                   color: Colors.white,
                 ),
@@ -5235,10 +5680,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
                 child: Center(
                   child: Text(
                     '🎉 هذي أعلى نتيجة وصلتلها!',
-                    style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: kTurquoise,
-                        fontSize: 16),
+                    style: TextStyle(fontWeight: FontWeight.bold, color: kTurquoise, fontSize: 16),
                   ),
                 ),
               ),
@@ -5273,8 +5715,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
             ),
           ),
           const SizedBox(height: 2),
-          Text(label,
-              style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
         ],
       );
 
@@ -5387,6 +5828,7 @@ class _MarkPainter extends CustomPainter {
       canvas.drawArc(rect, -pi / 2, 2 * pi * t, false, glow);
       canvas.drawArc(rect, -pi / 2, 2 * pi * t, false, main);
     }
+    // لمعة صغيرة
     if (t > 0.9) {
       canvas.drawCircle(
         c + Offset(-r * 0.5, -r * 0.6),
@@ -5457,6 +5899,7 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
   int _losses = 0;
   int _draws = 0;
 
+  // يرجع X او O او draw او فارغ اذا مستمرة
   String _result(List<String> b) {
     for (final l in _kLines) {
       if (b[l[0]] != '' && b[l[0]] == b[l[1]] && b[l[1]] == b[l[2]]) {
@@ -5682,8 +6125,7 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
                 color: col,
               ),
             ),
-            Text(label,
-                style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
             const SizedBox(height: 2),
             Text(
               '$wins',
@@ -5716,7 +6158,7 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
             label,
             style: TextStyle(
               fontWeight: FontWeight.bold,
-              fontSize: 15.5,
+              fontSize: 16,
               color: on ? kNight : Colors.white70,
             ),
           ),
@@ -5762,8 +6204,7 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 child: Column(
                   children: [
-                    const Text('تعادل',
-                        style: TextStyle(color: Colors.white60, fontSize: 11)),
+                    const Text('تعادل', style: TextStyle(color: Colors.white60, fontSize: 11)),
                     Text(
                       '$_draws',
                       style: const TextStyle(
@@ -5775,8 +6216,7 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
                   ],
                 ),
               ),
-              _player('الحاسوب', 'O', _losses, !playerTurn && !_over,
-                  kTurquoise),
+              _player('الحاسوب', 'O', _losses, !playerTurn && !_over, kTurquoise),
             ],
           ),
           const SizedBox(height: 16),
@@ -5787,7 +6227,7 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
                 _msg,
                 key: ValueKey(_msg),
                 style: const TextStyle(
-                  fontSize: 19,
+                  fontSize: 20,
                   fontWeight: FontWeight.bold,
                   color: Colors.white,
                 ),
@@ -5844,6 +6284,7 @@ class _TubePainter extends CustomPainter {
           bottomRight: Radius.circular(w * 0.42),
         ),
       );
+    // ظل / توهج
     canvas.drawPath(
       body.shift(const Offset(0, 6)),
       Paint()
@@ -5860,8 +6301,10 @@ class _TubePainter extends CustomPainter {
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
       );
     }
+    // زجاج
     canvas.drawPath(body, Paint()..color = Colors.white.withOpacity(0.10));
 
+    // السائل
     canvas.save();
     canvas.clipPath(body);
     final top = h * 0.14;
@@ -5895,16 +6338,16 @@ class _TubePainter extends CustomPainter {
         Paint()..color = shadeColor(col, 0.22),
       );
     }
+    // فقاعات صغيرة
     if (layers.isNotEmpty) {
       final y = bottom - layers.length * layerH;
       final bp = Paint()..color = Colors.white.withOpacity(0.35);
-      canvas.drawCircle(
-          Offset(w * 0.62, y + layerH * 0.5 + sin(wave * 2 * pi) * 3), 2.2, bp);
-      canvas.drawCircle(
-          Offset(w * 0.45, y + layerH * 0.9 + cos(wave * 2 * pi) * 3), 1.6, bp);
+      canvas.drawCircle(Offset(w * 0.62, y + layerH * 0.5 + sin(wave * 2 * pi) * 3), 2.2, bp);
+      canvas.drawCircle(Offset(w * 0.45, y + layerH * 0.9 + cos(wave * 2 * pi) * 3), 1.6, bp);
     }
     canvas.restore();
 
+    // حافة الزجاج
     canvas.drawPath(
       body,
       Paint()
@@ -5912,6 +6355,7 @@ class _TubePainter extends CustomPainter {
         ..strokeWidth = selected ? 3.2 : 2
         ..color = selected ? kTurquoise : Colors.white.withOpacity(0.7),
     );
+    // لمعة
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromLTWH(w * 0.17, h * 0.16, w * 0.07, h * 0.56),
@@ -5926,6 +6370,7 @@ class _TubePainter extends CustomPainter {
       ),
       Paint()..color = Colors.white.withOpacity(0.3),
     );
+    // فوهة الانبوب
     canvas.drawOval(
       Rect.fromLTWH(w * 0.04, h * 0.035, w * 0.92, h * 0.065),
       Paint()
@@ -6108,8 +6553,7 @@ class _WaterSortScreenState extends State<WaterSortScreen>
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   statPill('المرحلة $_level', icon: Icons.flag_rounded),
-                  statPill('$done / $colors',
-                      color: kTurquoise, icon: Icons.check_circle),
+                  statPill('$done / $colors', color: kTurquoise, icon: Icons.check_circle),
                   statPill('$_moves حركة', icon: Icons.swap_vert),
                 ],
               ),
@@ -6179,12 +6623,10 @@ class _WaterSortScreenState extends State<WaterSortScreen>
                       const SizedBox(height: 6),
                       Text(
                         'خلصت المرحلة $_level بـ $_moves حركة',
-                        style: const TextStyle(
-                            color: Colors.white70, fontSize: 15),
+                        style: const TextStyle(color: Colors.white70, fontSize: 15),
                       ),
                       const SizedBox(height: 18),
-                      goldButton('المرحلة التالية', _nextLevel,
-                          icon: Icons.arrow_back_rounded),
+                      goldButton('المرحلة التالية', _nextLevel, icon: Icons.arrow_back_rounded),
                     ],
                   ),
                 ),
@@ -6197,10 +6639,10 @@ class _WaterSortScreenState extends State<WaterSortScreen>
   }
 
   Widget _tool(IconData icon, String label, VoidCallback? tap) {
-    return PressScale(
-      onTap: tap,
-      child: Opacity(
-        opacity: tap == null ? 0.4 : 1,
+    return Opacity(
+      opacity: tap == null ? 0.4 : 1,
+      child: GestureDetector(
+        onTap: tap,
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 12),
           decoration: BoxDecoration(
@@ -6212,8 +6654,7 @@ class _WaterSortScreenState extends State<WaterSortScreen>
             children: [
               Icon(icon, color: kGoldLight, size: 24),
               const SizedBox(height: 3),
-              Text(label,
-                  style: const TextStyle(color: Colors.white, fontSize: 12)),
+              Text(label, style: const TextStyle(color: Colors.white, fontSize: 12)),
             ],
           ),
         ),
@@ -6377,7 +6818,7 @@ class _MehibesScreenState extends State<MehibesScreen>
 
   late final AnimationController _shake;
   Timer? _mixTimer;
-  int _round = 1;
+  int _round = 1; // الفردية: انت تخمّن، الزوجية: انت تخفي
   int _score = 0;
   int _ring = -1;
   int _guess = -1;
@@ -6506,8 +6947,7 @@ class _MehibesScreenState extends State<MehibesScreen>
       child: AnimatedBuilder(
         animation: _shake,
         builder: (_, child) {
-          final a =
-              _mixing ? sin((_shake.value + i * 0.25) * 2 * pi) * 0.15 : 0.0;
+          final a = _mixing ? sin((_shake.value + i * 0.25) * 2 * pi) * 0.15 : 0.0;
           return Transform.rotate(angle: a, child: child);
         },
         child: Column(
@@ -6601,16 +7041,11 @@ class _MehibesScreenState extends State<MehibesScreen>
             padding: const EdgeInsets.all(22),
             children: [
               const SizedBox(height: 20),
-              Center(
-                  child: glowCircle(
-                      won ? '🏆' : (draw ? '🤝' : '💪'),
-                      size: 110)),
+              Center(child: glowCircle(won ? '🏆' : (draw ? '🤝' : '💪'), size: 110)),
               const SizedBox(height: 16),
               Center(
                 child: Text(
-                  won
-                      ? 'فزت بالمحيبس!'
-                      : (draw ? 'تعادل' : 'الحاسوب فاز هالمرة'),
+                  won ? 'فزت بالمحيبس!' : (draw ? 'تعادل' : 'الحاسوب فاز هالمرة'),
                   style: const TextStyle(
                     fontSize: 26,
                     fontWeight: FontWeight.bold,
@@ -6669,7 +7104,7 @@ class _MehibesScreenState extends State<MehibesScreen>
                 key: ValueKey(_info),
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                  fontSize: 18.5,
+                  fontSize: 19,
                   fontWeight: FontWeight.bold,
                   color: Colors.white,
                 ),
@@ -6704,8 +7139,7 @@ class _MehibesScreenState extends State<MehibesScreen>
             value,
             style: TextStyle(color: c, fontSize: 30, fontWeight: FontWeight.bold),
           ),
-          Text(label,
-              style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
         ],
       );
 }
