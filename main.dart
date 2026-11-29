@@ -927,6 +927,7 @@ class LocalStore {
 }
 
 class GroupSeen {
+  class GroupSeen {
   static Map<String, int> _m = {};
   static bool _loaded = false;
 
@@ -956,9 +957,6 @@ class GroupSeen {
     await p.setString('groupSeen', jsonEncode(_m));
   }
 }
-
-// ===================== الايموجي والملصقات =====================
-
 class EmojiTab {
   final String title;
   final List<String> items;
