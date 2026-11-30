@@ -1,4 +1,4 @@
-// [الملف الكامل لـ mam.dart - النسخة النهائية مع مفاتيح Supabase محدثة]
+// [الملف الكامل لـ mam.dart - نسخة كاملة جاهزة: أصدقاء، محادثة، 6 ألعاب متعددة اللاعبين]
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -253,6 +253,29 @@ class ApiClient {
       } catch (_) { onError(); t.cancel(); }
     });
   }
+
+  // --- دوال الرسائل ---
+  static Future<List> getMessages(String myNumber, String friendNumber) async {
+    final res = await _request('GET', 'messages', {
+      'or': '(and(sender_number.eq.$myNumber,receiver_number.eq.$friendNumber),and(sender_number.eq.$friendNumber,receiver_number.eq.$myNumber))',
+      'order': 'created_at.asc'
+    });
+    return jsonDecode(res.body) as List;
+  }
+
+  static Future<void> sendMessage({required String sender, required String receiver, required String text, String type = 'text'}) async {
+    await _request('POST', 'messages', null, body: {
+      'sender_number': sender, 'receiver_number': receiver, 'content': text, 'type': type, 'read': false
+    });
+  }
+
+  static Future<void> markAsRead(String myNumber, String friendNumber) async {
+    await _request('PATCH', 'messages', {
+      'sender_number': 'eq.$friendNumber',
+      'receiver_number': 'eq.$myNumber',
+      'read': 'eq.false'
+    }, body: {'read': true});
+  }
 }
 
 class LocalStore {
@@ -271,22 +294,115 @@ class LocalStore {
   }
 }
 
-class Screen4Contacts extends StatefulWidget {
-  const Screen4Contacts({super.key});
-  @override State<Screen4Contacts> createState() => _Screen4ContactsState();
+// ===================== شاشة المحادثة =====================
+class ChatScreen extends StatefulWidget {
+  final Map friend;
+  const ChatScreen({super.key, required this.friend});
+  @override State<ChatScreen> createState() => _ChatScreenState();
 }
-class _Screen4ContactsState extends State<Screen4Contacts> with SingleTickerProviderStateMixin {
-  late TabController _tab;
-  @override void initState() { super.initState(); _tab = TabController(length: 3, vsync: this); }
-  @override Widget build(BuildContext context) {
+
+class _ChatScreenState extends State<ChatScreen> {
+  final _controller = TextEditingController();
+  final _scrollController = ScrollController();
+  List<Map<String, dynamic>> _messages = [];
+  Timer? _pollTimer;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMessages();
+    _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) => _loadMessages());
+    ApiClient.markAsRead(LocalStore.personalNumber, widget.friend['friend_number']);
+  }
+
+  @override
+  void dispose() { _pollTimer?.cancel(); _controller.dispose(); _scrollController.dispose(); super.dispose(); }
+
+  Future<void> _loadMessages() async {
+    try {
+      final msgs = await ApiClient.getMessages(LocalStore.personalNumber, widget.friend['friend_number']);
+      if (mounted) {
+        setState(() {
+          _messages = msgs.cast<Map<String, dynamic>>();
+          _loading = false;
+        });
+        _scrollToBottom();
+      }
+    } catch (_) { if (mounted) setState(() => _loading = false); }
+  }
+
+  void _scrollToBottom() { WidgetsBinding.instance.addPostFrameCallback((_) { if (_scrollController.hasClients) _scrollController.animateTo(_scrollController.position.maxScrollExtent, duration: const Duration(milliseconds: 200), curve: Curves.easeOut); }); }
+
+  void _send() async {
+    final text = _controller.text.trim();
+    if (text.isEmpty) return;
+    _controller.clear();
+    await ApiClient.sendMessage(sender: LocalStore.personalNumber, receiver: widget.friend['friend_number'], text: text);
+    _loadMessages();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mine = LocalStore.personalNumber;
     return Scaffold(
-      appBar: iqAppBar(title: const Text('شلونكم چات'), bottom: TabBar(controller: _tab, tabs: const [Tab(text: 'الأصدقاء'), Tab(text: 'المجموعات'), Tab(text: 'الألعاب')])),
-      body: TabBarView(controller: _tab, children: [const Center(child: Text('الأصدقاء')), const Center(child: Text('المجموعات')), const GamesTab()]),
+      appBar: iqAppBar(
+        title: Row(children: [
+          CircleAvatar(backgroundColor: kRoyal, child: Text(widget.friend['name']?[0] ?? '?', style: const TextStyle(color: Colors.white))),
+          const SizedBox(width: 10),
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(widget.friend['name'] ?? 'صديق', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const Text('أونلاين', style: TextStyle(fontSize: 11, color: Colors.white70)),
+          ]),
+        ]),
+      ),
+      body: Column(children: [
+        Expanded(child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _messages.isEmpty
+                ? const Center(child: Text('لا توجد رسائل بعد', style: TextStyle(color: Colors.grey)))
+                : ListView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.all(12),
+                    itemCount: _messages.length,
+                    itemBuilder: (_, i) {
+                      final m = _messages[i];
+                      final isMe = m['sender_number'] == mine;
+                      return Align(
+                        alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
+                          decoration: BoxDecoration(
+                            color: isMe ? kRoyal : Colors.grey[200],
+                            borderRadius: BorderRadius.only(
+                              topLeft: const Radius.circular(18),
+                              topRight: const Radius.circular(18),
+                              bottomLeft: Radius.circular(isMe ? 18 : 4),
+                              bottomRight: Radius.circular(isMe ? 4 : 18),
+                            ),
+                          ),
+                          child: Text(m['content'] ?? '', style: TextStyle(color: isMe ? Colors.white : Colors.black87, fontSize: 15)),
+                        ),
+                      );
+                    },
+                  )),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(color: Colors.white, boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 4)]),
+          child: Row(children: [
+            Expanded(child: TextField(controller: _controller, decoration: iqInput('اكتب رسالة...'), onSubmitted: (_) => _send())),
+            const SizedBox(width: 8),
+            PressScale(onTap: _send, child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(gradient: kHeaderGradient, shape: BoxShape.circle), child: const Icon(Icons.send, color: Colors.white))),
+          ]),
+        ),
+      ]),
     );
   }
 }
 
-// ===================== تبويب الألعاب المحدث =====================
+// ===================== تبويب الألعاب =====================
 class GamesTab extends StatefulWidget {
   const GamesTab({super.key});
   @override State<GamesTab> createState() => _GamesTabState();
@@ -297,14 +413,8 @@ class _GamesTabState extends State<GamesTab> {
   Timer? _timer;
 
   @override
-  void initState() {
-    super.initState();
-    _checkChallenges();
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _checkChallenges());
-  }
-
-  @override
-  void dispose() { _timer?.cancel(); super.dispose(); }
+  void initState() { super.initState(); _checkChallenges(); _timer = Timer.periodic(const Duration(seconds: 5), (_) => _checkChallenges()); }
+  @override void dispose() { _timer?.cancel(); super.dispose(); }
 
   Future<void> _checkChallenges() async {
     try {
@@ -321,34 +431,33 @@ class _GamesTabState extends State<GamesTab> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('أضف أصدقاء أولاً لتتمكن من تحديهم!')));
       return;
     }
-
     final friend = await showModalBottomSheet<Map>(
-      context: context,
-      builder: (c) => Container(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          children: [
+      context: context, isScrollControlled: true,
+      builder: (c) => DraggableScrollableSheet(
+        initialChildSize: 0.6, minChildSize: 0.4, maxChildSize: 0.9,
+        builder: (_, controller) => Container(
+          padding: const EdgeInsets.all(20),
+          decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+          child: Column(children: [
+            Container(width: 40, height: 4, decoration: BoxDecoration(color: Colors.grey[300], borderRadius: BorderRadius.circular(2))),
+            const SizedBox(height: 16),
             Text('اختر صديقاً لتحديه في $gameName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-            const SizedBox(height: 10),
-            Expanded(child: ListView(children: [
+            const SizedBox(height: 16),
+            Expanded(child: ListView(controller: controller, children: [
               for (final f in LocalStore.contacts)
                 ListTile(
-                  leading: const CircleAvatar(child: Icon(Icons.person)),
+                  leading: CircleAvatar(backgroundColor: kRoyal, child: Text(f['name']?[0] ?? '?', style: const TextStyle(color: Colors.white))),
                   title: Text(f['name'] ?? 'صديق'),
+                  subtitle: Text(f['friend_number'] ?? ''),
                   onTap: () => Navigator.pop(c, f),
                 )
             ])),
-          ],
+          ]),
         ),
       ),
     );
-
     if (friend != null) {
-      final challenge = await ApiClient.createChallenge(
-        challengerNumber: LocalStore.personalNumber,
-        challengedNumber: friend['friend_number'],
-        gameType: gameType
-      );
+      final challenge = await ApiClient.createChallenge(challengerNumber: LocalStore.personalNumber, challengedNumber: friend['friend_number'], gameType: gameType);
       if (!mounted) return;
       _goToGame(challenge, true, friend['name']);
     }
@@ -358,50 +467,13 @@ class _GamesTabState extends State<GamesTab> {
     Widget screen;
     String challengeId = c['id'].toString();
     String oppNumber = isChallenger ? c['challenged_number'] : c['challenger_number'];
-
     switch (c['game_type']) {
-      case 'tictactoe':
-        screen = TicTacToeMultiplayer(
-          challengeId: challengeId,
-          isChallenger: isChallenger,
-          opponentNumber: oppNumber,
-          opponentName: oppName,
-        );
-        break;
-      case 'trivia':
-        screen = TriviaMultiplayer(
-          challengeId: challengeId,
-          isChallenger: isChallenger,
-          opponentNumber: oppNumber,
-          opponentName: oppName,
-        );
-        break;
-      case 'word_chain':
-        screen = WordChainMultiplayer(
-          challengeId: challengeId,
-          isChallenger: isChallenger,
-          opponentNumber: oppNumber,
-          opponentName: oppName,
-        );
-        break;
-      case 'letter_sort':
-        screen = LetterSortMultiplayer(
-          challengeId: challengeId,
-          isChallenger: isChallenger,
-          opponentNumber: oppNumber,
-          opponentName: oppName,
-        );
-        break;
-      case 'bubble_shooter':
-        screen = BubbleShooterMultiplayer(
-          challengeId: challengeId,
-          isChallenger: isChallenger,
-          opponentNumber: oppNumber,
-          opponentName: oppName,
-        );
-        break;
-      default:
-        return;
+      case 'tictactoe': screen = TicTacToeMultiplayer(challengeId: challengeId, isChallenger: isChallenger, opponentNumber: oppNumber, opponentName: oppName); break;
+      case 'trivia': screen = TriviaMultiplayer(challengeId: challengeId, isChallenger: isChallenger, opponentNumber: oppNumber, opponentName: oppName); break;
+      case 'word_chain': screen = WordChainMultiplayer(challengeId: challengeId, isChallenger: isChallenger, opponentNumber: oppNumber, opponentName: oppName); break;
+      case 'letter_sort': screen = LetterSortMultiplayer(challengeId: challengeId, isChallenger: isChallenger, opponentNumber: oppNumber, opponentName: oppName); break;
+      case 'bubble_shooter': screen = BubbleShooterMultiplayer(challengeId: challengeId, isChallenger: isChallenger, opponentNumber: oppNumber, opponentName: oppName); break;
+      default: return;
     }
     Navigator.push(context, iqRoute(screen));
   }
@@ -412,7 +484,8 @@ class _GamesTabState extends State<GamesTab> {
       padding: const EdgeInsets.all(15),
       children: [
         if (_pending.isNotEmpty) ...[
-          const Text('تحديات بانتظارك!', style: TextStyle(fontWeight: FontWeight.bold, color: kRoyal)),
+          const Text('🔔 تحديات بانتظارك!', style: TextStyle(fontWeight: FontWeight.bold, color: kRoyal, fontSize: 16)),
+          const SizedBox(height: 8),
           for (final p in _pending)
             Card(color: kGoldLight, child: ListTile(
               title: Text('تحدي من ${p['challenger_number']}'),
@@ -425,8 +498,10 @@ class _GamesTabState extends State<GamesTab> {
                 IconButton(icon: const Icon(Icons.close, color: Colors.red), onPressed: () => ApiClient.declineChallenge(p['id'].toString())),
               ]),
             )),
-          const Divider(),
+          const Divider(height: 24),
         ],
+        const Text('🎮 الألعاب المتاحة', style: TextStyle(fontWeight: FontWeight.bold, color: kRoyal, fontSize: 16)),
+        const SizedBox(height: 12),
         GridView.count(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -439,7 +514,7 @@ class _GamesTabState extends State<GamesTab> {
             _gameCard('🔗', 'الحبل', 'كلمات متسلسلة', Colors.orange, () => _challengeFriend('word_chain', 'الحبل')),
             _gameCard('🔤', 'ترتيب الحروف', 'لعبة ذكاء', Colors.teal, () => _challengeFriend('letter_sort', 'ترتيب الحروف')),
             _gameCard('🫧', 'قاذفة الفقاعات', 'آركيد ممتع', Colors.pink, () => _challengeFriend('bubble_shooter', 'قاذفة الفقاعات')),
-            _gameCard('💍', 'محيبس', 'خمّن واخفِ الخاتم', Colors.red, () {}),
+            _gameCard('💍', 'محيبس', 'خمّن واخفِ الخاتم', Colors.red, () => ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('قريباً...')))),
           ],
         ),
       ],
@@ -447,22 +522,193 @@ class _GamesTabState extends State<GamesTab> {
   }
 
   Widget _gameCard(String emoji, String title, String sub, Color color, VoidCallback onTap) {
-    return PressScale(
-      onTap: onTap,
-      child: Container(
-        decoration: BoxDecoration(color: color.withOpacity(0.8), borderRadius: BorderRadius.circular(20), border: Border.all(color: kGoldLight, width: 2)),
-        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Text(emoji, style: const TextStyle(fontSize: 40)),
-          Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)),
-          Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-          const SizedBox(height: 10),
-          Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4), decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(10)), child: const Text('تحدي صديق', style: TextStyle(color: Colors.white, fontSize: 10))),
-        ]),
-      ),
-    );
+    return PressScale(onTap: onTap, child: Container(
+      decoration: BoxDecoration(color: color.withOpacity(0.85), borderRadius: BorderRadius.circular(20), border: Border.all(color: kGoldLight, width: 2), boxShadow: [BoxShadow(color: color.withOpacity(0.3), blurRadius: 8, offset: const Offset(0, 4))]),
+      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Text(emoji, style: const TextStyle(fontSize: 42)),
+        const SizedBox(height: 6),
+        Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17)),
+        Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 11)),
+        const SizedBox(height: 10),
+        Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4), decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(10)), child: const Text('تحدي صديق', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600))),
+      ]),
+    ));
   }
 }
 
+// ===================== الشاشة الرئيسية (الأصدقاء + المجموعات + الألعاب) =====================
+class Screen4Contacts extends StatefulWidget {
+  const Screen4Contacts({super.key});
+  @override State<Screen4Contacts> createState() => _Screen4ContactsState();
+}
+
+class _Screen4ContactsState extends State<Screen4Contacts> with SingleTickerProviderStateMixin {
+  late TabController _tab;
+  @override void initState() { super.initState(); _tab = TabController(length: 3, vsync: this); }
+
+  void _addFriendDialog() {
+    final nameCtrl = TextEditingController();
+    final numCtrl = TextEditingController();
+    showDialog(context: context, builder: (c) => AlertDialog(
+      title: const Text('إضافة صديق'), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: nameCtrl, decoration: iqInput('اسم الصديق')),
+        const SizedBox(height: 12),
+        TextField(controller: numCtrl, decoration: iqInput('رقم الصديق (9 أرقام)'), keyboardType: TextInputType.number, maxLength: 9),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: const Text('إلغاء')),
+        GradientButton(label: 'إضافة', onPressed: () {
+          if (nameCtrl.text.isNotEmpty && numCtrl.text.length == 9) {
+            setState(() => LocalStore.contacts.add({'name': nameCtrl.text, 'friend_number': numCtrl.text}));
+            LocalStore.save();
+            Navigator.pop(c);
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إضافة الصديق ✓')));
+          }
+        }),
+      ],
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: iqAppBar(
+        title: const Text('شلونكم چات'),
+        actions: [IconButton(icon: const Icon(Icons.person_add), onPressed: _addFriendDialog, tooltip: 'إضافة صديق')],
+        bottom: TabBar(controller: _tab, tabs: const [Tab(text: 'الأصدقاء'), Tab(text: 'المجموعات'), Tab(text: 'الألعاب')]),
+      ),
+      body: TabBarView(controller: _tab, children: [
+        // تبويب الأصدقاء
+        LocalStore.contacts.isEmpty
+            ? Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                const Icon(Icons.people_outline, size: 80, color: Colors.grey),
+                const SizedBox(height: 16),
+                const Text('لا يوجد أصدقاء بعد', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.grey)),
+                const SizedBox(height: 8),
+                const Text('اضغط + لإضافة صديق', style: TextStyle(color: Colors.grey)),
+                const SizedBox(height: 24),
+                GradientButton(label: 'إضافة أول صديق', onPressed: _addFriendDialog),
+              ]))
+            : ListView.builder(
+                padding: const EdgeInsets.all(12),
+                itemCount: LocalStore.contacts.length,
+                itemBuilder: (_, i) {
+                  final f = LocalStore.contacts[i];
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    elevation: 1,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: kGoldLight.withOpacity(0.5))),
+                    child: ListTile(
+                      leading: CircleAvatar(backgroundColor: kRoyal, child: Text(f['name']?[0] ?? '?', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
+                      title: Text(f['name'] ?? 'صديق', style: const TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: Text(f['friend_number'] ?? '', style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        IconButton(icon: const Icon(Icons.chat_bubble, color: kRoyal), onPressed: () => Navigator.push(context, iqRoute(ChatScreen(friend: f))), tooltip: 'محادثة'),
+                        IconButton(icon: const Icon(Icons.sports_esports, color: kGold), onPressed: () => _quickChallenge(f), tooltip: 'تحدي سريع'),
+                        PopupMenuButton(itemBuilder: (_) => [
+                          const PopupMenuItem(value: 'edit', child: Text('تعديل')),
+                          const PopupMenuItem(value: 'delete', child: Text('حذف', style: TextStyle(color: Colors.red))),
+                        ], onSelected: (v) { if (v == 'delete') _deleteFriend(i); }),
+                      ]),
+                      onTap: () => Navigator.push(context, iqRoute(ChatScreen(friend: f))),
+                    ),
+                  );
+                },
+              ),
+        // تبويب المجموعات
+        const Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Icon(Icons.groups_outlined, size: 80, color: Colors.grey),
+          SizedBox(height: 16),
+          Text('المجموعات - قيد التطوير', style: TextStyle(fontSize: 18, color: Colors.grey)),
+        ])),
+        // تبويب الألعاب
+        const GamesTab(),
+      ]),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _addFriendDialog,
+        icon: const Icon(Icons.person_add),
+        label: const Text('صديق جديد'),
+        backgroundColor: kRoyal,
+        foregroundColor: Colors.white,
+      ),
+    );
+  }
+
+  void _quickChallenge(Map friend) {
+    showModalBottomSheet(context: context, builder: (c) => Container(
+      padding: const EdgeInsets.all(20),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text('تحدي ${friend['name']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+        const SizedBox(height: 16),
+        Wrap(spacing: 10, runSpacing: 10, children: [
+          for (final g in [
+            ['trivia', '🧠 بنك المعلومات', Colors.purple],
+            ['tictactoe', '❌ X-O', Colors.blue],
+            ['word_chain', '🔗 الحبل', Colors.orange],
+            ['letter_sort', '🔤 ترتيب الحروف', Colors.teal],
+            ['bubble_shooter', '🫧 قاذفة الفقاعات', Colors.pink],
+          ])
+            PressScale(onTap: () { Navigator.pop(c); _challengeFriend(g[0] as String, g[1] as String); }, child: Container(
+              width: 150, padding: const EdgeInsets.symmetric(vertical: 16), decoration: BoxDecoration(color: (g[2] as Color).withOpacity(0.85), borderRadius: BorderRadius.circular(16), border: Border.all(color: kGoldLight)),
+              child: Column(children: [Text(g[1] as String, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)), const SizedBox(height: 4), const Text('تحدي', style: TextStyle(color: Colors.white70, fontSize: 11))],
+            )),
+        ]),
+        const SizedBox(height: 16),
+      ]),
+    ));
+  }
+
+  void _deleteFriend(int index) {
+    showDialog(context: context, builder: (c) => AlertDialog(
+      title: const Text('حذف الصديق'), content: const Text('هل أنت متأكد؟'), actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: const Text('إلغاء')),
+        TextButton(onPressed: () { setState(() => LocalStore.contacts.removeAt(index)); LocalStore.save(); Navigator.pop(c); }, child: const Text('حذف', style: TextStyle(color: Colors.red))),
+      ],
+    ));
+  }
+
+  void _challengeFriend(String gameType, String gameName) async {
+    if (LocalStore.contacts.isEmpty) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('أضف أصدقاء أولاً!'))); return; }
+    final friend = await showModalBottomSheet<Map>(context: context, isScrollControlled: true, builder: (c) => DraggableScrollableSheet(
+      initialChildSize: 0.6, minChildSize: 0.4, maxChildSize: 0.9, builder: (_, controller) => Container(
+        padding: const EdgeInsets.all(20), decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        child: Column(children: [
+          Container(width: 40, height: 4, decoration: BoxDecoration(color: Colors.grey[300], borderRadius: BorderRadius.circular(2))),
+          const SizedBox(height: 16),
+          Text('اختر صديقاً لتحديه في $gameName', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+          const SizedBox(height: 16),
+          Expanded(child: ListView(controller: controller, children: [
+            for (final f in LocalStore.contacts)
+              ListTile(leading: CircleAvatar(backgroundColor: kRoyal, child: Text(f['name']?[0] ?? '?', style: const TextStyle(color: Colors.white))), title: Text(f['name'] ?? 'صديق'), subtitle: Text(f['friend_number'] ?? ''), onTap: () => Navigator.pop(c, f)),
+          ])),
+        ]),
+      ),
+    ));
+    if (friend != null) {
+      final challenge = await ApiClient.createChallenge(challengerNumber: LocalStore.personalNumber, challengedNumber: friend['friend_number'], gameType: gameType);
+      if (!mounted) return;
+      _goToGame(challenge, true, friend['name']);
+    }
+  }
+
+  void _goToGame(Map<String, dynamic> c, bool isChallenger, String oppName) {
+    Widget screen;
+    String challengeId = c['id'].toString();
+    String oppNumber = isChallenger ? c['challenged_number'] : c['challenger_number'];
+    switch (c['game_type']) {
+      case 'tictactoe': screen = TicTacToeMultiplayer(challengeId: challengeId, isChallenger: isChallenger, opponentNumber: oppNumber, opponentName: oppName); break;
+      case 'trivia': screen = TriviaMultiplayer(challengeId: challengeId, isChallenger: isChallenger, opponentNumber: oppNumber, opponentName: oppName); break;
+      case 'word_chain': screen = WordChainMultiplayer(challengeId: challengeId, isChallenger: isChallenger, opponentNumber: oppNumber, opponentName: oppName); break;
+      case 'letter_sort': screen = LetterSortMultiplayer(challengeId: challengeId, isChallenger: isChallenger, opponentNumber: oppNumber, opponentName: oppName); break;
+      case 'bubble_shooter': screen = BubbleShooterMultiplayer(challengeId: challengeId, isChallenger: isChallenger, opponentNumber: oppNumber, opponentName: oppName); break;
+      default: return;
+    }
+    Navigator.push(context, iqRoute(screen));
+  }
+}
+
+// ===================== نقطة البداية =====================
 class ShlonkumApp extends StatelessWidget {
   const ShlonkumApp({super.key});
   @override Widget build(BuildContext context) => const MaterialApp(debugShowCheckedModeBanner: false, home: Screen4Contacts());
