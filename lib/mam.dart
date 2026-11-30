@@ -1,4 +1,4 @@
-// [الملف الكامل لـ mam.dart - النسخة النهائية المحدثة بدعم X-O وبنك المعلومات]
+// [الملف الكامل لـ mam.dart - النسخة النهائية مع مفاتيح Supabase محدثة]
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -20,13 +20,17 @@ import 'package:vibration/vibration.dart';
 // استيراد الألعاب
 import 'games/tictactoe_multiplayer.dart';
 import 'games/trivia_multiplayer.dart';
+import 'games/word_chain_multiplayer.dart';
+import 'games/letter_sort_multiplayer.dart';
+import 'games/bubble_shooter_multiplayer.dart';
+import 'games/multiplayer_game_screen.dart';
 
 const List<String> kApiBaseUrls = [
   'https://iq-api.a00072288.workers.dev',
-  'https://tfcpkoozqttdzligfizu.supabase.co',
+  'https://tfcpkoozqttdzligfizu.supabase.co',  // Project URL بتاعك
 ];
 const String kTablePrefix = 'iq_';
-const String kApiAnonKey = 'sb_publishable_nbqpxqvicOkjDlrtQmbrug_J0r557Sv';
+const String kApiAnonKey = 'sb_publishable_nbqpxqvicOkjDlrtQmbrug_J0r557Sv';  // Anon key بتاعك
 const String kArabicFont = 'Noto Naskh Arabic';
 
 const Color kRoyal = Color(0xFF1B3A8F);
@@ -355,22 +359,49 @@ class _GamesTabState extends State<GamesTab> {
     String challengeId = c['id'].toString();
     String oppNumber = isChallenger ? c['challenged_number'] : c['challenger_number'];
 
-    if (c['game_type'] == 'tictactoe') {
-      screen = TicTacToeMultiplayer(
-        challengeId: challengeId,
-        isChallenger: isChallenger,
-        opponentNumber: oppNumber,
-        opponentName: oppName,
-      );
-    } else if (c['game_type'] == 'trivia') {
-      screen = TriviaMultiplayer(
-        challengeId: challengeId,
-        isChallenger: isChallenger,
-        opponentNumber: oppNumber,
-        opponentName: oppName,
-      );
-    } else {
-      return;
+    switch (c['game_type']) {
+      case 'tictactoe':
+        screen = TicTacToeMultiplayer(
+          challengeId: challengeId,
+          isChallenger: isChallenger,
+          opponentNumber: oppNumber,
+          opponentName: oppName,
+        );
+        break;
+      case 'trivia':
+        screen = TriviaMultiplayer(
+          challengeId: challengeId,
+          isChallenger: isChallenger,
+          opponentNumber: oppNumber,
+          opponentName: oppName,
+        );
+        break;
+      case 'word_chain':
+        screen = WordChainMultiplayer(
+          challengeId: challengeId,
+          isChallenger: isChallenger,
+          opponentNumber: oppNumber,
+          opponentName: oppName,
+        );
+        break;
+      case 'letter_sort':
+        screen = LetterSortMultiplayer(
+          challengeId: challengeId,
+          isChallenger: isChallenger,
+          opponentNumber: oppNumber,
+          opponentName: oppName,
+        );
+        break;
+      case 'bubble_shooter':
+        screen = BubbleShooterMultiplayer(
+          challengeId: challengeId,
+          isChallenger: isChallenger,
+          opponentNumber: oppNumber,
+          opponentName: oppName,
+        );
+        break;
+      default:
+        return;
     }
     Navigator.push(context, iqRoute(screen));
   }
@@ -405,9 +436,9 @@ class _GamesTabState extends State<GamesTab> {
           children: [
             _gameCard('🧠', 'بنك المعلومات', '1000 سؤال متنوع', Colors.purple, () => _challengeFriend('trivia', 'بنك المعلومات')),
             _gameCard('❌', 'X - O', 'تحدّ صديقك الآن', Colors.blue, () => _challengeFriend('tictactoe', 'X-O')),
-            _gameCard('🔗', 'الحبل', 'كلمات متسلسلة', Colors.orange, () {}),
-            _gameCard('🔤', 'ترتيب الحروف', 'لعبة ذكاء', Colors.teal, () {}),
-            _gameCard('🫧', 'قاذفة الفقاعات', 'آركيد ممتع', Colors.pink, () {}),
+            _gameCard('🔗', 'الحبل', 'كلمات متسلسلة', Colors.orange, () => _challengeFriend('word_chain', 'الحبل')),
+            _gameCard('🔤', 'ترتيب الحروف', 'لعبة ذكاء', Colors.teal, () => _challengeFriend('letter_sort', 'ترتيب الحروف')),
+            _gameCard('🫧', 'قاذفة الفقاعات', 'آركيد ممتع', Colors.pink, () => _challengeFriend('bubble_shooter', 'قاذفة الفقاعات')),
             _gameCard('💍', 'محيبس', 'خمّن واخفِ الخاتم', Colors.red, () {}),
           ],
         ),
