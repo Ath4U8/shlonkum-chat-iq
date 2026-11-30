@@ -1,4 +1,4 @@
-// [الملف الكامل لـ mam.dart - النسخة النهائية لدعم نظام التحديات]
+// [الملف الكامل لـ mam.dart - النسخة النهائية المحدثة بدعم X-O وبنك المعلومات]
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -17,8 +17,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:vibration/vibration.dart';
 
-// استيراد الألعاب (تأكد من إنشاء هذه الملفات أولاً)
+// استيراد الألعاب
 import 'games/tictactoe_multiplayer.dart';
+import 'games/trivia_multiplayer.dart';
 
 const List<String> kApiBaseUrls = [
   'https://iq-api.a00072288.workers.dev',
@@ -215,7 +216,7 @@ class ApiClient {
     return name;
   }
 
-  // --- تحديثات نظام التحديات ---
+  // --- دوال الألعاب المتعددة اللاعبين ---
   static Future<Map<String, dynamic>> createChallenge({required String challengerNumber, required String challengedNumber, required String gameType}) async {
     final res = await _request('POST', 'game_challenges', null, body: {
       'challenger_number': challengerNumber, 'challenged_number': challengedNumber, 'game_type': gameType, 'status': 'pending', 'game_data': {}, 'current_turn': challengerNumber
@@ -266,7 +267,6 @@ class LocalStore {
   }
 }
 
-// ===================== شاشة التبويبات الرئيسية =====================
 class Screen4Contacts extends StatefulWidget {
   const Screen4Contacts({super.key});
   @override State<Screen4Contacts> createState() => _Screen4ContactsState();
@@ -352,15 +352,25 @@ class _GamesTabState extends State<GamesTab> {
 
   void _goToGame(Map<String, dynamic> c, bool isChallenger, String oppName) {
     Widget screen;
+    String challengeId = c['id'].toString();
+    String oppNumber = isChallenger ? c['challenged_number'] : c['challenger_number'];
+
     if (c['game_type'] == 'tictactoe') {
       screen = TicTacToeMultiplayer(
-        challengeId: c['id'].toString(),
+        challengeId: challengeId,
         isChallenger: isChallenger,
-        opponentNumber: isChallenger ? c['challenged_number'] : c['challenger_number'],
+        opponentNumber: oppNumber,
+        opponentName: oppName,
+      );
+    } else if (c['game_type'] == 'trivia') {
+      screen = TriviaMultiplayer(
+        challengeId: challengeId,
+        isChallenger: isChallenger,
+        opponentNumber: oppNumber,
         opponentName: oppName,
       );
     } else {
-      return; // للألعاب الأخرى لاحقاً
+      return;
     }
     Navigator.push(context, iqRoute(screen));
   }
@@ -374,7 +384,8 @@ class _GamesTabState extends State<GamesTab> {
           const Text('تحديات بانتظارك!', style: TextStyle(fontWeight: FontWeight.bold, color: kRoyal)),
           for (final p in _pending)
             Card(color: kGoldLight, child: ListTile(
-              title: Text('تحدي ${p['game_type'] == 'tictactoe' ? 'X-O' : 'لعبة'} من ${p['challenger_number']}'),
+              title: Text('تحدي من ${p['challenger_number']}'),
+              subtitle: Text('لعبة: ${p['game_type']}'),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(icon: const Icon(Icons.check, color: Colors.green), onPressed: () async {
                   await ApiClient.acceptChallenge(p['id'].toString(), LocalStore.personalNumber);
@@ -392,7 +403,7 @@ class _GamesTabState extends State<GamesTab> {
           mainAxisSpacing: 15,
           crossAxisSpacing: 15,
           children: [
-            _gameCard('🧠', 'بنك المعلومات', '1000 سؤال متنوع', Colors.purple, () {}),
+            _gameCard('🧠', 'بنك المعلومات', '1000 سؤال متنوع', Colors.purple, () => _challengeFriend('trivia', 'بنك المعلومات')),
             _gameCard('❌', 'X - O', 'تحدّ صديقك الآن', Colors.blue, () => _challengeFriend('tictactoe', 'X-O')),
             _gameCard('🔗', 'الحبل', 'كلمات متسلسلة', Colors.orange, () {}),
             _gameCard('🔤', 'ترتيب الحروف', 'لعبة ذكاء', Colors.teal, () {}),
@@ -414,24 +425,14 @@ class _GamesTabState extends State<GamesTab> {
           Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)),
           Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 12)),
           const SizedBox(height: 10),
-          Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4), decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(10)), child: const Text('تحدي الآن', style: TextStyle(color: Colors.white, fontSize: 10))),
+          Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4), decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(10)), child: const Text('تحدي صديق', style: TextStyle(color: Colors.white, fontSize: 10))),
         ]),
       ),
     );
   }
 }
 
-// الشاشات الأخرى بشكل مختصر لضمان عمل الكود
-class UserAvatar extends StatelessWidget {
-  final String photo;
-  const UserAvatar({super.key, this.photo = ''});
-  @override Widget build(BuildContext context) => const CircleAvatar(child: Icon(Icons.person));
-}
-class SplashGate extends StatelessWidget {
-  const SplashGate({super.key});
-  @override Widget build(BuildContext context) => const Scaffold(body: Center(child: Text('شلونكم چات')));
-}
 class ShlonkumApp extends StatelessWidget {
   const ShlonkumApp({super.key});
-  @override Widget build(BuildContext context) => const MaterialApp(home: Screen4Contacts());
+  @override Widget build(BuildContext context) => const MaterialApp(debugShowCheckedModeBanner: false, home: Screen4Contacts());
 }
