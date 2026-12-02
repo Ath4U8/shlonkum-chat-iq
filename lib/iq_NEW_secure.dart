@@ -938,6 +938,7 @@ class ApiClient {
                 'apikey': kApiAnonKey,
                 'Authorization': 'Bearer $kApiAnonKey',
                 'Content-Type': isPng ? 'image/png' : 'image/jpeg',
+                if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
               },
               body: bytes,
             )
@@ -1010,6 +1011,8 @@ class ApiClient {
                   'apikey': kApiAnonKey,
                   'Authorization': 'Bearer $kApiAnonKey',
                   'Content-Type': _mime(ext),
+                  if (LocalStore.token.isNotEmpty)
+                    'x-iq-token': LocalStore.token,
                 },
                 body: bytes,
               )
@@ -3026,12 +3029,15 @@ class _Screen4ContactsState extends State<Screen4Contacts>
 
     Map? found;
     try {
-      final r = await ApiClient.getRows('profiles', {
-        'select': 'name,personal_number,is_online,status',
-        'personal_number': 'eq.$result',
-        'limit': '1',
-      });
-      if (r.isNotEmpty) found = Map.from(r[0] as Map);
+      final r = await ApiClient.rpc('iq_find_user', {'p_number': result});
+      if (r is Map) found = Map.from(r);
+    } on FormatException catch (e) {
+      _snack(
+          e.message.contains('too_many')
+              ? 'محاولات بحث كثيرة، انتظر قليلا ثم حاول مرة اخرى'
+              : 'تعذر البحث، حاول مرة اخرى',
+          seconds: 6);
+      return;
     } catch (e) {
       _snack('تعذر الاتصال بالخادم، تحقق من الانترنت وحاول مرة اخرى\n$e',
           seconds: 8);
