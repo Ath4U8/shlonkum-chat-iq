@@ -3345,6 +3345,11 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             );
             if (mounted) setState(() {});
             _load(silent: true);
+          } else if (v == 3) {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const BlockedScreen()),
+            );
           } else {
             Navigator.push(
               context,
@@ -3370,6 +3375,16 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 Icon(Icons.edit_note, color: kRoyal, size: 22),
                 SizedBox(width: 10),
                 Text('ملاحظات'),
+              ],
+            ),
+          ),
+          PopupMenuItem<int>(
+            value: 3,
+            child: Row(
+              children: [
+                Icon(Icons.block, color: kRoyal, size: 20),
+                SizedBox(width: 10),
+                Text('المحظورون'),
               ],
             ),
           ),
@@ -3925,6 +3940,182 @@ class _NotesScreenState extends State<NotesScreen> {
   }
 }
 
+Future<void> reportUserFlow(
+  BuildContext context, {
+  required String number,
+  required String name,
+  int? messageId,
+}) async {
+  const reasons = [
+    'رسائل مسيئة أو تحرش',
+    'احتيال أو انتحال شخصية',
+    'محتوى غير لائق',
+    'رسائل مزعجة (سبام)',
+    'سبب آخر',
+  ];
+  final messenger = ScaffoldMessenger.of(context);
+  final reason = await showDialog<String>(
+    context: context,
+    builder: (c) => SimpleDialog(
+      title: Text('الإبلاغ عن $name'),
+      children: [
+        for (final r in reasons)
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(c, r),
+            child: Text(r),
+          ),
+      ],
+    ),
+  );
+  if (reason == null) return;
+  try {
+    await ApiClient.rpc('iq_report', {
+      'p_reported': number,
+      'p_reason': reason,
+      'p_message_id': messageId,
+    });
+    messenger.showSnackBar(
+      const SnackBar(content: Text('تم ارسال البلاغ، شكرا لك')),
+    );
+  } on FormatException catch (e) {
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          e.message.contains('too_many')
+              ? 'ارسلت بلاغات كثيرة اليوم، حاول غدا'
+              : 'تعذر ارسال البلاغ',
+        ),
+      ),
+    );
+  } catch (_) {
+    messenger.showSnackBar(
+      const SnackBar(content: Text('تعذر ارسال البلاغ، تحقق من الاتصال')),
+    );
+  }
+}
+
+Future<bool> blockUserFlow(
+  BuildContext context, {
+  required String number,
+  required String name,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text('حظر $name'),
+      content: const Text(
+        'لن تصلك رسائله ولن يستطيع اضافتك او تحديك، وسيُحذف من اصدقائك. '
+        'يمكنك الغاء الحظر من الاعدادات.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c, false),
+          child: const Text('إلغاء'),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.pop(c, true),
+          child: const Text('حظر'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true) return false;
+  try {
+    await ApiClient.rpc('iq_block', {'p_user': number});
+    messenger.showSnackBar(SnackBar(content: Text('تم حظر $name')));
+    return true;
+  } catch (_) {
+    messenger.showSnackBar(
+      const SnackBar(content: Text('تعذر الحظر، تحقق من الاتصال')),
+    );
+    return false;
+  }
+}
+
+class BlockedScreen extends StatefulWidget {
+  const BlockedScreen({super.key});
+
+  @override
+  State<BlockedScreen> createState() => _BlockedScreenState();
+}
+
+class _BlockedScreenState extends State<BlockedScreen> {
+  List _items = [];
+  bool _loading = true;
+  String _err = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await ApiClient.rpc('iq_my_blocks', {});
+      if (!mounted) return;
+      setState(() {
+        _items = r is List ? r : [];
+        _loading = false;
+        _err = '';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _err = 'تعذر تحميل القائمة';
+      });
+    }
+  }
+
+  Future<void> _unblock(String number) async {
+    try {
+      await ApiClient.rpc('iq_unblock', {'p_user': number});
+      await _load();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تعذر الغاء الحظر')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget body;
+    if (_loading) {
+      body = const Center(child: CircularProgressIndicator());
+    } else if (_err.isNotEmpty) {
+      body = Center(child: Text(_err));
+    } else if (_items.isEmpty) {
+      body = const Center(child: Text('لا يوجد مستخدمون محظورون'));
+    } else {
+      body = ListView.builder(
+        itemCount: _items.length,
+        itemBuilder: (c, i) {
+          final it = _items[i] as Map;
+          final number = '${it['personal_number']}';
+          final name = '${it['name'] ?? ''}'.trim();
+          return ListTile(
+            title: Text(name.isEmpty ? number : name),
+            subtitle: Text(number, textDirection: TextDirection.ltr),
+            trailing: TextButton(
+              onPressed: () => _unblock(number),
+              child: const Text('الغاء الحظر'),
+            ),
+          );
+        },
+      );
+    }
+    return Scaffold(
+      backgroundColor: kBeige,
+      appBar: iqAppBar(title: const Text('المحظورون')),
+      body: body,
+    );
+  }
+}
+
 class Screen5Chat extends StatefulWidget {
   final String friendName;
   final String friendNumber;
@@ -4277,6 +4468,62 @@ class _Screen5ChatState extends State<Screen5Chat> {
     }
   }
 
+  void _otherMsgMenu(Map m) {
+    final isText = (m['message_type'] ?? 'text') == 'text';
+    final sender = (m['sender_number'] ?? '').toString();
+    final name = _isGroup ? (_names[sender] ?? sender) : widget.friendName;
+    showModalBottomSheet(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isText)
+              ListTile(
+                leading: const Icon(Icons.copy),
+                title: const Text('نسخ'),
+                onTap: () {
+                  Clipboard.setData(
+                    ClipboardData(text: (m['content'] ?? '').toString()),
+                  );
+                  Navigator.pop(c);
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.flag, color: Colors.orange),
+              title: const Text('إبلاغ عن الرسالة'),
+              onTap: () {
+                Navigator.pop(c);
+                reportUserFlow(
+                  context,
+                  number: sender,
+                  name: name,
+                  messageId: int.tryParse('${m['id']}'),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.block, color: Colors.red),
+              title: Text('حظر $name'),
+              onTap: () async {
+                Navigator.pop(c);
+                final done =
+                    await blockUserFlow(context, number: sender, name: name);
+                if (done && mounted) {
+                  if (_isGroup) {
+                    _load();
+                  } else {
+                    Navigator.pop(context);
+                  }
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _msgMenu(Map m) {
     final isText = (m['message_type'] ?? 'text') == 'text';
     showModalBottomSheet(
@@ -4494,6 +4741,29 @@ class _Screen5ChatState extends State<Screen5Chat> {
             name: widget.friendName,
           ),
         ),
+        PopupMenuButton<int>(
+          icon: const Icon(Icons.more_vert),
+          onSelected: (v) async {
+            if (v == 1) {
+              reportUserFlow(
+                context,
+                number: widget.friendNumber,
+                name: widget.friendName,
+              );
+            } else {
+              final done = await blockUserFlow(
+                context,
+                number: widget.friendNumber,
+                name: widget.friendName,
+              );
+              if (done && mounted) Navigator.pop(context);
+            }
+          },
+          itemBuilder: (c) => const [
+            PopupMenuItem<int>(value: 1, child: Text('إبلاغ عن المستخدم')),
+            PopupMenuItem<int>(value: 2, child: Text('حظر المستخدم')),
+          ],
+        ),
       ],
       title: Row(children: [
         Container(
@@ -4559,6 +4829,32 @@ class _Screen5ChatState extends State<Screen5Chat> {
           const LuxuryBackdrop(),
           Column(
             children: [
+              if (!_isGroup)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF6E0),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: kGold.withOpacity(0.5)),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.lock_outline, size: 16, color: kGoldDeep),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'المحادثة الحالية خاصة ولايمكن الاطلاع عليها',
+                          style: TextStyle(fontSize: 12, color: Colors.black54),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               Expanded(
                 child: shown.isEmpty
                     ? const Center(
@@ -4578,8 +4874,10 @@ class _Screen5ChatState extends State<Screen5Chat> {
                                 ? Alignment.centerRight
                                 : Alignment.centerLeft,
                             child: GestureDetector(
-                              onLongPress: (isMine && m['id'] != null)
-                                  ? () => _msgMenu(m)
+                              onLongPress: m['id'] != null
+                                  ? () => (isMine
+                                      ? _msgMenu(m)
+                                      : _otherMsgMenu(m))
                                   : null,
                               child: Column(
                             crossAxisAlignment: isMine
