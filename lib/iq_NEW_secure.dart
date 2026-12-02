@@ -3350,6 +3350,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
               context,
               MaterialPageRoute(builder: (_) => const BlockedScreen()),
             );
+          } else if (v == 4) {
+            _deleteAccount();
           } else {
             Navigator.push(
               context,
@@ -3385,6 +3387,16 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 Icon(Icons.block, color: kRoyal, size: 20),
                 SizedBox(width: 10),
                 Text('المحظورون'),
+              ],
+            ),
+          ),
+          PopupMenuItem<int>(
+            value: 4,
+            child: Row(
+              children: [
+                Icon(Icons.delete_forever, color: Colors.red, size: 22),
+                SizedBox(width: 10),
+                Text('حذف الحساب', style: TextStyle(color: Colors.red)),
               ],
             ),
           ),
@@ -3487,6 +3499,83 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     } catch (e) {
       _snack('تعذر حذف المجموعة، حاول مرة اخرى', seconds: 5);
     }
+  }
+
+  Future<void> _deleteAccount() async {
+    final passCtrl = TextEditingController();
+    final pass = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('حذف الحساب نهائيا'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'سيتم حذف حسابك وملفك الشخصي واصدقائك والمجموعات التي انشأتها '
+              'ورسائلك المرسلة، ولا يمكن التراجع عن ذلك.\n\n'
+              'اكتب كلمة السر للتأكيد:',
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: passCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(hintText: 'كلمة السر'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(c, passCtrl.text),
+            child: const Text('حذف الحساب',
+                style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (pass == null) return;
+    if (pass.isEmpty) {
+      _snack('اكتب كلمة السر');
+      return;
+    }
+    try {
+      await ApiClient.rpc('iq_delete_account', {'p_pass': pass});
+    } on FormatException catch (e) {
+      if (e.message.contains('wrong_password')) {
+        _snack('كلمة السر غير صحيحة', seconds: 4);
+      } else {
+        _snack('تعذر حذف الحساب، حاول مرة اخرى', seconds: 5);
+      }
+      return;
+    } catch (_) {
+      _snack('تعذر حذف الحساب، تحقق من الاتصال', seconds: 5);
+      return;
+    }
+    // نجح الحذف: امسح كل البيانات المحلية وارجع لشاشة الدخول
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.clear();
+    } catch (_) {}
+    LocalStore.name = '';
+    LocalStore.password = '';
+    LocalStore.personalNumber = '';
+    LocalStore.token = '';
+    LocalStore.status = '';
+    LocalStore.photoPath = '';
+    LocalStore.photoName = '';
+    LocalStore.photoSyncedPath = '';
+    LocalStore.contacts = [];
+    LocalStore.messages = [];
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const Screen1Register()),
+      (route) => false,
+    );
   }
 
   @override
