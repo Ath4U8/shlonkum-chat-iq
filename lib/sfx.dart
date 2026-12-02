@@ -32,7 +32,7 @@ class Sfx {
     for (final n in notes) {
       total += n[1];
     }
-    final count = (rate * total).toInt();
+    final count = (rate * (total < 0.3 ? 0.3 : total)).toInt();
     final b = ByteData(44 + count * 2);
     void tag(int o, String s) {
       for (var i = 0; i < s.length; i++) {
@@ -123,17 +123,15 @@ class Sfx {
   static Future<void> play(SfxKind k) async {
     if (!enabled) return;
     try {
+      // الوضع العادي (وليس lowLatency): هو الذي يدعم BytesSource على اندرويد
       if (_pool.isEmpty) {
         for (var i = 0; i < 4; i++) {
-          final p = AudioPlayer();
-          await p.setPlayerMode(PlayerMode.lowLatency);
-          _pool.add(p);
+          _pool.add(AudioPlayer());
         }
       }
       final data = _cache.putIfAbsent(k, () => _make(k));
       final p = _pool[_next++ % _pool.length];
-      await p.stop();
-      await p.play(BytesSource(data), volume: 0.8);
+      await p.play(BytesSource(data), volume: 0.9);
     } catch (_) {}
   }
 }
