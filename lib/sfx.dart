@@ -1,4 +1,4 @@
-part of 'iq_NEW_secure.dart';
+part of 'main.dart';
 
 // ---------- أصوات الألعاب: تُولَّد بالكود بدون ملفات صوت ----------
 enum SfxKind { click, tap, tile, flip, good, bad, win, lose, pop }

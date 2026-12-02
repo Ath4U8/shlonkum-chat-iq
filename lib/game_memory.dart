@@ -1,4 +1,4 @@
-part of 'iq_NEW_secure.dart';
+part of 'main.dart';
 
 // ---------------------- البطاقات المتشابهة (الذاكرة) ----------------------
 const List<String> _kMemEmojis = [

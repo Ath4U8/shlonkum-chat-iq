@@ -1,4 +1,4 @@
-part of 'iq_NEW_secure.dart';
+part of 'main.dart';
 
 // ---------------------- قاذفة الكرات الملونة ----------------------
 const List<Color> _kBubbleColors = [
@@ -28,7 +28,8 @@ class _BubbleShooterScreenState extends State<BubbleShooterScreen>
   static const int startRows = 5;
   static final double _h3 = sqrt(3);
 
-  late final Ticker _ticker;
+  late final AnimationController _ticker;
+  final Stopwatch _sw = Stopwatch();
   final ValueNotifier<int> _tick = ValueNotifier(0);
   Duration _last = Duration.zero;
 
@@ -49,7 +50,13 @@ class _BubbleShooterScreenState extends State<BubbleShooterScreen>
   @override
   void initState() {
     super.initState();
-    _ticker = createTicker(_onTick)..start();
+    _sw.start();
+    _ticker = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 1),
+    )
+      ..addListener(() => _onTick(_sw.elapsed))
+      ..repeat();
     GameStore.getInt('bubble_best').then((v) {
       if (mounted) setState(() => _best = v);
     });
