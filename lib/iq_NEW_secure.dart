@@ -50,7 +50,7 @@ const LinearGradient kGoldGradient = LinearGradient(
 const LinearGradient kMineGradient = LinearGradient(
   begin: Alignment.topRight,
   end: Alignment.bottomLeft,
-  colors: [Color(0xFF14E3C6), Color(0xFF00B89C), Color(0xFF008E8A)],
+  colors: [Color(0xFFD9F1FF), Color(0xFFC2E8FF), Color(0xFFABDDFF)],
 );
 const LinearGradient kLuxuryBgGradient = LinearGradient(
   begin: Alignment.topCenter,
@@ -1968,6 +1968,9 @@ class _Screen1RegisterState extends State<Screen1Register> {
       LocalStore.token = '';
       final r = await ApiClient.rpc('iq_enter', {'p_name': name, 'p_pass': pass});
       final m = r as Map;
+      if (m['error'] != null) {
+        throw FormatException('${m['error']}');
+      }
       final pn = '${m['personal_number']}';
       final tk = '${m['token'] ?? ''}';
       final created = m['created'] == true;
@@ -1996,7 +1999,9 @@ class _Screen1RegisterState extends State<Screen1Register> {
         _loading = false;
         _msg = e.message == 'wrong_password'
             ? 'كلمة المرور غير صحيحة لهذا الاسم'
-            : 'تعذر التسجيل: ${e.message}';
+            : e.message == 'too_many_attempts'
+                ? 'محاولات خاطئة كثيرة، انتظر 10 دقائق ثم حاول مرة اخرى'
+                : 'تعذر التسجيل: ${e.message}';
       });
     } catch (e) {
       if (!mounted) return;
@@ -2970,6 +2975,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
           groups.add({
             'id': gid,
             'name': (g['name'] ?? 'مجموعة').toString(),
+            'creator': (g['creator_number'] ?? '').toString(),
             'unread': gcounts[gid] ?? 0,
           });
         }
@@ -3408,6 +3414,11 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             ),
             subtitle: const Text('مجموعة'),
             trailing: _unreadBadge(unread),
+            onLongPress: () => _deleteGroup(
+              gid,
+              name,
+              (g['creator'] ?? '').toString(),
+            ),
             onTap: () async {
               _inChat = true;
               await Navigator.push(
@@ -3427,6 +3438,40 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         );
       },
     );
+  }
+
+  Future<void> _deleteGroup(int gid, String name, String creator) async {
+    if (creator != LocalStore.personalNumber) {
+      _snack('فقط منشئ المجموعة يستطيع حذفها');
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('حذف المجموعة'),
+        content: Text(
+          'سيتم حذف مجموعة "$name" مع كل رسائلها لجميع الاعضاء، ولا يمكن التراجع.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ApiClient.rpc('iq_delete_group', {'p_gid': gid});
+      _snack('تم حذف المجموعة');
+      _load(silent: true);
+    } catch (e) {
+      _snack('تعذر حذف المجموعة، حاول مرة اخرى', seconds: 5);
+    }
   }
 
   @override
@@ -3634,8 +3679,8 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
 
   @override
   Widget build(BuildContext context) {
-    final fg = widget.isMine ? Colors.white : kRoyal;
-    final sub = widget.isMine ? Colors.white70 : Colors.black54;
+    final fg = widget.isMine ? kNight : kRoyal;
+    final sub = Colors.black54;
     final uploading = _remote.isEmpty;
     final busy = uploading || _loading;
     final isAudio = widget.type == 'audio';
@@ -4349,26 +4394,42 @@ class _Screen5ChatState extends State<Screen5Chat> {
     final isMine = m['sender_number'] == LocalStore.personalNumber;
     if (!isMine) return const SizedBox();
     final read = m['is_read'] == true;
-    if (read) {
-      return const Row(
+    return Icon(
+      read ? Icons.done_all : Icons.done,
+      size: 15,
+      color: read ? Colors.blue : Colors.black45,
+    );
+  }
+
+  String _timeOf(Map m) {
+    final raw = m['created_at'];
+    if (raw == null) return '';
+    final d = DateTime.tryParse(raw.toString());
+    if (d == null) return '';
+    final t = d.toLocal();
+    final h12 = t.hour % 12 == 0 ? 12 : t.hour % 12;
+    final mm = t.minute.toString().padLeft(2, '0');
+    return '$h12:$mm ${t.hour < 12 ? 'ص' : 'م'}';
+  }
+
+  // الوقت وعلامات الاستلام تحت الفقاعة وليس بداخلها
+  Widget _metaRow(Map m) {
+    final time = _timeOf(m);
+    final icon = _readIcon(m);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+      child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.done_all, size: 14, color: Colors.blue),
-          SizedBox(width: 2),
-          Text('تمت القراءة', style: TextStyle(fontSize: 10, color: Colors.blue)),
+          if (time.isNotEmpty)
+            Text(
+              time,
+              style: const TextStyle(fontSize: 10, color: Colors.black45),
+            ),
+          if (time.isNotEmpty && icon is! SizedBox) const SizedBox(width: 4),
+          icon,
         ],
-      );
-    }
-    return const Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(Icons.done, size: 14, color: Colors.black45),
-        SizedBox(width: 2),
-        Text(
-          'تم الإرسال',
-          style: TextStyle(fontSize: 10, color: Colors.black45),
-        ),
-      ],
+      ),
     );
   }
 
@@ -4395,7 +4456,7 @@ class _Screen5ChatState extends State<Screen5Chat> {
     }
     return Text(
       content,
-      style: TextStyle(color: isMine ? Colors.white : Colors.black87),
+      style: const TextStyle(color: Colors.black87),
     );
   }
 
@@ -4520,12 +4581,16 @@ class _Screen5ChatState extends State<Screen5Chat> {
                               onLongPress: (isMine && m['id'] != null)
                                   ? () => _msgMenu(m)
                                   : null,
-                              child: Container(
+                              child: Column(
+                            crossAxisAlignment: isMine
+                                ? CrossAxisAlignment.end
+                                : CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
                                 constraints: BoxConstraints(maxWidth: maxW),
-                                margin: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 4,
-                                ),
+                                margin:
+                                    const EdgeInsets.fromLTRB(12, 4, 12, 0),
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 14,
                                   vertical: 10,
@@ -4571,11 +4636,12 @@ class _Screen5ChatState extends State<Screen5Chat> {
                                         ),
                                       ),
                                     _bubbleBody(m, isMine),
-                                    const SizedBox(height: 4),
-                                    _readIcon(m),
                                   ],
                                 ),
                               ),
+                              _metaRow(m),
+                            ],
+                          ),
                             ),
                           );
                         },
