@@ -1032,6 +1032,28 @@ class ApiClient {
     throw Exception(errors.join('\n'));
   }
 
+  // حذف ملف من Storage. path = "المخزن/الاسم" او اسم فقط (يعني iq-images)
+  static Future<void> deleteStorageFile(String path) async {
+    final full = path.startsWith('iq-files/') || path.startsWith('iq-images/')
+        ? path
+        : 'iq-images/$path';
+    for (final i in _order) {
+      try {
+        final res = await http
+            .delete(
+              Uri.parse('${kApiBaseUrls[i]}/storage/v1/object/$full'),
+              headers: {
+                'apikey': kApiAnonKey,
+                'Authorization': 'Bearer $kApiAnonKey',
+                if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
+              },
+            )
+            .timeout(const Duration(seconds: 15));
+        if (res.statusCode < 500) return;
+      } catch (_) {}
+    }
+  }
+
   // اول عنوان يعمل لتنزيل الملف
   static Future<String> resolveFileUrl(String path) async {
     var first = '';
@@ -3544,6 +3566,30 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       return;
     }
     try {
+      // 1) تحقق من كلمة السر قبل حذف اي شيء
+      final ok = await ApiClient.rpc('iq_check_password', {'p_pass': pass});
+      if (ok != true) {
+        _snack('كلمة السر غير صحيحة', seconds: 4);
+        return;
+      }
+      // 2) احذف صور وملفات المستخدم (فشل ملف لا يوقف الحذف)
+      try {
+        final rows = await ApiClient.rpc('iq_my_files', {});
+        final paths = <String>{};
+        if (rows is List) {
+          for (final r in rows) {
+            final v = (r is Map ? r['path'] : r)?.toString() ?? '';
+            if (v.isNotEmpty) paths.add(v);
+          }
+        }
+        if (LocalStore.photoName.isNotEmpty) paths.add(LocalStore.photoName);
+        for (final f in paths) {
+          try {
+            await ApiClient.deleteStorageFile(f);
+          } catch (_) {}
+        }
+      } catch (_) {}
+      // 3) احذف الحساب
       await ApiClient.rpc('iq_delete_account', {'p_pass': pass});
     } on FormatException catch (e) {
       if (e.message.contains('wrong_password')) {
