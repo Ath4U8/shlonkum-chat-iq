@@ -4563,6 +4563,7 @@ class _Screen5ChatState extends State<Screen5Chat> {
 
   Future<void> _send(String type, String content) async {
     final msg = _base(type, content);
+    Sfx.play(SfxKind.send);
     setState(() {
       _showPanel = false;
       _pending.add(msg);
@@ -5973,6 +5974,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
         await GameStore.setInt('trivia_best', _best);
       }
       if (!mounted) return;
+      Sfx.play(_right >= 6 ? SfxKind.win : SfxKind.round);
       setState(() => _finished = true);
       return;
     }
@@ -6726,12 +6728,15 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
     if (r == 'X') {
       _wins++;
       _msg = '🎉 فزت! عاشت ايدك';
+      Sfx.play(SfxKind.win);
     } else if (r == 'O') {
       _losses++;
       _msg = 'الحاسوب فاز... حاول مرة ثانية';
+      Sfx.play(SfxKind.lose);
     } else {
       _draws++;
       _msg = 'تعادل 🤝';
+      Sfx.play(SfxKind.draw);
     }
   }
 
@@ -6739,6 +6744,7 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
     if (!mounted) return;
     if (_result(_b) != '') return;
     final m = _pickMove();
+    Sfx.play(SfxKind.pop);
     setState(() {
       _b[m] = 'O';
       _locked = false;
@@ -7208,10 +7214,14 @@ class _WaterSortScreenState extends State<WaterSortScreen>
   void _tap(int i) {
     if (_won) return;
     if (_sel == -1) {
-      if (_tubes[i].isNotEmpty) setState(() => _sel = i);
+      if (_tubes[i].isNotEmpty) {
+        Sfx.play(SfxKind.select);
+        setState(() => _sel = i);
+      }
       return;
     }
     if (_sel == i) {
+      Sfx.play(SfxKind.undo);
       setState(() => _sel = -1);
       return;
     }
@@ -7229,12 +7239,23 @@ class _WaterSortScreenState extends State<WaterSortScreen>
     while (src.isNotEmpty && src.last == c && dst.length < _cap) {
       dst.add(src.removeLast());
     }
+    final filled = dst.length == _cap && dst.every((v) => v == dst[0]);
     setState(() {
       _sel = -1;
       _moves++;
       _won = _solved();
     });
-    if (_won) GameStore.setInt('water_level', _level + 1);
+    Sfx.play(SfxKind.pour);
+    if (_won) {
+      GameStore.setInt('water_level', _level + 1);
+      Future.delayed(const Duration(milliseconds: 420), () {
+        Sfx.play(SfxKind.win);
+      });
+    } else if (filled) {
+      Future.delayed(const Duration(milliseconds: 320), () {
+        Sfx.play(SfxKind.full);
+      });
+    }
   }
 
   void _nextLevel() {
@@ -7244,6 +7265,7 @@ class _WaterSortScreenState extends State<WaterSortScreen>
 
   void _undo() {
     if (_history.isEmpty || _won) return;
+    Sfx.play(SfxKind.undo);
     setState(() {
       _tubes = _history.removeLast();
       _sel = -1;
@@ -7253,6 +7275,7 @@ class _WaterSortScreenState extends State<WaterSortScreen>
 
   void _addTube() {
     if (_extraUsed || _won) return;
+    Sfx.play(SfxKind.pop);
     setState(() {
       _tubes.add([]);
       _extraUsed = true;
@@ -7619,6 +7642,7 @@ class _MehibesScreenState extends State<MehibesScreen>
   void _tap(int i) {
     if (_revealed || _mixing) return;
     if (_youGuess) {
+      Sfx.play(i == _ring ? SfxKind.good : SfxKind.bad);
       setState(() {
         _guess = i;
         _revealed = true;
@@ -7626,6 +7650,7 @@ class _MehibesScreenState extends State<MehibesScreen>
       });
     } else {
       final g = _compGuess();
+      Sfx.play(g != i ? SfxKind.good : SfxKind.bad);
       setState(() {
         _ring = i;
         _guess = g;
@@ -7638,6 +7663,9 @@ class _MehibesScreenState extends State<MehibesScreen>
 
   void _next() {
     if (_round >= _rounds) {
+      Sfx.play(_score > _rounds / 2
+          ? SfxKind.win
+          : (_score * 2 == _rounds ? SfxKind.draw : SfxKind.lose));
       setState(() => _done = true);
       return;
     }
@@ -8427,6 +8455,7 @@ class _XoVsScreenState extends State<XoVsScreen> {
     final oldCount = _board.where((e) => e != '').length;
     final newCount = b.where((e) => e != '').length;
     if (!mounted) return;
+    final wasOver = _over;
     setState(() {
       _board = b;
       _win = line;
@@ -8436,6 +8465,16 @@ class _XoVsScreenState extends State<XoVsScreen> {
     });
     if (newCount > oldCount && turn == _me && !finished) {
       HapticFeedback.mediumImpact();
+      Sfx.play(SfxKind.pop);
+    }
+    if (finished && !wasOver) {
+      if (winner == _me) {
+        Sfx.play(SfxKind.win);
+      } else if (winner == 'draw') {
+        Sfx.play(SfxKind.draw);
+      } else {
+        Sfx.play(SfxKind.lose);
+      }
     }
     if (finished) _timer?.cancel();
   }
@@ -8472,6 +8511,9 @@ class _XoVsScreenState extends State<XoVsScreen> {
       body['status'] = 'finished';
       body['winner_number'] = winner;
       body['finished_at'] = DateTime.now().toUtc().toIso8601String();
+    }
+    if (winner.isNotEmpty) {
+      Sfx.play(winner == _me ? SfxKind.win : SfxKind.draw);
     }
     setState(() {
       _sending = true;
@@ -8807,6 +8849,7 @@ class _TriviaVsScreenState extends State<TriviaVsScreen> {
     final opts = _opts[_i];
     final ok = idx >= 0 && opts[idx] == '${_qs[_i]['c']}';
     final pts = ok ? 10 + _left : 0;
+    Sfx.play(ok ? SfxKind.good : SfxKind.bad);
     setState(() {
       _picked = idx;
       if (ok) {
@@ -8898,6 +8941,9 @@ class _TriviaVsScreenState extends State<TriviaVsScreen> {
     final winner = _myScore > _oppScore
         ? _me
         : (_myScore < _oppScore ? widget.oppNumber : 'draw');
+    Sfx.play(winner == _me
+        ? SfxKind.win
+        : (winner == 'draw' ? SfxKind.draw : SfxKind.lose));
     try {
       await Challenges.patch(widget.challenge['id'], {
         'status': 'finished',
