@@ -1,0 +1,8508 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:audioplayers/audioplayers.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:vibration/vibration.dart';
+
+// عناوين الخادم بالترتيب: الوسيط (Cloudflare Worker) اولا ثم Supabase مباشرة
+const List<String> kApiBaseUrls = [
+  'https://iq-api.a00072288.workers.dev',
+  'https://tfcpkoozqttdzligfizu.supabase.co',
+];
+// جداول هذا التطبيق منفصلة عن جداول التطبيقات الاخرى بنفس مشروع Supabase
+const String kTablePrefix = 'iq_';
+const String kApiAnonKey = 'sb_publishable_nbqpxqvicOkjDlrtQmbrug_J0r557Sv';
+
+const Color kRoyal = Color(0xFF2146C7);
+const Color kTurquoise = Color(0xFF00D4B8);
+const Color kGold = Color(0xFFE6B143);
+const Color kBeige = Color(0xFFFBF6EA);
+
+const Color kNight = Color(0xFF091A55);
+const Color kGoldLight = Color(0xFFFFE29A);
+const Color kGoldDeep = Color(0xFFBF8A22);
+const Color kViolet = Color(0xFF7C3AED);
+const Color kCoral = Color(0xFFFF6B6B);
+
+const LinearGradient kHeaderGradient = LinearGradient(
+  begin: Alignment.topRight,
+  end: Alignment.bottomLeft,
+  colors: [kNight, Color(0xFF1B3AA8), Color(0xFF2E6BE6)],
+);
+const LinearGradient kGoldGradient = LinearGradient(
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+  colors: [Color(0xFFFFF0B8), kGold, kGoldDeep],
+);
+const LinearGradient kMineGradient = LinearGradient(
+  begin: Alignment.topRight,
+  end: Alignment.bottomLeft,
+  colors: [Color(0xFF14E3C6), Color(0xFF00B89C), Color(0xFF008E8A)],
+);
+const LinearGradient kLuxuryBgGradient = LinearGradient(
+  begin: Alignment.topCenter,
+  end: Alignment.bottomCenter,
+  colors: [Color(0xFFFFFCF3), kBeige, Color(0xFFF3E7CC)],
+);
+
+// نمط هندسي عباسي: نجوم ثمانية متشابكة مع معينات صغيرة بينها
+class GeoPatternPainter extends CustomPainter {
+  final Color color;
+  final double cell;
+  GeoPatternPainter({required this.color, this.cell = 46});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.9;
+    for (double y = 0; y < size.height + cell; y += cell) {
+      for (double x = 0; x < size.width + cell; x += cell) {
+        _star(canvas, p, Offset(x, y), cell * 0.43);
+        _diamond(canvas, p, Offset(x + cell / 2, y + cell / 2), cell * 0.12);
+      }
+    }
+  }
+
+  void _diamond(Canvas canvas, Paint p, Offset o, double r) {
+    final path = Path()
+      ..moveTo(o.dx, o.dy - r)
+      ..lineTo(o.dx + r, o.dy)
+      ..lineTo(o.dx, o.dy + r)
+      ..lineTo(o.dx - r, o.dy)
+      ..close();
+    canvas.drawPath(path, p);
+  }
+
+  void _star(Canvas canvas, Paint p, Offset c, double r) {
+    for (final rot in [0.0, pi / 4]) {
+      final path = Path();
+      for (int i = 0; i < 4; i++) {
+        final a = rot + i * pi / 2 + pi / 4;
+        final pt = Offset(c.dx + r * cos(a), c.dy + r * sin(a));
+        if (i == 0) {
+          path.moveTo(pt.dx, pt.dy);
+        } else {
+          path.lineTo(pt.dx, pt.dy);
+        }
+      }
+      path.close();
+      canvas.drawPath(path, p);
+    }
+    canvas.drawCircle(c, r * 0.28, p);
+  }
+
+  @override
+  bool shouldRepaint(covariant GeoPatternPainter old) =>
+      old.color != color || old.cell != cell;
+}
+
+class GeoPattern extends StatelessWidget {
+  final Color color;
+  final double cell;
+  const GeoPattern({
+    super.key,
+    this.color = const Color(0x1EFFFFFF),
+    this.cell = 46,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: CustomPaint(painter: GeoPatternPainter(color: color, cell: cell)),
+      ),
+    );
+  }
+}
+
+// خلفية فاخرة: تدرج دافئ + هالات ملونة + زخارف + بوابة عشتار بشفافية
+class LuxuryBackdrop extends StatelessWidget {
+  const LuxuryBackdrop({super.key});
+
+  static Widget _blob(double s, Color c, double a) => Container(
+        width: s,
+        height: s,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: [c.withOpacity(a), c.withOpacity(0)],
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(decoration: const BoxDecoration(gradient: kLuxuryBgGradient)),
+            Positioned(top: -90, left: -70, child: _blob(270, kTurquoise, 0.22)),
+            Positioned(top: 200, right: -110, child: _blob(290, kViolet, 0.10)),
+            Positioned(bottom: -70, left: -40, child: _blob(270, kGold, 0.24)),
+            Positioned(bottom: 130, right: -80, child: _blob(230, kCoral, 0.10)),
+            CustomPaint(
+              painter: GeoPatternPainter(
+                color: const Color(0x162146C7),
+                cell: 54,
+              ),
+            ),
+            const IshtarWatermark(),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ظهور متدرج مع انزلاق خفيف (للقوائم والبطاقات)
+class FadeSlideIn extends StatelessWidget {
+  final int index;
+  final Widget child;
+  const FadeSlideIn({super.key, required this.child, this.index = 0});
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: Duration(milliseconds: 380 + min(index, 7) * 70),
+      curve: Curves.easeOutCubic,
+      builder: (_, t, c) => Opacity(
+        opacity: t,
+        child: Transform.translate(offset: Offset(0, 22 * (1 - t)), child: c),
+      ),
+      child: child,
+    );
+  }
+}
+
+// انتقال عصري بين الشاشات: تلاشي + انزلاق + تكبير خفيف
+class IqPageTransitions extends PageTransitionsBuilder {
+  const IqPageTransitions();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0.08, 0.0),
+          end: Offset.zero,
+        ).animate(curved),
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+// قوس عراقي مدبب بإطار ثلاثي الأبعاد ولمعة ذهبية
+class ArchClipper extends CustomClipper<Path> {
+  @override
+  Path getClip(Size s) {
+    final w = s.width;
+    final h = s.height;
+    final p = Path();
+    p.moveTo(0, h);
+    p.lineTo(0, h * 0.5);
+    p.cubicTo(0, h * 0.25, w * 0.38, h * 0.12, w * 0.5, 0);
+    p.cubicTo(w * 0.62, h * 0.12, w, h * 0.25, w, h * 0.5);
+    p.lineTo(w, h);
+    p.close();
+    return p;
+  }
+
+  @override
+  bool shouldReclip(covariant CustomClipper<Path> oldClipper) => false;
+}
+
+class ArchFrame extends StatelessWidget {
+  final double width;
+  final double height;
+  final Widget child;
+  const ArchFrame({
+    super.key,
+    required this.width,
+    required this.height,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x660A1B52),
+            blurRadius: 22,
+            offset: Offset(0, 10),
+          ),
+          BoxShadow(
+            color: Color(0x66FFE29A),
+            blurRadius: 16,
+            offset: Offset(0, -2),
+          ),
+        ],
+      ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: ClipPath(
+              clipper: ArchClipper(),
+              child: Container(
+                decoration: const BoxDecoration(gradient: kGoldGradient),
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: Padding(
+              padding: const EdgeInsets.all(4.5),
+              child: ClipPath(
+                clipper: ArchClipper(),
+                child: Container(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.white, Color(0xFFFFF6DC)],
+                    ),
+                  ),
+                  child: child,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class OrnamentDivider extends StatelessWidget {
+  const OrnamentDivider({super.key});
+
+  Widget _line(List<Color> colors) => Expanded(
+        child: Container(
+          height: 1.6,
+          decoration: BoxDecoration(gradient: LinearGradient(colors: colors)),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          _line(const [Color(0x00E6B143), kGold, kGoldLight]),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: kGold.withOpacity(0.6)),
+            ),
+            child: Transform.rotate(
+              angle: pi / 4,
+              child: Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  gradient: kGoldGradient,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _line(const [kGoldLight, kGold, Color(0x00E6B143)]),
+        ],
+      ),
+    );
+  }
+}
+
+// بطاقة فاخرة: اطار ذهبي معدني + معينات زخرفية في الزوايا + ظل ملون
+class GoldCard extends StatelessWidget {
+  final Widget child;
+  final EdgeInsets padding;
+  final EdgeInsets margin;
+  const GoldCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(14),
+    this.margin = EdgeInsets.zero,
+  });
+
+  Widget _gem() => IgnorePointer(
+        child: Transform.rotate(
+          angle: pi / 4,
+          child: Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              gradient: kGoldGradient,
+              borderRadius: BorderRadius.circular(1.5),
+            ),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: margin,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        gradient: kGoldGradient,
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x332146C7),
+            blurRadius: 18,
+            offset: Offset(0, 8),
+          ),
+          BoxShadow(
+            color: Color(0x40E6B143),
+            blurRadius: 8,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Colors.white, Color(0xFFFFFDF7), Color(0xFFFBF1DA)],
+          ),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            Material(
+              type: MaterialType.transparency,
+              child: Padding(padding: padding, child: child),
+            ),
+            Positioned(top: 6, right: 6, child: _gem()),
+            Positioned(bottom: 6, left: 6, child: _gem()),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class GradientButton extends StatefulWidget {
+  final String label;
+  final VoidCallback? onPressed;
+  final bool loading;
+  const GradientButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.loading = false,
+  });
+
+  @override
+  State<GradientButton> createState() => _GradientButtonState();
+}
+
+class _GradientButtonState extends State<GradientButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _shine;
+  bool _down = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _shine = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2800),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _shine.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      opacity: widget.onPressed == null ? 0.75 : 1,
+      child: Listener(
+        onPointerDown: (_) => setState(() => _down = true),
+        onPointerUp: (_) => setState(() => _down = false),
+        onPointerCancel: (_) => setState(() => _down = false),
+        child: AnimatedScale(
+          scale: _down ? 0.97 : 1,
+          duration: const Duration(milliseconds: 120),
+          child: Container(
+            width: double.infinity,
+            height: 58,
+            decoration: BoxDecoration(
+              gradient: kHeaderGradient,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: kGoldLight, width: 1.8),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x662146C7),
+                  blurRadius: 18,
+                  offset: Offset(0, 8),
+                ),
+                BoxShadow(
+                  color: Color(0x40E6B143),
+                  blurRadius: 8,
+                  offset: Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(18),
+                      child: LayoutBuilder(
+                        builder: (ctx, c) => AnimatedBuilder(
+                          animation: _shine,
+                          builder: (_, __) {
+                            final x = -80 + (c.maxWidth + 160) * _shine.value;
+                            return Transform.translate(
+                              offset: Offset(x, 0),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Transform.rotate(
+                                  angle: 0.4,
+                                  child: Container(
+                                    width: 34,
+                                    height: 110,
+                                    color: Colors.white.withOpacity(0.17),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 2,
+                  left: 16,
+                  right: 16,
+                  child: IgnorePointer(
+                    child: Container(
+                      height: 12,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(14),
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.white.withOpacity(0.3),
+                            Colors.white.withOpacity(0.0),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: widget.onPressed,
+                    child: Center(
+                      child: widget.loading
+                          ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                color: kGoldLight,
+                                strokeWidth: 2.6,
+                              ),
+                            )
+                          : Text(
+                              widget.label,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 19,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 0.5,
+                                shadows: [
+                                  Shadow(
+                                    color: Color(0x66000000),
+                                    blurRadius: 4,
+                                    offset: Offset(0, 1.5),
+                                  ),
+                                ],
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+PreferredSizeWidget iqAppBar({
+  required Widget title,
+  List<Widget>? actions,
+  PreferredSizeWidget? bottom,
+  bool center = true,
+}) {
+  return AppBar(
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    scrolledUnderElevation: 0,
+    foregroundColor: Colors.white,
+    centerTitle: center,
+    title: title,
+    actions: actions,
+    bottom: bottom,
+    flexibleSpace: Stack(
+      fit: StackFit.expand,
+      children: [
+        Container(decoration: const BoxDecoration(gradient: kHeaderGradient)),
+        const GeoPattern(color: Color(0x26FFE29A), cell: 44),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            child: Container(
+              height: 40,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.white.withOpacity(0.16),
+                    Colors.white.withOpacity(0.0),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Container(
+            height: 3.5,
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [kGoldDeep, kGoldLight, kGold, kGoldLight, kGoldDeep],
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Color(0x80E6B143),
+                  blurRadius: 8,
+                  offset: Offset(0, -1),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+InputDecoration iqInput(String hint, {Widget? suffix}) {
+  OutlineInputBorder b(Color c, double w) => OutlineInputBorder(
+        borderRadius: BorderRadius.circular(18),
+        borderSide: BorderSide(color: c, width: w),
+      );
+  return InputDecoration(
+    hintText: hint,
+    hintStyle: const TextStyle(color: Colors.black38),
+    filled: true,
+    fillColor: Colors.white,
+    suffixIcon: suffix,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+    border: b(kGold, 1.3),
+    enabledBorder: b(kGold.withOpacity(0.7), 1.3),
+    focusedBorder: b(kTurquoise, 2.2),
+  );
+}
+
+Widget iqLabel(String t) => Align(
+      alignment: Alignment.centerRight,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 7),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 5,
+              height: 17,
+              margin: const EdgeInsets.only(left: 7),
+              decoration: BoxDecoration(
+                gradient: kGoldGradient,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+            Text(
+              t,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: kRoyal,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+// المدة التي يعتبر بعدها الصديق غير متصل
+const int kOfflineAfterSeconds = 20;
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const ShlonkumApp());
+}
+
+// ===================== الاشعارات (Firebase) =====================
+@pragma('vm:entry-point')
+Future<void> iqBackgroundHandler(RemoteMessage message) async {
+  try {
+    await Firebase.initializeApp();
+  } catch (_) {}
+}
+
+class Push {
+  static bool _ready = false;
+  static bool _starting = false;
+  static String lastError = '';
+
+  // يهيئ Firebase ويطلب صلاحية الاشعارات ويسجل رمز هذا الجهاز على الخادم
+  static Future<void> init() async {
+    if (_ready || _starting) return;
+    _starting = true;
+    try {
+      await Firebase.initializeApp();
+      FirebaseMessaging.onBackgroundMessage(iqBackgroundHandler);
+      final fm = FirebaseMessaging.instance;
+      await fm.requestPermission(alert: true, badge: true, sound: true);
+      await _register(await fm.getToken());
+      fm.onTokenRefresh.listen(_register);
+      _ready = true;
+    } catch (e) {
+      lastError = '$e';
+    }
+    _starting = false;
+  }
+
+  static Future<void> _register(String? token) async {
+    if (token == null || token.isEmpty) return;
+    final me = LocalStore.personalNumber;
+    if (me.isEmpty) return;
+    try {
+      await ApiClient.rpc('iq_register_device', {'p_token': token});
+      return;
+    } catch (_) {}
+    try {
+      await ApiClient.insertRow('devices', {
+        'token': token,
+        'personal_number': me,
+      });
+    } catch (_) {
+      try {
+        await ApiClient.updateRows(
+          'devices',
+          {'token': 'eq.$token'},
+          {'personal_number': me},
+        );
+      } catch (_) {}
+    }
+  }
+}
+
+class ApiClient {
+  // آخر عنوان نجح الاتصال به، يُجرَّب اولا في الطلبات التالية
+  static int _preferred = 0;
+  static int get preferredIndex => _preferred;
+
+  // فرق الوقت بين ساعة الخادم وساعة هذا الهاتف (من ترويسة Date)
+  static Duration _clockOffset = Duration.zero;
+  static Duration get clockOffset => _clockOffset;
+
+  static List<int> get _order => [
+        _preferred,
+        ...List.generate(kApiBaseUrls.length, (i) => i)
+            .where((i) => i != _preferred),
+      ];
+
+  static Map<String, String> get _headers => {
+        'apikey': kApiAnonKey,
+        'Authorization': 'Bearer $kApiAnonKey',
+        'Content-Type': 'application/json',
+        'Prefer': 'return=representation',
+        if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
+      };
+
+  // استدعاء دالة على الخادم (RPC). FormatException = رفض من الخادم برسالته
+  static Future<dynamic> rpc(String fn, Map<String, dynamic> args) async {
+    final errors = <String>[];
+    for (final i in _order) {
+      final base = kApiBaseUrls[i];
+      try {
+        final res = await http
+            .post(
+              Uri.parse('$base/rest/v1/rpc/$fn'),
+              headers: _headers,
+              body: jsonEncode(args),
+            )
+            .timeout(const Duration(seconds: 12));
+        if (res.statusCode == 404 || res.statusCode >= 500) {
+          errors.add('[$base] HTTP ${res.statusCode}');
+          continue;
+        }
+        _preferred = i;
+        final body = utf8.decode(res.bodyBytes);
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          var m = body;
+          try {
+            m = (jsonDecode(body) as Map)['message'].toString();
+          } catch (_) {}
+          throw FormatException(m);
+        }
+        if (body.trim().isEmpty) return null;
+        return jsonDecode(body);
+      } on FormatException {
+        rethrow;
+      } catch (e) {
+        errors.add('[$base] $e');
+      }
+    }
+    throw Exception(errors.join('\n'));
+  }
+
+  // يجدد جلسة الدخول. false فقط اذا قال الخادم صراحة ان الجلسة غير صالحة.
+  // عند تعذر الاتصال نعتبرها صالحة حتى لا نخرج المستخدم بسبب الشبكة.
+  static Future<bool> renewSession() async {
+    try {
+      final r = await rpc('iq_renew', {});
+      return r != null && '$r'.isNotEmpty;
+    } on FormatException {
+      return true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Uri _uri(String base, String table, [Map<String, String>? query]) {
+    final u = Uri.parse('$base/rest/v1/$kTablePrefix$table');
+    if (query == null || query.isEmpty) return u;
+    return u.replace(queryParameters: query);
+  }
+
+  static String imageUrl(String name, int baseIndex) =>
+      '${kApiBaseUrls[baseIndex]}/storage/v1/object/public/iq-images/$name';
+
+  // يجرب العناوين بالترتيب، وينتقل للتالي فقط عند فشل الشبكة
+  static Future<http.Response> _request(
+    String method,
+    String table,
+    Map<String, String>? query, {
+    Object? body,
+  }) async {
+    final errors = <String>[];
+    for (final i in _order) {
+      final base = kApiBaseUrls[i];
+      try {
+        final uri = _uri(base, table, query);
+        final Future<http.Response> req;
+        if (method == 'GET') {
+          req = http.get(uri, headers: _headers);
+        } else if (method == 'POST') {
+          req = http.post(uri, headers: _headers, body: jsonEncode(body));
+        } else {
+          req = http.patch(uri, headers: _headers, body: jsonEncode(body));
+        }
+        final res = await req.timeout(const Duration(seconds: 10));
+        _preferred = i;
+        final d = res.headers['date'];
+        if (d != null) {
+          try {
+            _clockOffset =
+                HttpDate.parse(d).difference(DateTime.now().toUtc());
+          } catch (_) {}
+        }
+        return res;
+      } catch (e) {
+        errors.add('[$base] $e');
+      }
+    }
+    throw Exception(errors.join('\n'));
+  }
+
+  static Future<List> getRows(String table, Map<String, String> query) async {
+    final res = await _request('GET', table, query);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('HTTP ${res.statusCode}: ${res.body}');
+    }
+    final decoded = jsonDecode(res.body);
+    if (decoded is List) return decoded;
+    return [];
+  }
+
+  static Future<void> insertRow(String table, Object body) async {
+    final res = await _request('POST', table, null, body: body);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('HTTP ${res.statusCode}: ${res.body}');
+    }
+  }
+
+  // اضافة صف او اكثر وارجاع الصفوف المضافة
+  static Future<List> insertReturning(String table, Object body) async {
+    final res = await _request('POST', table, null, body: body);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('HTTP ${res.statusCode}: ${res.body}');
+    }
+    final d = jsonDecode(res.body);
+    return d is List ? d : [];
+  }
+
+  static Future<void> updateRows(
+    String table,
+    Map<String, String> query,
+    Map<String, dynamic> body,
+  ) async {
+    final res = await _request('PATCH', table, query, body: body);
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('HTTP ${res.statusCode}: ${res.body}');
+    }
+  }
+
+  // رفع صورة الى Supabase Storage وارجاع اسم الملف
+  static Future<String> uploadImage(File file) async {
+    final bytes = await file.readAsBytes();
+    final isPng = file.path.toLowerCase().endsWith('.png');
+    final ext = isPng ? 'png' : 'jpg';
+    final name =
+        '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(99999)}.$ext';
+    final errors = <String>[];
+    for (final i in _order) {
+      final base = kApiBaseUrls[i];
+      try {
+        final res = await http
+            .post(
+              Uri.parse('$base/storage/v1/object/iq-images/$name'),
+              headers: {
+                'apikey': kApiAnonKey,
+                'Authorization': 'Bearer $kApiAnonKey',
+                'Content-Type': isPng ? 'image/png' : 'image/jpeg',
+              },
+              body: bytes,
+            )
+            .timeout(const Duration(seconds: 45));
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          _preferred = i;
+          return name;
+        }
+        errors.add('[$base] HTTP ${res.statusCode}: ${res.body}');
+      } catch (e) {
+        errors.add('[$base] $e');
+      }
+    }
+    throw Exception(errors.join('\n'));
+  }
+
+  static const int maxFileBytes = 50 * 1024 * 1024;
+
+  static String _mime(String ext) {
+    const m = {
+      'pdf': 'application/pdf',
+      'doc': 'application/msword',
+      'docx':
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'xls': 'application/vnd.ms-excel',
+      'xlsx':
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'ppt': 'application/vnd.ms-powerpoint',
+      'pptx':
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'txt': 'text/plain',
+      'csv': 'text/csv',
+      'zip': 'application/zip',
+      'mp3': 'audio/mpeg',
+      'm4a': 'audio/mp4',
+      'aac': 'audio/aac',
+      'wav': 'audio/wav',
+      'ogg': 'audio/ogg',
+      'opus': 'audio/opus',
+      'amr': 'audio/amr',
+      'mp4': 'video/mp4',
+      'mov': 'video/quicktime',
+      'mkv': 'video/x-matroska',
+      '3gp': 'video/3gpp',
+      'webm': 'video/webm',
+    };
+    return m[ext] ?? 'application/octet-stream';
+  }
+
+  // رفع ملف (مستند / صوت / فيديو) وارجاع "المخزن/اسم الملف"
+  static Future<String> uploadFile(File file, String originalName) async {
+    final bytes = await file.readAsBytes();
+    var ext = originalName.contains('.')
+        ? originalName.split('.').last.toLowerCase()
+        : 'bin';
+    ext = ext.replaceAll(RegExp(r'[^a-z0-9]'), '');
+    if (ext.isEmpty || ext.length > 8) ext = 'bin';
+    final name =
+        '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(99999)}.$ext';
+    final errors = <String>[];
+    for (final bucket in ['iq-files', 'iq-images']) {
+      var reached = false;
+      for (final i in _order) {
+        final base = kApiBaseUrls[i];
+        try {
+          final res = await http
+              .post(
+                Uri.parse('$base/storage/v1/object/$bucket/$name'),
+                headers: {
+                  'apikey': kApiAnonKey,
+                  'Authorization': 'Bearer $kApiAnonKey',
+                  'Content-Type': _mime(ext),
+                },
+                body: bytes,
+              )
+              .timeout(const Duration(seconds: 180));
+          reached = true;
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            _preferred = i;
+            return '$bucket/$name';
+          }
+          errors.add('[$base/$bucket] HTTP ${res.statusCode}: ${res.body}');
+        } catch (e) {
+          errors.add('[$base/$bucket] $e');
+        }
+      }
+      if (!reached) break;
+    }
+    throw Exception(errors.join('\n'));
+  }
+
+  // اول عنوان يعمل لتنزيل الملف
+  static Future<String> resolveFileUrl(String path) async {
+    var first = '';
+    for (final i in _order) {
+      final url = '${kApiBaseUrls[i]}/storage/v1/object/public/$path';
+      if (first.isEmpty) first = url;
+      try {
+        final r = await http
+            .get(Uri.parse(url), headers: {'Range': 'bytes=0-0'})
+            .timeout(const Duration(seconds: 8));
+        if (r.statusCode == 200 || r.statusCode == 206) return url;
+      } catch (_) {}
+    }
+    return first;
+  }
+}
+
+// هل الصديق متصل الان: متصل فقط اذا آخر ظهور له خلال 20 ثانية
+bool presenceOnline(Map? p) {
+  if (p == null) return false;
+  if (p['is_online'] != true) return false;
+  final ls = DateTime.tryParse((p['last_seen'] ?? '').toString());
+  if (ls == null) return false;
+  final now = DateTime.now().toUtc().add(ApiClient.clockOffset);
+  return now.difference(ls.toUtc()).inSeconds < kOfflineAfterSeconds;
+}
+
+// يرسل نبضة كل 5 ثوانٍ وانت داخل التطبيق، ويوقفها عند الخروج منه
+class Presence with WidgetsBindingObserver {
+  static final Presence _i = Presence._();
+  Presence._();
+
+  Timer? _t;
+  bool _started = false;
+
+  static void start() {
+    if (_i._started) return;
+    _i._started = true;
+    WidgetsBinding.instance.addObserver(_i);
+    _i._beat();
+    _i._run();
+  }
+
+  void _run() {
+    _t?.cancel();
+    _t = Timer.periodic(const Duration(seconds: 5), (_) => _beat());
+  }
+
+  Future<void> _beat({bool online = true}) async {
+    final me = LocalStore.personalNumber;
+    if (me.length != 9) return;
+    try {
+      await ApiClient.updateRows(
+        'profiles',
+        {'personal_number': 'eq.$me'},
+        {
+          'is_online': online,
+          'last_seen': DateTime.now().toUtc().toIso8601String(),
+        },
+      );
+    } catch (_) {}
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _beat();
+      _run();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _t?.cancel();
+      _beat(online: false);
+    }
+  }
+}
+
+// صوت واهتزاز عند وصول رسالة (والتطبيق مفتوح)
+class Alerts {
+  static final AudioPlayer _player = AudioPlayer();
+  static Uint8List? _wav;
+
+  // نغمة قصيرة من نوتتين تُولَّد داخل التطبيق بدون ملف صوت
+  static Uint8List _makeWav() {
+    const rate = 22050;
+    final n = (rate * 0.45).toInt();
+    final b = ByteData(44 + n * 2);
+    void tag(int o, String s) {
+      for (var i = 0; i < s.length; i++) {
+        b.setUint8(o + i, s.codeUnitAt(i));
+      }
+    }
+
+    tag(0, 'RIFF');
+    b.setUint32(4, 36 + n * 2, Endian.little);
+    tag(8, 'WAVE');
+    tag(12, 'fmt ');
+    b.setUint32(16, 16, Endian.little);
+    b.setUint16(20, 1, Endian.little);
+    b.setUint16(22, 1, Endian.little);
+    b.setUint32(24, rate, Endian.little);
+    b.setUint32(28, rate * 2, Endian.little);
+    b.setUint16(32, 2, Endian.little);
+    b.setUint16(34, 16, Endian.little);
+    tag(36, 'data');
+    b.setUint32(40, n * 2, Endian.little);
+    for (var i = 0; i < n; i++) {
+      final t = i / rate;
+      final first = t < 0.2;
+      final local = first ? t : t - 0.2;
+      final f = first ? 880.0 : 1318.5;
+      final env = exp(-7 * local);
+      final v = (sin(2 * pi * f * t) * env * 0.7 * 32767).toInt();
+      b.setInt16(44 + i * 2, v, Endian.little);
+    }
+    return b.buffer.asUint8List();
+  }
+
+  static Future<void> ping() async {
+    try {
+      await Vibration.vibrate(duration: 300);
+    } catch (_) {
+      try {
+        await HapticFeedback.vibrate();
+      } catch (_) {}
+    }
+    try {
+      _wav ??= _makeWav();
+      await _player.play(BytesSource(_wav!));
+    } catch (_) {
+      try {
+        await SystemSound.play(SystemSoundType.alert);
+      } catch (_) {}
+    }
+  }
+}
+
+class LocalStore {
+  static String name = '';
+  static String password = '';
+  static String personalNumber = '';
+  static String token = '';
+  static String status = '';
+  static String photoPath = '';
+  static String photoName = '';
+  static String photoSyncedPath = '';
+  static List contacts = [];
+  static List messages = [];
+
+  static Future<void> save() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('name', name);
+    await p.setString('password', password);
+    await p.setString('personalNumber', personalNumber);
+    await p.setString('iqToken', token);
+    await p.setString('status', status);
+    await p.setString('photoPath', photoPath);
+    await p.setString('photoName', photoName);
+    await p.setString('photoSyncedPath', photoSyncedPath);
+    await p.setString('contacts', jsonEncode(contacts));
+    await p.setString('messages', jsonEncode(messages));
+  }
+
+  static Future<bool> load() async {
+    final p = await SharedPreferences.getInstance();
+    name = p.getString('name') ?? '';
+    password = p.getString('password') ?? '';
+    personalNumber = p.getString('personalNumber') ?? '';
+    token = p.getString('iqToken') ?? '';
+    status = p.getString('status') ?? '';
+    photoPath = p.getString('photoPath') ?? '';
+    photoName = p.getString('photoName') ?? '';
+    photoSyncedPath = p.getString('photoSyncedPath') ?? '';
+    try {
+      final c = p.getString('contacts');
+      if (c != null && c.isNotEmpty) contacts = jsonDecode(c) as List;
+      final m = p.getString('messages');
+      if (m != null && m.isNotEmpty) messages = jsonDecode(m) as List;
+    } catch (_) {}
+    return personalNumber.length == 9 && name.isNotEmpty && token.isNotEmpty;
+  }
+}
+
+// آخر رسالة قرأتها في كل مجموعة (لحساب الرسائل غير المقروءة)
+class GroupSeen {
+  static Map<String, int> _m = {};
+  static bool _loaded = false;
+
+  static Future<void> _ensure() async {
+    if (_loaded) return;
+    final p = await SharedPreferences.getInstance();
+    try {
+      final s = p.getString('groupSeen');
+      if (s != null && s.isNotEmpty) {
+        final d = jsonDecode(s) as Map;
+        _m = d.map((k, v) => MapEntry(k.toString(), (v as num).toInt()));
+      }
+    } catch (_) {}
+    _loaded = true;
+  }
+
+  static Future<Map<String, int>> all() async {
+    await _ensure();
+    return Map<String, int>.from(_m);
+  }
+
+  static Future<void> set(int gid, int id) async {
+    await _ensure();
+    if ((_m['$gid'] ?? -1) >= id) return;
+    _m['$gid'] = id;
+    final p = await SharedPreferences.getInstance();
+    await p.setString('groupSeen', jsonEncode(_m));
+  }
+}
+
+// ===================== الايموجي والملصقات =====================
+
+class EmojiTab {
+  final String title;
+  final List<String> items;
+  const EmojiTab(this.title, this.items);
+}
+
+const List<EmojiTab> kEmojiTabs = [
+  EmojiTab('😀 وجوه', [
+    '😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣', '😊', '😇', '🙂', '🙃',
+    '😉', '😌', '😍', '🥰', '😘', '😗', '😙', '😚', '😋', '😛', '😝', '😜',
+    '🤪', '🤨', '🧐', '🤓', '😎', '🤩', '🥳', '😏', '😒', '😞', '😔', '😟',
+    '😕', '🙁', '😣', '😖', '😫', '😩', '🥺', '😢', '😭', '😤', '😠', '😡',
+    '🤬', '🤯', '😳', '🥵', '🥶', '😱', '😨', '😰', '😥', '😓', '🤗', '🤔',
+    '🤭', '🤫', '🤥', '😶', '😐', '😑', '😬', '🙄', '😯', '😦', '😧', '😮',
+    '😲', '🥱', '😴', '🤤', '😪', '😵', '🤐', '🥴', '🤢', '🤮', '🤧', '😷',
+    '🤒', '🤕', '🤑', '🤠', '😈', '👿', '👹', '👺', '🤡', '💩', '👻', '💀',
+    '👽', '🤖',
+  ]),
+  EmojiTab('👋 أيدي', [
+    '👋', '🤚', '🖐️', '✋', '🖖', '👌', '✌️', '🤞', '🤟', '🤘', '🤙', '👈',
+    '👉', '👆', '👇', '☝️', '👍', '👎', '✊', '👊', '🤛', '🤜', '👏', '🙌',
+    '👐', '🤲', '🤝', '🙏', '✍️', '💅', '🤳', '💪', '👀', '👁️', '👅', '👄',
+    '🧠', '👑', '🎩', '👓', '🕶️', '💍', '👔', '👗',
+  ]),
+  EmojiTab('❤️ قلوب', [
+    '❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💔', '❣️', '💕',
+    '💞', '💓', '💗', '💖', '💘', '💝', '💟', '✨', '⭐', '🌟', '💫', '🔥',
+    '💥', '💯', '✅', '❌', '❗', '❓', '💢', '💤', '🎵', '🎶', '🔔', '🧿',
+    '☪️', '🌙', '☮️', '♾️',
+  ]),
+  EmojiTab('🍽️ طعام', [
+    '☕', '🍵', '🥛', '🍞', '🥐', '🥖', '🧀', '🍳', '🥞', '🥓', '🥩', '🍗',
+    '🍖', '🌭', '🍔', '🍟', '🍕', '🥪', '🌮', '🌯', '🥗', '🍝', '🍜', '🍲',
+    '🍛', '🍣', '🍚', '🍤', '🍢', '🥙', '🍎', '🍉', '🍇', '🍓', '🍒', '🍑',
+    '🍍', '🥭', '🍌', '🍊', '🍋', '🥥', '🥑', '🍅', '🥕', '🌽', '🌶️', '🥔',
+    '🍯', '🍰', '🎂', '🍪', '🍫', '🍬', '🍦', '🍩', '🍿', '🥤', '🍽️',
+  ]),
+  EmojiTab('🐪 طبيعة', [
+    '🐶', '🐱', '🐭', '🐹', '🐰', '🦊', '🐻', '🐼', '🦁', '🐯', '🐮', '🐷',
+    '🐸', '🐵', '🐔', '🐧', '🐦', '🦅', '🦉', '🦇', '🐴', '🦄', '🐝', '🦋',
+    '🐢', '🐍', '🐬', '🐳', '🐟', '🐙', '🦀', '🐪', '🐫', '🦒', '🐘', '🌴',
+    '🌳', '🌵', '🌹', '🌺', '🌻', '🌼', '🌷', '🍀', '🌍', '🌙', '☀️', '🌈',
+    '☁️', '🌧️', '⛈️', '❄️', '🌊',
+  ]),
+  EmojiTab('⚽ نشاط', [
+    '⚽', '🏀', '🏈', '🎾', '🏐', '🏉', '🎱', '🏓', '🥊', '🏹', '🎯', '🎮',
+    '🕹️', '🎲', '🧩', '🎨', '🎬', '🎤', '🎧', '🎸', '🎹', '🥁', '🏆', '🥇',
+    '🥈', '🥉', '🏅', '🎉', '🎊', '🎁', '🎈', '🎂',
+  ]),
+  EmojiTab('🚗 أشياء', [
+    '🚗', '🚕', '🚌', '✈️', '🚀', '🚢', '⛵', '🏠', '🏢', '🕌', '🕋', '⛪',
+    '🏰', '🗼', '🌉', '🌅', '🌄', '📱', '💻', '⌚', '📷', '🔦', '💡', '📚',
+    '✏️', '📌', '📍', '🔑', '💰', '💳', '💎', '🎒', '🧳', '☂️',
+  ]),
+  EmojiTab('🇮🇶 أعلام', [
+    '🇮🇶', '🇸🇦', '🇰🇼', '🇦🇪', '🇶🇦', '🇧🇭', '🇴🇲', '🇯🇴', '🇱🇧', '🇸🇾',
+    '🇪🇬', '🇲🇦', '🇩🇿', '🇹🇳', '🇱🇾', '🇸🇩', '🇾🇪', '🇵🇸', '🇹🇷', '🇮🇷',
+    '🏺', '🌴', '🕌', '🌙', '🐪', '☕', '🍵', '🧿', '🌉', '🛶',
+  ]),
+];
+
+class IqSticker {
+  final String text;
+  final String emoji;
+  final Color color;
+  const IqSticker(this.text, this.emoji, this.color);
+}
+
+const List<IqSticker> kStickers = [
+  IqSticker('شلونك؟', '🤝', kRoyal),
+  IqSticker('هلا والله', '👋', Color(0xFF16A085)),
+  IqSticker('شكو ماكو؟', '☕', Color(0xFF8E4A1F)),
+  IqSticker('يا هلا', '🎉', Color(0xFFE67E22)),
+  IqSticker('حبيبي', '❤️', Color(0xFFC0392B)),
+  IqSticker('گلبي', '💙', kRoyal),
+  IqSticker('عاشت ايدك', '👏', Color(0xFF27AE60)),
+  IqSticker('تدلل', '👑', kGoldDeep),
+  IqSticker('تسلم', '🙏', Color(0xFF2C3E50)),
+  IqSticker('ما قصرت', '💪', Color(0xFF8E44AD)),
+  IqSticker('يابه', '😮', Color(0xFFE67E22)),
+  IqSticker('عاش', '🔥', Color(0xFFC0392B)),
+  IqSticker('خوش ولد', '😎', kRoyal),
+  IqSticker('فدوه', '🥰', Color(0xFFD35486)),
+  IqSticker('لا تزعل', '🥺', Color(0xFF16A085)),
+  IqSticker('الله كريم', '🤲', Color(0xFF2C3E50)),
+  IqSticker('ان شاء الله', '🌙', Color(0xFF1B3A8F)),
+  IqSticker('بالعافية', '🍽️', Color(0xFF27AE60)),
+  IqSticker('چاي وكعدة', '🍵', Color(0xFF8E4A1F)),
+  IqSticker('صباح الخير', '☀️', Color(0xFFE6A100)),
+  IqSticker('تصبح على خير', '🌙', Color(0xFF2C3E50)),
+  IqSticker('الله يسلمك', '🤝', Color(0xFF16A085)),
+  IqSticker('يا وجه الخير', '😊', Color(0xFFE67E22)),
+  IqSticker('ماكو مثلك', '🌟', kGoldDeep),
+  IqSticker('عراقي وافتخر', '🇮🇶', Color(0xFFC0392B)),
+  // ملصقات جديدة
+  IqSticker('هلا بيك', '🌹', Color(0xFFD81B60)),
+  IqSticker('مرحبتين', '🤗', Color(0xFFF57C00)),
+  IqSticker('تعال گهوة', '☕', Color(0xFF6D4C41)),
+  IqSticker('ما شاء الله', '🧿', Color(0xFF0277BD)),
+  IqSticker('الله يحفظك', '🤲', Color(0xFF00695C)),
+  IqSticker('يسلمو ايدك', '🙌', Color(0xFF2E7D32)),
+  IqSticker('مبروك', '🎊', Color(0xFF8E24AA)),
+  IqSticker('عيدكم مبارك', '🌙', Color(0xFF1565C0)),
+  IqSticker('رمضان كريم', '🕌', Color(0xFF4527A0)),
+  IqSticker('كل عام وانتم بخير', '🎉', Color(0xFFEF6C00)),
+  IqSticker('صح لسانك', '👍', Color(0xFF388E3C)),
+  IqSticker('حياك الله', '🌴', Color(0xFF00897B)),
+  IqSticker('زين', '👌', Color(0xFF5E35B1)),
+  IqSticker('تمام', '✅', Color(0xFF2E7D32)),
+  IqSticker('ماكو مشكلة', '😌', Color(0xFF00838F)),
+  IqSticker('لحظة', '⏳', Color(0xFF6A1B9A)),
+  IqSticker('اني جاي', '🏃', Color(0xFFD84315)),
+  IqSticker('وين انت؟', '👀', Color(0xFF283593)),
+  IqSticker('اشتقتلك', '💞', Color(0xFFC2185B)),
+  IqSticker('الله وياك', '🤍', Color(0xFF455A64)),
+  IqSticker('يا حلو', '😍', Color(0xFFE91E63)),
+  IqSticker('ضحكتني', '😂', Color(0xFFF9A825)),
+  IqSticker('خوش سالفة', '😄', Color(0xFFEF6C00)),
+  IqSticker('يا ويلي', '😱', Color(0xFFB71C1C)),
+  IqSticker('عاشت الاسامي', '💫', Color(0xFF7B1FA2)),
+  IqSticker('بغداد', '🌉', Color(0xFF1A237E)),
+  IqSticker('البصرة', '🌴', Color(0xFF00796B)),
+  IqSticker('كربلاء', '🕌', Color(0xFF004D40)),
+  IqSticker('دلة وقهوة', '☕', Color(0xFF4E342E)),
+  IqSticker('سمچ مسگوف', '🐟', Color(0xFF0277BD)),
+  IqSticker('باچة', '🍲', Color(0xFFBF360C)),
+  IqSticker('كباب', '🍢', Color(0xFFD84315)),
+  IqSticker('اسود الرافدين', '🦁', Color(0xFFB8860B)),
+  IqSticker('دجلة والفرات', '🌊', Color(0xFF0288D1)),
+  IqSticker('بابل', '🏺', Color(0xFF8D6E63)),
+  IqSticker('كرة وجنون', '⚽', Color(0xFF2E7D32)),
+];
+
+IqSticker? findSticker(String text) {
+  for (final s in kStickers) {
+    if (s.text == text) return s;
+  }
+  return null;
+}
+
+// ملصق عراقي فاخر: تدرج لوني + زخارف + اطار ذهبي مزدوج + اشراقة خلف الرمز
+Widget stickerCard(IqSticker s) {
+  final light = shadeColor(s.color, 0.14);
+  final dark = shadeColor(s.color, -0.16);
+  return Container(
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topRight,
+        end: Alignment.bottomLeft,
+        colors: [light, s.color, dark],
+      ),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: kGoldLight, width: 2),
+      boxShadow: [
+        BoxShadow(
+          color: s.color.withOpacity(0.45),
+          blurRadius: 10,
+          offset: const Offset(0, 5),
+        ),
+      ],
+    ),
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const GeoPattern(color: Color(0x2AFFFFFF), cell: 30),
+          Positioned(
+            top: -18,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: Container(
+                width: 90,
+                height: 90,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      Colors.white.withOpacity(0.34),
+                      Colors.white.withOpacity(0.0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 5,
+            right: 5,
+            child: Transform.rotate(
+              angle: pi / 4,
+              child: Container(width: 6, height: 6, color: kGoldLight),
+            ),
+          ),
+          Positioned(
+            bottom: 5,
+            left: 5,
+            child: Transform.rotate(
+              angle: pi / 4,
+              child: Container(width: 6, height: 6, color: kGoldLight),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(6),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  s.emoji,
+                  style: const TextStyle(
+                    fontSize: 34,
+                    shadows: [
+                      Shadow(
+                        color: Color(0x66000000),
+                        blurRadius: 6,
+                        offset: Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Flexible(
+                  child: Text(
+                    s.text,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.reemKufi(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      height: 1.15,
+                      shadows: const [
+                        Shadow(
+                          color: Color(0x88000000),
+                          blurRadius: 4,
+                          offset: Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class StickerPanel extends StatefulWidget {
+  final void Function(String) onEmoji;
+  final void Function(IqSticker) onSticker;
+  const StickerPanel({
+    super.key,
+    required this.onEmoji,
+    required this.onSticker,
+  });
+
+  @override
+  State<StickerPanel> createState() => _StickerPanelState();
+}
+
+class _StickerPanelState extends State<StickerPanel> {
+  int _tab = 0;
+
+  Widget _tabBtn(String label, bool on, VoidCallback tap) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+      child: GestureDetector(
+        onTap: tap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            gradient: on ? kGoldGradient : null,
+            color: on ? null : Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: on ? kGoldDeep : kGold.withOpacity(0.5),
+              width: 1.3,
+            ),
+            boxShadow: on
+                ? const [
+                    BoxShadow(
+                      color: Color(0x55E6B143),
+                      blurRadius: 8,
+                      offset: Offset(0, 3),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 14,
+              color: on ? kNight : kRoyal,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final last = kEmojiTabs.length;
+    return Container(
+      height: 300,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Colors.white, Color(0xFFFBF1DA)],
+        ),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+        border: Border(top: BorderSide(color: kGold, width: 2)),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x332146C7),
+            blurRadius: 16,
+            offset: Offset(0, -5),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          SizedBox(
+            height: 50,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              children: [
+                _tabBtn('🇮🇶 ملصقات عراقية', _tab == last, () {
+                  setState(() => _tab = last);
+                }),
+                for (int i = 0; i < last; i++)
+                  _tabBtn(kEmojiTabs[i].title, _tab == i, () {
+                    setState(() => _tab = i);
+                  }),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _tab < last
+                ? GridView.count(
+                    crossAxisCount: 8,
+                    padding: const EdgeInsets.all(8),
+                    children: [
+                      for (final e in kEmojiTabs[_tab].items)
+                        InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => widget.onEmoji(e),
+                          child: Center(
+                            child: Text(e, style: const TextStyle(fontSize: 27)),
+                          ),
+                        ),
+                    ],
+                  )
+                : GridView.count(
+                    crossAxisCount: 3,
+                    padding: const EdgeInsets.fromLTRB(10, 6, 10, 12),
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: 1.08,
+                    children: [
+                      for (final s in kStickers)
+                        GestureDetector(
+                          onTap: () => widget.onSticker(s),
+                          child: stickerCard(s),
+                        ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ===================== عناصر عامة =====================
+
+class IshtarWatermark extends StatelessWidget {
+  const IshtarWatermark({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: Opacity(
+          opacity: 0.12,
+          child: Image.asset(
+            'assets/ishtar_gate.jfif',
+            fit: BoxFit.cover,
+            errorBuilder: (c, e, s) => const SizedBox(),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class CreatorWatermark extends StatelessWidget {
+  const CreatorWatermark({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Padding(
+      padding: EdgeInsets.only(bottom: 8, top: 16),
+      child: Text(
+        'Created by: Atheer Sami',
+        style: TextStyle(
+          color: Color(0xFF1B3A8F),
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 0.5,
+        ),
+        textAlign: TextAlign.center,
+      ),
+    );
+  }
+}
+
+class ShlonkumApp extends StatelessWidget {
+  const ShlonkumApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'شلونكم چات - IQ',
+      theme: ThemeData(
+        primaryColor: kRoyal,
+        colorScheme: ColorScheme.fromSeed(seedColor: kRoyal),
+        scaffoldBackgroundColor: kBeige,
+        textTheme: GoogleFonts.tajawalTextTheme(),
+        pageTransitionsTheme: const PageTransitionsTheme(
+          builders: {
+            TargetPlatform.android: IqPageTransitions(),
+            TargetPlatform.iOS: IqPageTransitions(),
+          },
+        ),
+        appBarTheme: AppBarTheme(
+          titleTextStyle: GoogleFonts.reemKufi(
+            fontSize: 22,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+          ),
+        ),
+        snackBarTheme: SnackBarThemeData(
+          backgroundColor: kNight,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: kGold.withOpacity(0.6)),
+          ),
+          contentTextStyle: GoogleFonts.tajawal(color: Colors.white, fontSize: 14),
+        ),
+        useMaterial3: true,
+      ),
+      builder: (context, child) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: child!,
+      ),
+      home: const SplashGate(),
+    );
+  }
+}
+
+class SplashGate extends StatefulWidget {
+  const SplashGate({super.key});
+
+  @override
+  State<SplashGate> createState() => _SplashGateState();
+}
+
+class _OrnamentRingPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size s) {
+    final c = Offset(s.width / 2, s.height / 2);
+    final r = s.width / 2 - 8;
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = kGoldLight.withOpacity(0.5),
+    );
+    canvas.drawCircle(
+      c,
+      r - 10,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8
+        ..color = kGoldLight.withOpacity(0.3),
+    );
+    for (int i = 0; i < 24; i++) {
+      final a = i * 2 * pi / 24;
+      final big = i.isEven;
+      final p = c + Offset(cos(a) * r, sin(a) * r);
+      final d = big ? 6.0 : 3.5;
+      final path = Path()
+        ..moveTo(p.dx, p.dy - d)
+        ..lineTo(p.dx + d, p.dy)
+        ..lineTo(p.dx, p.dy + d)
+        ..lineTo(p.dx - d, p.dy)
+        ..close();
+      canvas.drawPath(
+        path,
+        Paint()..color = big ? kGoldLight : kGold.withOpacity(0.8),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
+class _SplashGateState extends State<SplashGate>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _spin;
+
+  @override
+  void initState() {
+    super.initState();
+    _spin = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 16),
+    )..repeat();
+    _check();
+  }
+
+  @override
+  void dispose() {
+    _spin.dispose();
+    super.dispose();
+  }
+
+  Future<void> _check() async {
+    await Future.delayed(const Duration(milliseconds: 500));
+    var has = await LocalStore.load();
+    if (has) {
+      final ok = await ApiClient.renewSession();
+      if (!ok) {
+        LocalStore.token = '';
+        await LocalStore.save();
+        has = false;
+      }
+    }
+    if (!mounted) return;
+    if (has) {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => const Screen4Contacts()),
+      );
+    } else {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => const Screen1Register()),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(gradient: kHeaderGradient),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const GeoPattern(color: Color(0x22FFE29A), cell: 50),
+            Positioned(top: -90, right: -70, child: LuxuryBackdrop._blob(300, kTurquoise, 0.35)),
+            Positioned(bottom: -100, left: -70, child: LuxuryBackdrop._blob(300, kGold, 0.30)),
+            Center(
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: 1),
+                duration: const Duration(milliseconds: 1000),
+                curve: Curves.easeOutCubic,
+                builder: (c, v, child) => Opacity(
+                  opacity: v,
+                  child: Transform.scale(scale: 0.86 + 0.14 * v, child: child),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        SizedBox(
+                          width: 250,
+                          height: 250,
+                          child: RotationTransition(
+                            turns: _spin,
+                            child: CustomPaint(painter: _OrnamentRingPainter()),
+                          ),
+                        ),
+                        ArchFrame(
+                          width: 130,
+                          height: 150,
+                          child: Padding(
+                            padding: const EdgeInsets.all(18),
+                            child: Image.asset(
+                              'assets/iraq_map.png',
+                              fit: BoxFit.contain,
+                              errorBuilder: (c, e, s) =>
+                                  const Icon(Icons.map, size: 60, color: kRoyal),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    ShaderMask(
+                      blendMode: BlendMode.srcIn,
+                      shaderCallback: (r) => const LinearGradient(
+                        colors: [Colors.white, kGoldLight, Colors.white],
+                      ).createShader(r),
+                      child: Text(
+                        'شلونكم چات',
+                        style: GoogleFonts.reemKufi(
+                          fontSize: 42,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    const Text(
+                      'IQ',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: kGoldLight,
+                        letterSpacing: 10,
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    const SizedBox(width: 130, child: OrnamentDivider()),
+                    const SizedBox(height: 10),
+                    const SizedBox(
+                      width: 26,
+                      height: 26,
+                      child: CircularProgressIndicator(
+                        color: kGold,
+                        strokeWidth: 2.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+bool isStrongPassword(String p) {
+  if (p.length < 8) return false;
+  final hasUpper = p.contains(RegExp(r'[A-Z]'));
+  final hasDigit = p.contains(RegExp(r'[0-9]'));
+  final hasSpecial = p.contains(RegExp(r'[!@#$%^&*(),.?":{}|<>]'));
+  return hasUpper && hasDigit && hasSpecial;
+}
+
+String generatePersonalNumber() {
+  final r = Random.secure();
+  return (100000000 + r.nextInt(900000000)).toString();
+}
+
+class Screen1Register extends StatefulWidget {
+  const Screen1Register({super.key});
+
+  @override
+  State<Screen1Register> createState() => _Screen1RegisterState();
+}
+
+class _Screen1RegisterState extends State<Screen1Register> {
+  final _name = TextEditingController();
+  final _pass = TextEditingController();
+  bool _obscure = true;
+  bool _loading = false;
+  String _msg = '';
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _pass.dispose();
+    super.dispose();
+  }
+
+  // _registerOld : الدخول القديم حُذف، والدخول الان عبر الدالة الآمنة iq_enter
+  Future<void> _register() async {
+    final name = _name.text.trim();
+    final pass = _pass.text.trim();
+    if (name.isEmpty) {
+      setState(() => _msg = 'سجل اسمك اولا');
+      return;
+    }
+    if (!isStrongPassword(pass)) {
+      setState(() => _msg = 'كلمة المرور ضعيفة - راجع الملاحظة بالاسفل');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _msg = '';
+    });
+    try {
+      // بدون رمز قديم: الدخول لا يحتاج جلسة سابقة
+      LocalStore.token = '';
+      final r = await ApiClient.rpc('iq_enter', {'p_name': name, 'p_pass': pass});
+      final m = r as Map;
+      final pn = '${m['personal_number']}';
+      final tk = '${m['token'] ?? ''}';
+      final created = m['created'] == true;
+      if (tk.isEmpty) {
+        throw const FormatException('no_token');
+      }
+      LocalStore.name = name;
+      LocalStore.password = '';
+      LocalStore.personalNumber = pn;
+      LocalStore.token = tk;
+      LocalStore.status = '${m['status'] ?? ''}';
+      await LocalStore.save();
+      if (!mounted) return;
+      setState(() => _loading = false);
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => created
+              ? Screen2PersonalNumber(number: pn)
+              : const Screen4Contacts(),
+        ),
+      );
+    } on FormatException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _msg = e.message == 'wrong_password'
+            ? 'كلمة المرور غير صحيحة لهذا الاسم'
+            : 'تعذر التسجيل: ${e.message}';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _msg = 'تعذر الاتصال بالخادم، تحقق من الانترنت وحاول لاحقا.\n$e';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: kBeige,
+      body: SingleChildScrollView(
+        child: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              decoration: const BoxDecoration(
+                gradient: kHeaderGradient,
+                borderRadius: BorderRadius.vertical(bottom: Radius.circular(40)),
+                boxShadow: [
+                  BoxShadow(
+                    color: Color(0x551B3A8F),
+                    blurRadius: 16,
+                    offset: Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius:
+                    const BorderRadius.vertical(bottom: Radius.circular(40)),
+                child: Stack(
+                  alignment: Alignment.topCenter,
+                  children: [
+                    const GeoPattern(),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: Container(
+                        height: 4,
+                        decoration: const BoxDecoration(gradient: kGoldGradient),
+                      ),
+                    ),
+                    SafeArea(
+                      bottom: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 18, 24, 30),
+                        child: Column(
+                          children: [
+                            ArchFrame(
+                              width: 120,
+                              height: 140,
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(9, 24, 9, 9),
+                                child: Image.asset(
+                                  'assets/iraq_map.png',
+                                  fit: BoxFit.contain,
+                                  errorBuilder: (c, e, s) => const Icon(
+                                    Icons.map,
+                                    size: 60,
+                                    color: kRoyal,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            const Text(
+                              'شلونكم چات - IQ',
+                              style: TextStyle(
+                                fontSize: 32,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            const Text(
+                              'تطبيق تواصل اجتماعي عراقي',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                                color: kGoldLight,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'سجل بدون رقم تلفون او ايميل واحصل على رقم شخصي',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.4,
+                                  color: Colors.white,
+                                  shadows: [
+                                    Shadow(
+                                      color: Color(0x66000000),
+                                      blurRadius: 4,
+                                      offset: Offset(0, 1),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 26, 24, 16),
+              child: Column(
+                children: [
+                  iqLabel('سجل اسمك'),
+                  TextField(
+                    controller: _name,
+                    decoration: iqInput('اسم المستخدم ( عربي او انكليزي )'),
+                  ),
+                  const SizedBox(height: 18),
+                  iqLabel('انشاء كلمة مرور قوية'),
+                  TextField(
+                    controller: _pass,
+                    obscureText: _obscure,
+                    textDirection: TextDirection.ltr,
+                    decoration: iqInput(
+                      'Password',
+                      suffix: IconButton(
+                        icon: Icon(
+                          _obscure ? Icons.visibility : Icons.visibility_off,
+                          color: kRoyal,
+                        ),
+                        onPressed: () => setState(() => _obscure = !_obscure),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF8E6),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: kGold.withOpacity(0.5)),
+                    ),
+                    child: const Text(
+                      'كلمة المرور يجب ان تكون 8 احرف، وتحتوي على حرف كبير ورقم وحرف خاص',
+                      style: TextStyle(fontSize: 13, color: Colors.black54),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  const SizedBox(height: 22),
+                  GradientButton(
+                    label: 'تسجيل',
+                    loading: _loading,
+                    onPressed: _loading ? null : _register,
+                  ),
+                  const SizedBox(height: 10),
+                  if (_msg.isNotEmpty)
+                    Text(
+                      _msg,
+                      style: const TextStyle(color: Colors.red),
+                      textAlign: TextAlign.center,
+                    ),
+                  const OrnamentDivider(),
+                  const CreatorWatermark(),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class Screen2PersonalNumber extends StatelessWidget {
+  final String number;
+  const Screen2PersonalNumber({super.key, required this.number});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: kBeige,
+      body: Stack(
+        children: [
+          const LuxuryBackdrop(),
+          SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+              child: Column(
+                children: [
+                  const SizedBox(height: 16),
+                  ArchFrame(
+                    width: 100,
+                    height: 118,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Image.asset(
+                        'assets/iraq_map.png',
+                        fit: BoxFit.contain,
+                        errorBuilder: (c, e, s) =>
+                            const Icon(Icons.map, size: 50, color: kRoyal),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'شلونكم چات - IQ',
+                    style: TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                      color: kRoyal,
+                    ),
+                  ),
+                  const OrnamentDivider(),
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFEDED),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.red.withOpacity(0.3)),
+                    ),
+                    child: const Text(
+                      'احفظ رقمك الشخصي فمن خلاله تضيف جهات اتصالك ويضيفونك',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.red,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  GoldCard(
+                    padding: EdgeInsets.zero,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Column(
+                        children: [
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            decoration:
+                                const BoxDecoration(gradient: kHeaderGradient),
+                            child: const Text(
+                              'بطاقة الرقم الشخصي',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: kGoldLight,
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 24),
+                            child: Column(
+                              children: [
+                                SelectableText(
+                                  number,
+                                  style: const TextStyle(
+                                    fontSize: 38,
+                                    fontWeight: FontWeight.bold,
+                                    color: kRoyal,
+                                    letterSpacing: 4,
+                                  ),
+                                  textDirection: TextDirection.ltr,
+                                ),
+                                const SizedBox(height: 6),
+                                const Text(
+                                  'اضغط مطولا للنسخ',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.black45,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 28),
+                  GradientButton(
+                    label: 'ادخل',
+                    onPressed: () => Navigator.pushReplacement(
+                      context,
+                      MaterialPageRoute(builder: (_) => const Screen3Profile()),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const CreatorWatermark(),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class Screen3Profile extends StatefulWidget {
+  final bool edit;
+  const Screen3Profile({super.key, this.edit = false});
+
+  @override
+  State<Screen3Profile> createState() => _Screen3ProfileState();
+}
+
+class _Screen3ProfileState extends State<Screen3Profile> {
+  final _status = TextEditingController();
+  final _nameCtrl = TextEditingController();
+  bool _loading = false;
+  XFile? _picked;
+
+  @override
+  void initState() {
+    super.initState();
+    _status.text = LocalStore.status;
+    _nameCtrl.text = LocalStore.name;
+  }
+
+  @override
+  void dispose() {
+    _status.dispose();
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickPhoto() async {
+    final picker = ImagePicker();
+    final f = await picker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 70,
+    );
+    if (f != null) {
+      setState(() => _picked = f);
+      LocalStore.photoPath = f.path;
+      await LocalStore.save();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تم تغيير الصورة الشخصية')),
+        );
+      }
+    }
+  }
+
+  Future<void> _save() async {
+    String newName = LocalStore.name;
+    if (widget.edit) {
+      newName = _nameCtrl.text.trim();
+      if (newName.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('اكتب اسم المستخدم')),
+        );
+        return;
+      }
+    }
+    setState(() => _loading = true);
+    final status = _status.text.trim();
+    final body = <String, dynamic>{'status': status};
+    if (widget.edit) body['name'] = newName;
+    bool ok = true;
+    try {
+      await ApiClient.updateRows(
+        'profiles',
+        {'personal_number': 'eq.${LocalStore.personalNumber}'},
+        body,
+      );
+    } catch (_) {
+      ok = false;
+    }
+    if (widget.edit && !ok) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تعذر الحفظ، تحقق من الاتصال بالانترنت')),
+      );
+      return;
+    }
+    LocalStore.status = status;
+    if (widget.edit) LocalStore.name = newName;
+    await LocalStore.save();
+    if (ProfilePhoto.pending) {
+      final photoOk = await ProfilePhoto.sync();
+      if (!photoOk && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('تم الحفظ لكن تعذر رفع الصورة، سيعاد المحاولة تلقائيا'),
+          ),
+        );
+      }
+    }
+    if (!mounted) return;
+    setState(() => _loading = false);
+    if (widget.edit) {
+      Navigator.pop(context, true);
+      return;
+    }
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const Screen4Contacts()),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activePath = _picked?.path ?? LocalStore.photoPath;
+    final hasPhoto = activePath.isNotEmpty && File(activePath).existsSync();
+    return Scaffold(
+      backgroundColor: kBeige,
+      appBar: iqAppBar(
+        title: Text(
+          widget.edit ? 'تعديل الملف الشخصي' : 'انشاء ملفك الشخصي',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+      ),
+      body: Stack(
+        children: [
+          const LuxuryBackdrop(),
+          SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              children: [
+                const SizedBox(height: 10),
+                GestureDetector(
+                  onTap: _pickPhoto,
+                  child: Stack(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(3.5),
+                        decoration: const BoxDecoration(
+                          gradient: kGoldGradient,
+                          shape: BoxShape.circle,
+                        ),
+                        child: CircleAvatar(
+                          radius: 58,
+                          backgroundColor: kRoyal,
+                          backgroundImage:
+                              hasPhoto ? FileImage(File(activePath)) : null,
+                          child: hasPhoto
+                              ? null
+                              : const Icon(
+                                  Icons.person,
+                                  size: 60,
+                                  color: Colors.white,
+                                ),
+                        ),
+                      ),
+                      Positioned(
+                        bottom: 2,
+                        left: 2,
+                        child: Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: kGold,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2),
+                          ),
+                          child: const Icon(
+                            Icons.camera_alt,
+                            size: 18,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'اضغط على الصورة لتغييرها',
+                  style: TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: GoldCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      children: [
+                        widget.edit
+                            ? TextField(
+                                controller: _nameCtrl,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.bold,
+                                  color: kRoyal,
+                                ),
+                                decoration:
+                                    iqInput('اسم المستخدم ( عربي او انكليزي )'),
+                              )
+                            : Text(
+                                LocalStore.name,
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.bold,
+                                  color: kRoyal,
+                                ),
+                              ),
+                        const SizedBox(height: 4),
+                        Text(
+                          LocalStore.personalNumber,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            color: Colors.black54,
+                            letterSpacing: 2,
+                          ),
+                          textDirection: TextDirection.ltr,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const OrnamentDivider(),
+                iqLabel('سجل حالتك'),
+                TextField(
+                  controller: _status,
+                  maxLines: 3,
+                  decoration: iqInput('مثال: شلونكم، انا موجود'),
+                ),
+                const SizedBox(height: 22),
+                GradientButton(
+                  label: 'حفظ',
+                  loading: _loading,
+                  onPressed: _loading ? null : _save,
+                ),
+                const SizedBox(height: 20),
+                const CreatorWatermark(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// رفع صورتي الشخصية الى الخادم حتى تظهر عند اصدقائي
+class ProfilePhoto {
+  static bool _running = false;
+  static String _lastPath = '';
+  static String _lastName = '';
+
+  static bool get pending =>
+      LocalStore.photoPath.isNotEmpty &&
+      LocalStore.photoPath != LocalStore.photoSyncedPath;
+
+  static Future<bool> sync() async {
+    if (!pending) return true;
+    if (_running) return false;
+    _running = true;
+    try {
+      final path = LocalStore.photoPath;
+      final f = File(path);
+      if (!await f.exists()) return false;
+      String name = _lastName;
+      if (_lastPath != path || name.isEmpty) {
+        name = await ApiClient.uploadImage(f);
+        _lastPath = path;
+        _lastName = name;
+      }
+      await ApiClient.updateRows(
+        'profiles',
+        {'personal_number': 'eq.${LocalStore.personalNumber}'},
+        {'photo_name': name},
+      );
+      LocalStore.photoName = name;
+      LocalStore.photoSyncedPath = path;
+      await LocalStore.save();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _running = false;
+    }
+  }
+}
+
+// صورة شخصية دائرية (صورة الصديق او الرمز الافتراضي)
+class UserAvatar extends StatelessWidget {
+  final String photo;
+  final double radius;
+  final Color bg;
+  const UserAvatar({
+    super.key,
+    this.photo = '',
+    this.radius = 20,
+    this.bg = kRoyal,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (photo.isEmpty) {
+      return CircleAvatar(
+        radius: radius,
+        backgroundColor: bg,
+        child: Icon(Icons.person, color: Colors.white, size: radius * 1.1),
+      );
+    }
+    final d = radius * 2;
+    return ClipOval(
+      child: SizedBox(
+        width: d,
+        height: d,
+        child: RemoteImage(name: photo, width: d, height: d),
+      ),
+    );
+  }
+}
+
+class RemoteImage extends StatefulWidget {
+  final String name;
+  final double? width;
+  final double? height;
+  final BoxFit fit;
+
+  const RemoteImage({
+    super.key,
+    required this.name,
+    this.width,
+    this.height,
+    this.fit = BoxFit.cover,
+  });
+
+  @override
+  State<RemoteImage> createState() => _RemoteImageState();
+}
+
+class _RemoteImageState extends State<RemoteImage> {
+  int _tries = 0;
+  late final int _start = ApiClient.preferredIndex;
+
+  Widget _box(Widget child) => SizedBox(
+        width: widget.width,
+        height: widget.height ?? 100,
+        child: Center(child: child),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final idx = (_start + _tries) % kApiBaseUrls.length;
+    return Image.network(
+      ApiClient.imageUrl(widget.name, idx),
+      key: ValueKey('${widget.name}_$idx'),
+      width: widget.width,
+      height: widget.height,
+      fit: widget.fit,
+      loadingBuilder: (c, child, p) =>
+          p == null ? child : _box(const CircularProgressIndicator(strokeWidth: 2)),
+      errorBuilder: (c, e, s) {
+        if (_tries < kApiBaseUrls.length - 1) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _tries < kApiBaseUrls.length - 1) {
+              setState(() => _tries++);
+            }
+          });
+          return _box(const CircularProgressIndicator(strokeWidth: 2));
+        }
+        return Container(
+          width: widget.width,
+          height: widget.height ?? 100,
+          color: Colors.black12,
+          child: const Center(child: Icon(Icons.broken_image)),
+        );
+      },
+    );
+  }
+}
+
+// ===================== شاشة الاصدقاء والمجموعات =====================
+
+class Screen4Contacts extends StatefulWidget {
+  const Screen4Contacts({super.key});
+
+  @override
+  State<Screen4Contacts> createState() => _Screen4ContactsState();
+}
+
+class _Screen4ContactsState extends State<Screen4Contacts>
+    with SingleTickerProviderStateMixin {
+  List _contacts = [];
+  List _groups = [];
+  bool _loading = true;
+  bool _inChat = false;
+  bool _busy = false;
+  int _prevUnread = -1;
+  Timer? _timer;
+  Timer? _inviteTimer;
+  bool _inviteBusy = false;
+  final Set<String> _seenInvites = {};
+  late final TabController _tab;
+
+  @override
+  void initState() {
+    super.initState();
+    _tab = TabController(length: 3, vsync: this);
+    _tab.addListener(() {
+      if (mounted) setState(() {});
+    });
+    Presence.start();
+    ProfilePhoto.sync();
+    Push.init();
+    _load();
+    _timer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!_inChat && !_busy) _load(silent: true);
+    });
+    _inviteTimer = Timer.periodic(
+      const Duration(seconds: 3),
+      (_) => _checkInvites(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _inviteTimer?.cancel();
+    _tab.dispose();
+    super.dispose();
+  }
+
+  void _snack(String t, {int seconds = 3}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(t), duration: Duration(seconds: seconds)),
+    );
+  }
+
+  Future<void> _checkInvites() async {
+    if (_inviteBusy || !mounted) return;
+    _inviteBusy = true;
+    try {
+      final list = await Challenges.pendingForMe();
+      for (final c in list) {
+        final id = '${c['id']}';
+        if (_seenInvites.contains(id)) continue;
+        _seenInvites.add(id);
+        if (!mounted) break;
+        await _showInvite(Map.from(c as Map));
+      }
+    } catch (_) {}
+    _inviteBusy = false;
+  }
+
+  Future<void> _showInvite(Map c) async {
+    final from = '${c['challenger_number']}';
+    var name = from;
+    for (final f in _contacts) {
+      if ('${f['friend_number']}' == from) name = '${f['name']}';
+    }
+    final type = '${c['game_type']}';
+    Alerts.ping();
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (d) => AlertDialog(
+        title: const Text('🎮 تحدٍّ جديد'),
+        content: Text('$name يتحداك بلعبة ${gameTitleOf(type)}'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d, false),
+            child: const Text('رفض'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(d, true),
+            child: const Text('قبول'),
+          ),
+        ],
+      ),
+    );
+    if (ok == null || !mounted) return;
+    try {
+      final cur = await Challenges.get(c['id']);
+      if (cur == null || '${cur['status']}' != 'pending') {
+        _snack('انتهى هذا التحدي');
+        return;
+      }
+      if (ok) {
+        await Challenges.patch(c['id'], {'status': 'accepted'});
+        cur['status'] = 'accepted';
+        if (!mounted) return;
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => buildChallengeGame(
+              cur,
+              iAmChallenger: false,
+              oppNumber: from,
+              oppName: name,
+            ),
+          ),
+        );
+      } else {
+        await Challenges.patch(c['id'], {'status': 'declined'});
+      }
+    } catch (e) {
+      _snack('تعذر الرد على التحدي\n$e', seconds: 6);
+    }
+  }
+
+  void _notifyNew() {
+    Alerts.ping();
+    _snack('وصلتك رسالة جديدة', seconds: 2);
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (_busy) return;
+    _busy = true;
+    if (!silent && mounted) setState(() => _loading = true);
+    final me = LocalStore.personalNumber;
+    int total = 0;
+    try {
+      final res = await ApiClient.getRows('contacts', {
+        'select': 'friend_number',
+        'owner_number': 'eq.$me',
+      });
+      final nums = <String>[];
+      for (final e in res) {
+        final n = (e['friend_number'] ?? '').toString().trim();
+        if (n.isNotEmpty && !nums.contains(n)) nums.add(n);
+      }
+
+      // الرسائل غير المقروءة (للعداد وللتعرف على من راسلني ولم اضفه)
+      final unreadRows = await ApiClient.getRows('messages', {
+        'select': 'sender_number',
+        'receiver_number': 'eq.$me',
+        'is_read': 'eq.false',
+      });
+      final counts = <String, int>{};
+      for (final r in unreadRows) {
+        final s = (r['sender_number'] ?? '').toString();
+        if (s.isNotEmpty) counts[s] = (counts[s] ?? 0) + 1;
+      }
+      for (final s in counts.keys) {
+        if (!nums.contains(s)) {
+          nums.add(s);
+          try {
+            await ApiClient.insertRow('contacts', {
+              'owner_number': me,
+              'friend_number': s,
+            });
+          } catch (_) {}
+        }
+      }
+
+      final profMap = <String, Map>{};
+      if (nums.isNotEmpty) {
+        final profs = await ApiClient.getRows('profiles', {
+          'select': 'name,personal_number,is_online,last_seen,status',
+          'personal_number': 'in.(${nums.join(',')})',
+        });
+        for (final p in profs) {
+          profMap[(p['personal_number'] ?? '').toString()] =
+              Map.from(p as Map);
+        }
+      }
+
+      // صور الاصدقاء (في طلب منفصل حتى لا تتعطل القائمة اذا لم يُشغَّل كود SQL)
+      final photos = <String, String>{};
+      for (final c in _contacts) {
+        final cn = (c['friend_number'] ?? '').toString();
+        final cp = (c['photo'] ?? '').toString();
+        if (cn.isNotEmpty && cp.isNotEmpty) photos[cn] = cp;
+      }
+      if (nums.isNotEmpty) {
+        try {
+          final pr = await ApiClient.getRows('profiles', {
+            'select': 'personal_number,photo_name',
+            'personal_number': 'in.(${nums.join(',')})',
+          });
+          for (final p in pr) {
+            final pn = (p['personal_number'] ?? '').toString();
+            final ph = (p['photo_name'] ?? '').toString();
+            if (pn.isEmpty) continue;
+            if (ph.isEmpty) {
+              photos.remove(pn);
+            } else {
+              photos[pn] = ph;
+            }
+          }
+        } catch (_) {}
+      }
+
+      final merged = [];
+      for (final n in nums) {
+        final p = profMap[n];
+        merged.add({
+          'name': (p?['name'] ?? 'صديق').toString(),
+          'friend_number': n,
+          'is_online': presenceOnline(p),
+          'status': (p?['status'] ?? '').toString(),
+          'photo': photos[n] ?? '',
+          'unread': counts[n] ?? 0,
+        });
+      }
+      merged.sort(
+        (a, b) => (b['unread'] as int).compareTo(a['unread'] as int),
+      );
+      _contacts = merged;
+      LocalStore.contacts = merged;
+      await LocalStore.save();
+
+      total += counts.values.fold<int>(0, (a, b) => a + b);
+    } catch (_) {
+      if (_contacts.isEmpty) _contacts = List.from(LocalStore.contacts);
+    }
+
+    // المجموعات (منفصلة حتى لا تتعطل قائمة الاصدقاء اذا لم يُشغَّل كود SQL)
+    try {
+      final mem = await ApiClient.getRows('group_members', {
+        'select': 'group_id',
+        'member_number': 'eq.$me',
+      });
+      final ids = <int>[];
+      for (final e in mem) {
+        final g = int.tryParse('${e['group_id']}');
+        if (g != null && !ids.contains(g)) ids.add(g);
+      }
+      final groups = [];
+      if (ids.isNotEmpty) {
+        final gs = await ApiClient.getRows('groups', {
+          'select': 'id,name,creator_number',
+          'id': 'in.(${ids.join(',')})',
+          'order': 'id.asc',
+        });
+        final seen = await GroupSeen.all();
+        int minSeen = seen['${ids.first}'] ?? 0;
+        for (final g in ids) {
+          final s = seen['$g'] ?? 0;
+          if (s < minSeen) minSeen = s;
+        }
+        final msgs = await ApiClient.getRows('messages', {
+          'select': 'id,group_id',
+          'group_id': 'in.(${ids.join(',')})',
+          'sender_number': 'neq.$me',
+          'id': 'gt.$minSeen',
+        });
+        final gcounts = <int, int>{};
+        final firstMax = <int, int>{};
+        for (final m in msgs) {
+          final gid = int.tryParse('${m['group_id']}');
+          final id = int.tryParse('${m['id']}');
+          if (gid == null || id == null) continue;
+          final last = seen['$gid'];
+          if (last == null) {
+            firstMax[gid] = max(firstMax[gid] ?? 0, id);
+          } else if (id > last) {
+            gcounts[gid] = (gcounts[gid] ?? 0) + 1;
+          }
+        }
+        // مجموعة جديدة بالنسبة لي: لا نعتبر رسائلها القديمة غير مقروءة
+        for (final g in ids) {
+          if (seen['$g'] == null) {
+            await GroupSeen.set(g, firstMax[g] ?? 0);
+          }
+        }
+        for (final g in gs) {
+          final gid = int.tryParse('${g['id']}') ?? 0;
+          groups.add({
+            'id': gid,
+            'name': (g['name'] ?? 'مجموعة').toString(),
+            'unread': gcounts[gid] ?? 0,
+          });
+        }
+        total += gcounts.values.fold<int>(0, (a, b) => a + b);
+      }
+      _groups = groups;
+    } catch (_) {}
+
+    if (_prevUnread >= 0 && total > _prevUnread && mounted) {
+      _notifyNew();
+    }
+    _prevUnread = total;
+
+    _busy = false;
+    if (!mounted) return;
+    setState(() => _loading = false);
+  }
+
+  Future<void> _addFriend() async {
+    final ctrl = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('إضافة صديق'),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.number,
+          maxLength: 9,
+          textDirection: TextDirection.ltr,
+          decoration: const InputDecoration(
+            hintText: 'اكتب الرقم الشخصي - 9 ارقام',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(c, ctrl.text.trim()),
+            child: const Text('بحث'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (result == null) return;
+    if (result.length != 9) {
+      _snack('اكتب رقم شخصي صحيح - 9 ارقام');
+      return;
+    }
+    if (result == LocalStore.personalNumber) {
+      _snack('هذا رقمك انت');
+      return;
+    }
+
+    Map? found;
+    try {
+      final r = await ApiClient.getRows('profiles', {
+        'select': 'name,personal_number,is_online,status',
+        'personal_number': 'eq.$result',
+        'limit': '1',
+      });
+      if (r.isNotEmpty) found = Map.from(r[0] as Map);
+    } catch (e) {
+      _snack('تعذر الاتصال بالخادم، تحقق من الانترنت وحاول مرة اخرى\n$e',
+          seconds: 8);
+      return;
+    }
+
+    if (found == null) {
+      _snack('هذا الرقم غير مسجل بالتطبيق بعد');
+      return;
+    }
+    if (!mounted) return;
+
+    final name = (found['name'] ?? 'صديق').toString();
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('تم العثور عليه'),
+        content: Text('الاسم: $name\nالرقم الشخصي: $result'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('إضافة صديق'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    // اضافة متبادلة: انت تضيفه وهو يضيفك تلقائيا ليتمكن من مراسلتك
+    try {
+      await ApiClient.rpc('iq_add_friend', {'p_friend': result});
+    } catch (_) {
+      // احتياط: اذا لم تكن دالة الخادم جاهزة بعد
+      try {
+        await ApiClient.insertRow('contacts', {
+          'owner_number': LocalStore.personalNumber,
+          'friend_number': result,
+        });
+      } catch (_) {}
+      try {
+        await ApiClient.insertRow('contacts', {
+          'owner_number': result,
+          'friend_number': LocalStore.personalNumber,
+        });
+      } catch (_) {}
+    }
+    await _load();
+    _snack('تمت إضافة $name كصديق');
+  }
+
+  Future<void> _createGroup() async {
+    if (_contacts.isEmpty) {
+      _snack('اضف اصدقاء اولا حتى تتمكن من انشاء مجموعة');
+      return;
+    }
+    final nameCtrl = TextEditingController();
+    final picked = <String>{};
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setD) => AlertDialog(
+          title: const Text('مجموعة جديدة'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    hintText: 'اسم المجموعة',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'اختر الاعضاء',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: _contacts.map<Widget>((f) {
+                      final n = (f['friend_number'] ?? '').toString();
+                      final nm = (f['name'] ?? 'صديق').toString();
+                      return CheckboxListTile(
+                        dense: true,
+                        value: picked.contains(n),
+                        title: Text(nm),
+                        subtitle: Text(n, textDirection: TextDirection.ltr),
+                        onChanged: (v) {
+                          setD(() {
+                            if (v == true) {
+                              picked.add(n);
+                            } else {
+                              picked.remove(n);
+                            }
+                          });
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('إلغاء'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('إنشاء'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final gname = nameCtrl.text.trim();
+    nameCtrl.dispose();
+    if (ok != true) return;
+    if (gname.isEmpty) {
+      _snack('اكتب اسم المجموعة');
+      return;
+    }
+    if (picked.isEmpty) {
+      _snack('اختر عضوا واحدا على الاقل');
+      return;
+    }
+    final me = LocalStore.personalNumber;
+    try {
+      final rows = await ApiClient.insertReturning('groups', {
+        'name': gname,
+        'creator_number': me,
+      });
+      final gid = int.parse('${(rows.first as Map)['id']}');
+      await ApiClient.insertReturning('group_members', [
+        {'group_id': gid, 'member_number': me},
+        for (final n in picked) {'group_id': gid, 'member_number': n},
+      ]);
+      await GroupSeen.set(gid, 0);
+      await _load();
+      _tab.animateTo(1);
+      _snack('تم انشاء المجموعة $gname');
+    } catch (e) {
+      _snack(
+        'تعذر انشاء المجموعة، تاكد من تشغيل كود SQL الخاص بالمجموعات\n$e',
+        seconds: 8,
+      );
+    }
+  }
+
+  Widget _presenceDot(bool online) => Container(
+        width: 14,
+        height: 14,
+        decoration: BoxDecoration(
+          color: online ? Colors.green : Colors.red,
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 2),
+        ),
+      );
+
+  Widget _emptyNote(String t) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(30),
+          child: Text(
+            t,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.black54, fontSize: 15),
+          ),
+        ),
+      );
+
+  Widget _friendsList() {
+    if (_contacts.isEmpty) {
+      return _emptyNote('لا يوجد أصدقاء بعد - اضغط + وأضف صديقك برقمه الشخصي');
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.only(top: 8, bottom: 90),
+      itemCount: _contacts.length,
+      itemBuilder: (c, i) {
+        final f = _contacts[i];
+        final name = (f['name'] ?? 'صديق').toString();
+        final num =
+            (f['friend_number'] ?? f['personal_number'] ?? '').toString();
+        final online = f['is_online'] == true;
+        final unread = (f['unread'] ?? 0) as int;
+        return FadeSlideIn(
+          index: i,
+          child: GoldCard(
+          margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          padding: EdgeInsets.zero,
+          child: ListTile(
+            leading: Stack(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: const BoxDecoration(
+                    gradient: kGoldGradient,
+                    shape: BoxShape.circle,
+                  ),
+                  child: UserAvatar(photo: (f['photo'] ?? '').toString()),
+                ),
+                Positioned(bottom: 0, left: 0, child: _presenceDot(online)),
+              ],
+            ),
+            title: Text(
+              name,
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                color: kNight,
+              ),
+            ),
+            subtitle: Row(
+              children: [
+                Text(num, textDirection: TextDirection.ltr),
+                const SizedBox(width: 8),
+                Text(
+                  online ? 'متصل' : 'غير متصل',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: online ? Colors.green : Colors.red,
+                  ),
+                ),
+              ],
+            ),
+            trailing: _unreadBadge(unread),
+            onTap: () async {
+              _inChat = true;
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => Screen5Chat(
+                    friendName: name,
+                    friendNumber: num,
+                    isOnline: online,
+                    friendPhoto: (f['photo'] ?? '').toString(),
+                  ),
+                ),
+              );
+              _inChat = false;
+              _load(silent: true);
+            },
+          ),
+        ),
+        );
+      },
+    );
+  }
+
+  Widget _unreadBadge(int unread) {
+    if (unread > 0) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: Colors.red,
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x55FF0000),
+              blurRadius: 6,
+              offset: Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Text(
+          '$unread',
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      );
+    }
+    return const Icon(Icons.chat_bubble_outline, color: kRoyal);
+  }
+
+  Widget _settingsMenu() => PopupMenuButton<int>(
+        tooltip: 'الاعدادات',
+        icon: const Icon(Icons.settings, color: kGold, size: 22),
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: kGold.withOpacity(0.6)),
+        ),
+        onSelected: (v) async {
+          if (v == 1) {
+            await Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const Screen3Profile(edit: true),
+              ),
+            );
+            if (mounted) setState(() {});
+            _load(silent: true);
+          } else {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const NotesScreen()),
+            );
+          }
+        },
+        itemBuilder: (c) => const [
+          PopupMenuItem<int>(
+            value: 1,
+            child: Row(
+              children: [
+                Icon(Icons.person, color: kRoyal, size: 20),
+                SizedBox(width: 10),
+                Text('تعديل الملف الشخصي'),
+              ],
+            ),
+          ),
+          PopupMenuItem<int>(
+            value: 2,
+            child: Row(
+              children: [
+                Icon(Icons.edit_note, color: kRoyal, size: 22),
+                SizedBox(width: 10),
+                Text('ملاحظات'),
+              ],
+            ),
+          ),
+        ],
+      );
+
+  Widget _groupsList() {
+    if (_groups.isEmpty) {
+      return _emptyNote('لا توجد مجموعات - اضغط + لانشاء مجموعة');
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.only(top: 8, bottom: 90),
+      itemCount: _groups.length,
+      itemBuilder: (c, i) {
+        final g = _groups[i];
+        final name = (g['name'] ?? 'مجموعة').toString();
+        final gid = g['id'] as int;
+        final unread = (g['unread'] ?? 0) as int;
+        return FadeSlideIn(
+          index: i,
+          child: GoldCard(
+          margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          padding: EdgeInsets.zero,
+          child: ListTile(
+            leading: Container(
+              padding: const EdgeInsets.all(2),
+              decoration: const BoxDecoration(
+                gradient: kGoldGradient,
+                shape: BoxShape.circle,
+              ),
+              child: const CircleAvatar(
+                backgroundColor: kTurquoise,
+                child: Icon(Icons.groups, color: Colors.white),
+              ),
+            ),
+            title: Text(
+              name,
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                color: kNight,
+              ),
+            ),
+            subtitle: const Text('مجموعة'),
+            trailing: _unreadBadge(unread),
+            onTap: () async {
+              _inChat = true;
+              await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => Screen5Chat(
+                    friendName: name,
+                    groupId: gid,
+                  ),
+                ),
+              );
+              _inChat = false;
+              _load(silent: true);
+            },
+          ),
+        ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final onFriends = _tab.index == 0;
+    return Scaffold(
+      backgroundColor: kBeige,
+      appBar: iqAppBar(
+        title: const Text(
+          'شلونكم چات',
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 21,
+            letterSpacing: 0.5,
+          ),
+        ),
+        actions: [
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+          _settingsMenu(),
+        ],
+        bottom: TabBar(
+          controller: _tab,
+          indicatorSize: TabBarIndicatorSize.tab,
+          indicatorPadding:
+              const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          indicator: BoxDecoration(
+            gradient: kGoldGradient,
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x66E6B143),
+                blurRadius: 8,
+                offset: Offset(0, 3),
+              ),
+            ],
+          ),
+          dividerColor: Colors.transparent,
+          labelColor: kNight,
+          unselectedLabelColor: Colors.white70,
+          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+          tabs: const [
+            Tab(text: 'الأصدقاء'),
+            Tab(text: 'المجموعات'),
+            Tab(text: 'العاب'),
+          ],
+        ),
+      ),
+      body: Stack(
+        children: [
+          const LuxuryBackdrop(),
+          _loading
+              ? const Center(child: CircularProgressIndicator(color: kRoyal))
+              : TabBarView(
+                  controller: _tab,
+                  children: [_friendsList(), _groupsList(), const GamesTab()],
+                ),
+        ],
+      ),
+      floatingActionButton: _tab.index == 2
+          ? null
+          : FloatingActionButton.extended(
+        onPressed: onFriends ? _addFriend : _createGroup,
+        backgroundColor: kGold,
+        foregroundColor: kNight,
+        icon: Icon(onFriends ? Icons.person_add : Icons.group_add),
+        label: Text(
+          onFriends ? 'إضافة صديق' : 'مجموعة جديدة',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+      ),
+    );
+  }
+}
+
+// ===================== شاشة المحادثة (فردية او مجموعة) =====================
+
+// ===================== المرفقات (مستندات / صوت / فيديو) =====================
+String fmtSize(int b) {
+  if (b < 1024) return '$b B';
+  if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(0)} KB';
+  return '${(b / 1024 / 1024).toStringAsFixed(1)} MB';
+}
+
+String fmtDur(Duration d) {
+  final m = d.inMinutes;
+  final sec = d.inSeconds % 60;
+  return '$m:${sec.toString().padLeft(2, '0')}';
+}
+
+IconData fileIconFor(String name, String type) {
+  if (type == 'audio') return Icons.audiotrack;
+  if (type == 'video') return Icons.videocam;
+  final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
+  switch (ext) {
+    case 'pdf':
+      return Icons.picture_as_pdf;
+    case 'doc':
+    case 'docx':
+    case 'txt':
+      return Icons.description;
+    case 'xls':
+    case 'xlsx':
+    case 'csv':
+      return Icons.table_chart;
+    case 'zip':
+    case 'rar':
+      return Icons.folder_zip;
+    default:
+      return Icons.insert_drive_file;
+  }
+}
+
+class AttachmentBubble extends StatefulWidget {
+  final Map m;
+  final String type;
+  final bool isMine;
+  const AttachmentBubble({
+    super.key,
+    required this.m,
+    required this.type,
+    required this.isMine,
+  });
+
+  @override
+  State<AttachmentBubble> createState() => _AttachmentBubbleState();
+}
+
+class _AttachmentBubbleState extends State<AttachmentBubble> {
+  AudioPlayer? _p;
+  bool _playing = false;
+  bool _loading = false;
+  Duration _pos = Duration.zero;
+  Duration _dur = Duration.zero;
+
+  String get _remote => (widget.m['image_path'] ?? '').toString();
+  String get _name {
+    final parts = (widget.m['content'] ?? '').toString().split('||');
+    return parts.isEmpty || parts[0].isEmpty ? 'ملف' : parts[0];
+  }
+
+  int get _size {
+    final parts = (widget.m['content'] ?? '').toString().split('||');
+    return parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
+  }
+
+  @override
+  void dispose() {
+    _p?.dispose();
+    super.dispose();
+  }
+
+  void _snack(String t) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
+  }
+
+  Future<void> _openExternal() async {
+    if (_remote.isEmpty) return;
+    setState(() => _loading = true);
+    try {
+      final url = await ApiClient.resolveFileUrl(_remote);
+      final ok = await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!ok) _snack('لا يوجد تطبيق يفتح هذا الملف');
+    } catch (e) {
+      _snack('تعذر فتح الملف');
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _toggleAudio() async {
+    if (_remote.isEmpty) return;
+    try {
+      if (_p == null) {
+        setState(() => _loading = true);
+        final url = await ApiClient.resolveFileUrl(_remote);
+        final p = AudioPlayer();
+        _p = p;
+        p.onPlayerStateChanged.listen((st) {
+          if (mounted) setState(() => _playing = st == PlayerState.playing);
+        });
+        p.onPositionChanged.listen((d) {
+          if (mounted) setState(() => _pos = d);
+        });
+        p.onDurationChanged.listen((d) {
+          if (mounted) setState(() => _dur = d);
+        });
+        p.onPlayerComplete.listen((_) {
+          if (mounted) setState(() => _pos = Duration.zero);
+        });
+        await p.play(UrlSource(url));
+        if (mounted) setState(() => _loading = false);
+      } else if (_playing) {
+        await _p!.pause();
+      } else {
+        await _p!.resume();
+      }
+    } catch (e) {
+      if (mounted) setState(() => _loading = false);
+      _snack('تعذر تشغيل الملف الصوتي');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = widget.isMine ? Colors.white : kRoyal;
+    final sub = widget.isMine ? Colors.white70 : Colors.black54;
+    final uploading = _remote.isEmpty;
+    final busy = uploading || _loading;
+    final isAudio = widget.type == 'audio';
+
+    final lead = Container(
+      width: 46,
+      height: 46,
+      decoration: BoxDecoration(
+        gradient: kGoldGradient,
+        shape: BoxShape.circle,
+        boxShadow: const [
+          BoxShadow(color: Color(0x33000000), blurRadius: 4, offset: Offset(0, 2)),
+        ],
+      ),
+      child: busy
+          ? const Padding(
+              padding: EdgeInsets.all(12),
+              child: CircularProgressIndicator(
+                strokeWidth: 2.4,
+                color: Colors.white,
+              ),
+            )
+          : Icon(
+              isAudio
+                  ? (_playing ? Icons.pause : Icons.play_arrow)
+                  : fileIconFor(_name, widget.type),
+              color: Colors.white,
+              size: 26,
+            ),
+    );
+
+    final Widget info;
+    if (isAudio) {
+      final prog = _dur.inMilliseconds > 0
+          ? (_pos.inMilliseconds / _dur.inMilliseconds).clamp(0.0, 1.0)
+          : 0.0;
+      info = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: fg, fontWeight: FontWeight.bold, fontSize: 13),
+          ),
+          const SizedBox(height: 6),
+          LinearProgressIndicator(
+            value: prog,
+            minHeight: 4,
+            backgroundColor: sub.withOpacity(0.3),
+            color: kGold,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            uploading
+                ? 'جاري الرفع...'
+                : '${fmtDur(_pos)} / ${_dur == Duration.zero ? fmtSize(_size) : fmtDur(_dur)}',
+            style: TextStyle(color: sub, fontSize: 11),
+          ),
+        ],
+      );
+    } else {
+      info = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _name,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: fg, fontWeight: FontWeight.bold, fontSize: 13),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            uploading
+                ? 'جاري الرفع...'
+                : '${widget.type == 'video' ? 'فيديو' : 'مستند'} - ${fmtSize(_size)} - اضغط للفتح',
+            style: TextStyle(color: sub, fontSize: 11),
+          ),
+        ],
+      );
+    }
+
+    return GestureDetector(
+      onTap: uploading ? null : (isAudio ? _toggleAudio : _openExternal),
+      child: SizedBox(
+        width: 230,
+        child: Row(
+          children: [
+            lead,
+            const SizedBox(width: 10),
+            Expanded(child: info),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ===================== شاشة الملاحظات =====================
+class NotesScreen extends StatefulWidget {
+  const NotesScreen({super.key});
+
+  @override
+  State<NotesScreen> createState() => _NotesScreenState();
+}
+
+class _NotesScreenState extends State<NotesScreen> {
+  final _ctrl = TextEditingController();
+  double _size = 18;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final p = await SharedPreferences.getInstance();
+    _ctrl.text = p.getString('notes_text') ?? '';
+    _size = p.getDouble('notes_font') ?? 18;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _saveText() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('notes_text', _ctrl.text);
+  }
+
+  Future<void> _setSize(double v) async {
+    final s = v.clamp(12.0, 40.0).toDouble();
+    setState(() => _size = s);
+    final p = await SharedPreferences.getInstance();
+    await p.setDouble('notes_font', s);
+  }
+
+  @override
+  void dispose() {
+    final t = _ctrl.text;
+    SharedPreferences.getInstance().then((p) => p.setString('notes_text', t));
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: kBeige,
+      appBar: iqAppBar(
+        title: const Text(
+          'ملاحظات',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+      ),
+      body: Stack(
+        children: [
+          const LuxuryBackdrop(),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: kGold.withOpacity(0.7)),
+                  ),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.text_decrease, color: kRoyal),
+                        onPressed: () => _setSize(_size - 2),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          min: 12,
+                          max: 40,
+                          divisions: 14,
+                          value: _size,
+                          activeColor: kRoyal,
+                          thumbColor: kGold,
+                          onChanged: _setSize,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.text_increase, color: kRoyal),
+                        onPressed: () => _setSize(_size + 2),
+                      ),
+                      SizedBox(
+                        width: 28,
+                        child: Text(
+                          '${_size.round()}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: kRoyal,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: kGold, width: 1.2),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x1F1B3A8F),
+                          blurRadius: 8,
+                          offset: Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    child: TextField(
+                      controller: _ctrl,
+                      expands: true,
+                      maxLines: null,
+                      minLines: null,
+                      textAlignVertical: TextAlignVertical.top,
+                      style: TextStyle(fontSize: _size, height: 1.5),
+                      decoration: const InputDecoration(
+                        border: InputBorder.none,
+                        hintText: 'اكتب ملاحظاتك هنا...',
+                      ),
+                      onChanged: (_) => _saveText(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class Screen5Chat extends StatefulWidget {
+  final String friendName;
+  final String friendNumber;
+  final bool isOnline;
+  final int? groupId;
+  final String friendPhoto;
+
+  const Screen5Chat({
+    super.key,
+    required this.friendName,
+    this.friendNumber = '',
+    this.isOnline = false,
+    this.groupId,
+    this.friendPhoto = '',
+  });
+
+  @override
+  State<Screen5Chat> createState() => _Screen5ChatState();
+}
+
+class _Screen5ChatState extends State<Screen5Chat> {
+  final _ctrl = TextEditingController();
+  final _scroll = ScrollController();
+  List _msgs = [];
+  final List _pending = [];
+  final Map<String, String> _names = {};
+  bool _showPanel = false;
+  bool _busy = false;
+  bool _online = false;
+  int _prevIncoming = -1;
+  int _namesTried = 0;
+  Timer? _timer;
+
+  bool get _isGroup => widget.groupId != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _online = widget.isOnline;
+    if (_isGroup) _loadNames();
+    _load();
+    _timer = Timer.periodic(const Duration(seconds: 3), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _ctrl.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _snack(String t, {int seconds = 3}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(t), duration: Duration(seconds: seconds)),
+    );
+  }
+
+  void _scrollToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  Future<void> _loadNames() async {
+    _namesTried++;
+    try {
+      final mem = await ApiClient.getRows('group_members', {
+        'select': 'member_number',
+        'group_id': 'eq.${widget.groupId}',
+      });
+      final nums = mem
+          .map((e) => (e['member_number'] ?? '').toString())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      if (nums.isEmpty) return;
+      final profs = await ApiClient.getRows('profiles', {
+        'select': 'name,personal_number',
+        'personal_number': 'in.(${nums.join(',')})',
+      });
+      for (final n in nums) {
+        _names[n] = n;
+      }
+      for (final p in profs) {
+        _names[(p['personal_number'] ?? '').toString()] =
+            (p['name'] ?? '').toString();
+      }
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  Future<void> _markRead() async {
+    try {
+      await ApiClient.updateRows(
+        'messages',
+        {
+          'sender_number': 'eq.${widget.friendNumber}',
+          'receiver_number': 'eq.${LocalStore.personalNumber}',
+          'is_read': 'eq.false',
+        },
+        {'is_read': true},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _load() async {
+    if (_busy) return;
+    _busy = true;
+    final me = LocalStore.personalNumber;
+    final peer = widget.friendNumber;
+    try {
+      final List res;
+      if (_isGroup) {
+        res = await ApiClient.getRows('messages', {
+          'select': '*',
+          'group_id': 'eq.${widget.groupId}',
+          'order': 'created_at.asc',
+        });
+      } else {
+        res = await ApiClient.getRows('messages', {
+          'select': '*',
+          'or':
+              '(and(sender_number.eq.$me,receiver_number.eq.$peer),and(sender_number.eq.$peer,receiver_number.eq.$me))',
+          'order': 'created_at.asc',
+        });
+        // حالة الصديق (متصل / غير متصل)
+        try {
+          final p = await ApiClient.getRows('profiles', {
+            'select': 'is_online,last_seen',
+            'personal_number': 'eq.$peer',
+            'limit': '1',
+          });
+          if (p.isNotEmpty) _online = presenceOnline(p[0] as Map);
+        } catch (_) {}
+      }
+
+      // الرسائل التي حذفتها انت (عندك فقط) لا تظهر لك
+      final vis = res
+          .where((m) =>
+              !(m['sender_number'] == me && m['hidden_for_sender'] == true))
+          .toList();
+
+      final incoming = vis.where((m) => m['sender_number'] != me).length;
+      final hasNew = _prevIncoming >= 0 && incoming > _prevIncoming;
+      final changed = vis.length != _msgs.length;
+      _prevIncoming = incoming;
+      _msgs = vis;
+
+      if (_isGroup) {
+        int maxId = 0;
+        for (final m in res) {
+          final id = int.tryParse('${m['id']}') ?? 0;
+          if (id > maxId) maxId = id;
+        }
+        await GroupSeen.set(widget.groupId!, maxId);
+        if (_namesTried < 3 &&
+            vis.any((m) => !_names.containsKey('${m['sender_number']}'))) {
+          _loadNames();
+        }
+      } else {
+        final hasUnread = res.any(
+          (m) => m['sender_number'] == peer && m['is_read'] != true,
+        );
+        if (hasUnread) _markRead();
+      }
+
+      if (hasNew) Alerts.ping();
+      if (mounted) {
+        setState(() {});
+        if (changed) _scrollToEnd();
+      }
+    } catch (_) {}
+    _busy = false;
+  }
+
+  Map<String, dynamic> _base(String type, String content) => {
+        'sender_number': LocalStore.personalNumber,
+        if (_isGroup)
+          'group_id': widget.groupId
+        else
+          'receiver_number': widget.friendNumber,
+        'content': content,
+        'message_type': type,
+        'is_read': false,
+      };
+
+  Future<void> _send(String type, String content) async {
+    final msg = _base(type, content);
+    setState(() {
+      _showPanel = false;
+      _pending.add(msg);
+    });
+    _scrollToEnd();
+    try {
+      await ApiClient.insertRow('messages', msg);
+    } catch (e) {
+      _snack('تعذر ارسال الرسالة\n$e', seconds: 6);
+    }
+    _pending.remove(msg);
+    _busy = false;
+    await _load();
+  }
+
+  Future<void> _sendText(String text) async {
+    final t = text.trim();
+    if (t.isEmpty) return;
+    _ctrl.clear();
+    await _send('text', t);
+  }
+
+  void _insertEmoji(String e) {
+    final t = _ctrl.text + e;
+    _ctrl.value = TextEditingValue(
+      text: t,
+      selection: TextSelection.collapsed(offset: t.length),
+    );
+  }
+
+  Future<void> _sendImage() async {
+    final picker = ImagePicker();
+    final f = await picker.pickImage(
+      source: ImageSource.gallery,
+      imageQuality: 60,
+      maxWidth: 1280,
+    );
+    if (f == null) return;
+    final msg = {
+      ..._base('image', '[صورة]'),
+      'local_path': f.path,
+    };
+    setState(() => _pending.add(msg));
+    _scrollToEnd();
+    try {
+      final name = await ApiClient.uploadImage(File(f.path));
+      final toSend = _base('image', '[صورة]');
+      toSend['image_path'] = name;
+      await ApiClient.insertRow('messages', toSend);
+    } catch (e) {
+      _snack('تعذر ارسال الصورة\n$e', seconds: 8);
+    }
+    _pending.remove(msg);
+    _busy = false;
+    await _load();
+  }
+
+  void _attachMenu() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            _attachTile(c, Icons.insert_drive_file, 'مستند او ملف', 'file'),
+            _attachTile(c, Icons.audiotrack, 'ملف صوتي', 'audio'),
+            _attachTile(c, Icons.videocam, 'فيديو', 'video'),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _attachTile(BuildContext c, IconData icon, String label, String kind) =>
+      ListTile(
+        leading: CircleAvatar(
+          backgroundColor: kRoyal,
+          child: Icon(icon, color: kGold),
+        ),
+        title: Text(label),
+        onTap: () {
+          Navigator.pop(c);
+          _sendPicked(kind);
+        },
+      );
+
+  Future<void> _sendPicked(String kind) async {
+    FilePickerResult? r;
+    try {
+      if (kind == 'audio') {
+        r = await FilePicker.platform.pickFiles(type: FileType.audio);
+      } else if (kind == 'video') {
+        r = await FilePicker.platform.pickFiles(type: FileType.video);
+      } else {
+        r = await FilePicker.platform.pickFiles(type: FileType.any);
+      }
+    } catch (e) {
+      _snack('تعذر فتح مختار الملفات\n$e', seconds: 6);
+      return;
+    }
+    if (r == null || r.files.isEmpty) return;
+    final f = r.files.first;
+    final path = f.path;
+    if (path == null) {
+      _snack('تعذر قراءة الملف');
+      return;
+    }
+    if (f.size > ApiClient.maxFileBytes) {
+      _snack('حجم الملف ${fmtSize(f.size)} اكبر من الحد المسموح (50 ميغابايت)',
+          seconds: 5);
+      return;
+    }
+    final content = '${f.name}||${f.size}';
+    final msg = {
+      ..._base(kind, content),
+      'local_path': path,
+    };
+    setState(() {
+      _showPanel = false;
+      _pending.add(msg);
+    });
+    _scrollToEnd();
+    try {
+      final stored = await ApiClient.uploadFile(File(path), f.name);
+      final toSend = _base(kind, content);
+      toSend['image_path'] = stored;
+      await ApiClient.insertRow('messages', toSend);
+    } catch (e) {
+      _snack('تعذر ارسال الملف\n$e', seconds: 8);
+    }
+    _pending.remove(msg);
+    _busy = false;
+    await _load();
+  }
+
+  // حذف الرسالة من جهة المرسل فقط
+  Future<void> _deleteMine(Map m) async {
+    final id = m['id'];
+    if (id == null) return;
+    try {
+      await ApiClient.updateRows(
+        'messages',
+        {'id': 'eq.$id'},
+        {'hidden_for_sender': true},
+      );
+      if (mounted) setState(() => _msgs.removeWhere((x) => x['id'] == id));
+    } catch (e) {
+      _snack('تعذر حذف الرسالة. تاكد من تشغيل كود SQL الجديد\n$e', seconds: 6);
+    }
+  }
+
+  void _msgMenu(Map m) {
+    final isText = (m['message_type'] ?? 'text') == 'text';
+    showModalBottomSheet(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isText)
+              ListTile(
+                leading: const Icon(Icons.copy),
+                title: const Text('نسخ'),
+                onTap: () {
+                  Clipboard.setData(
+                    ClipboardData(text: (m['content'] ?? '').toString()),
+                  );
+                  Navigator.pop(c);
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.delete, color: Colors.red),
+              title: const Text('حذف عندي'),
+              subtitle: Text(
+                _isGroup
+                    ? 'تبقى الرسالة ظاهرة عند باقي الاعضاء'
+                    : 'تبقى الرسالة ظاهرة عند الطرف الاخر',
+              ),
+              onTap: () {
+                Navigator.pop(c);
+                _deleteMine(m);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showMembers() {
+    showDialog(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('الاعضاء'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView(
+            shrinkWrap: true,
+            children: _names.entries
+                .map(
+                  (e) => ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.person),
+                    title: Text(e.value),
+                    subtitle: Text(e.key, textDirection: TextDirection.ltr),
+                  ),
+                )
+                .toList(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('اغلاق'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _imageOf(Map m, {double? w, double? h, BoxFit fit = BoxFit.cover}) {
+    final local = (m['local_path'] ?? '').toString();
+    final remote = (m['image_path'] ?? '').toString();
+    if (local.isNotEmpty && File(local).existsSync()) {
+      return Image.file(File(local), width: w, height: h, fit: fit);
+    }
+    if (remote.isNotEmpty && !remote.startsWith('/')) {
+      return RemoteImage(name: remote, width: w, height: h, fit: fit);
+    }
+    if (remote.startsWith('/') && File(remote).existsSync()) {
+      return Image.file(File(remote), width: w, height: h, fit: fit);
+    }
+    return Container(
+      width: w ?? 180,
+      height: h ?? 100,
+      color: Colors.black12,
+      child: const Center(
+        child: Text('الصورة غير متاحة', style: TextStyle(fontSize: 12)),
+      ),
+    );
+  }
+
+  void _openImage(Map m) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            title: const Text('الصورة'),
+            backgroundColor: kRoyal,
+            foregroundColor: Colors.white,
+          ),
+          body: Center(
+            child: InteractiveViewer(
+              child: _imageOf(m, fit: BoxFit.contain),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _readIcon(Map m) {
+    if (_isGroup) return const SizedBox();
+    final isMine = m['sender_number'] == LocalStore.personalNumber;
+    if (!isMine) return const SizedBox();
+    final read = m['is_read'] == true;
+    if (read) {
+      return const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.done_all, size: 14, color: Colors.blue),
+          SizedBox(width: 2),
+          Text('تمت القراءة', style: TextStyle(fontSize: 10, color: Colors.blue)),
+        ],
+      );
+    }
+    return const Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.done, size: 14, color: Colors.black45),
+        SizedBox(width: 2),
+        Text(
+          'تم الإرسال',
+          style: TextStyle(fontSize: 10, color: Colors.black45),
+        ),
+      ],
+    );
+  }
+
+  Widget _bubbleBody(Map m, bool isMine) {
+    final type = (m['message_type'] ?? 'text').toString();
+    if (type == 'image') {
+      return GestureDetector(
+        onTap: () => _openImage(m),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: _imageOf(m, w: 180, h: 140),
+        ),
+      );
+    }
+    if (type == 'file' || type == 'audio' || type == 'video') {
+      return AttachmentBubble(m: m, type: type, isMine: isMine);
+    }
+    final content = (m['content'] ?? '').toString();
+    if (type == 'sticker') {
+      final s = findSticker(content);
+      if (s != null) {
+        return SizedBox(width: 150, height: 130, child: stickerCard(s));
+      }
+    }
+    return Text(
+      content,
+      style: TextStyle(color: isMine ? Colors.white : Colors.black87),
+    );
+  }
+
+  PreferredSizeWidget _appBar() {
+    if (_isGroup) {
+      return iqAppBar(
+        center: false,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.friendName,
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+            ),
+            Text(
+              _names.isEmpty ? 'مجموعة' : '${_names.length} عضو',
+              style: const TextStyle(fontSize: 12, color: kGoldLight),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(icon: const Icon(Icons.people), onPressed: _showMembers),
+        ],
+      );
+    }
+    return iqAppBar(
+      center: false,
+      actions: [
+        IconButton(
+          tooltip: 'تحدَّ صديقك',
+          icon: const Icon(Icons.sports_esports, color: kGoldLight),
+          onPressed: () => startChallengeFlow(
+            context,
+            number: widget.friendNumber,
+            name: widget.friendName,
+          ),
+        ),
+      ],
+      title: Row(children: [
+        Container(
+          padding: const EdgeInsets.all(2),
+          decoration: const BoxDecoration(
+            gradient: kGoldGradient,
+            shape: BoxShape.circle,
+          ),
+          child: UserAvatar(photo: widget.friendPhoto, radius: 17),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.friendName,
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+          ),
+          Row(
+            children: [
+              Text(
+                widget.friendNumber,
+                style: const TextStyle(fontSize: 12, color: Colors.white70),
+                textDirection: TextDirection.ltr,
+              ),
+              const SizedBox(width: 6),
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: _online ? Colors.greenAccent : Colors.redAccent,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                _online ? 'متصل' : 'غير متصل',
+                style: const TextStyle(fontSize: 12, color: Colors.white70),
+              ),
+            ],
+          ),
+        ],
+      ),
+        ),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = [..._msgs, ..._pending];
+    final maxW = MediaQuery.of(context).size.width * 0.78;
+    OutlineInputBorder ob(Color c, double w) => OutlineInputBorder(
+          borderRadius: BorderRadius.circular(24),
+          borderSide: BorderSide(color: c, width: w),
+        );
+    return Scaffold(
+      backgroundColor: kBeige,
+      appBar: _appBar(),
+      body: Stack(
+        children: [
+          const LuxuryBackdrop(),
+          Column(
+            children: [
+              Expanded(
+                child: shown.isEmpty
+                    ? const Center(
+                        child: Text('لا توجد رسائل بعد - ابدا المحادثة'),
+                      )
+                    : ListView.builder(
+                        controller: _scroll,
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        itemCount: shown.length,
+                        itemBuilder: (c, i) {
+                          final m = shown[i] as Map;
+                          final isMine =
+                              m['sender_number'] == LocalStore.personalNumber;
+                          final sender = (m['sender_number'] ?? '').toString();
+                          return Align(
+                            alignment: isMine
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft,
+                            child: GestureDetector(
+                              onLongPress: (isMine && m['id'] != null)
+                                  ? () => _msgMenu(m)
+                                  : null,
+                              child: Container(
+                                constraints: BoxConstraints(maxWidth: maxW),
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 4,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  gradient: isMine ? kMineGradient : null,
+                                  color: isMine ? null : Colors.white,
+                                  borderRadius: BorderRadius.only(
+                                    topLeft: const Radius.circular(18),
+                                    topRight: const Radius.circular(18),
+                                    bottomLeft:
+                                        Radius.circular(isMine ? 18 : 4),
+                                    bottomRight:
+                                        Radius.circular(isMine ? 4 : 18),
+                                  ),
+                                  border: isMine
+                                      ? null
+                                      : Border.all(
+                                          color: kGold.withOpacity(0.45),
+                                        ),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Color(0x141B3A8F),
+                                      blurRadius: 6,
+                                      offset: Offset(0, 2),
+                                    ),
+                                  ],
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    if (_isGroup && !isMine)
+                                      Padding(
+                                        padding:
+                                            const EdgeInsets.only(bottom: 4),
+                                        child: Text(
+                                          _names[sender] ?? sender,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.bold,
+                                            color: kRoyal,
+                                          ),
+                                        ),
+                                      ),
+                                    _bubbleBody(m, isMine),
+                                    const SizedBox(height: 4),
+                                    _readIcon(m),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+              if (_showPanel)
+                StickerPanel(
+                  onEmoji: _insertEmoji,
+                  onSticker: (s) => _send('sticker', s.text),
+                ),
+              Container(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Colors.white, Color(0xFFFFF6E0)],
+                  ),
+                  border: Border(top: BorderSide(color: kGold, width: 1.6)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Color(0x222146C7),
+                      blurRadius: 12,
+                      offset: Offset(0, -4),
+                    ),
+                  ],
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Row(
+                    children: [
+                      IconButton(
+                        icon: const Icon(
+                          Icons.emoji_emotions_outlined,
+                          color: kRoyal,
+                          size: 28,
+                        ),
+                        onPressed: () =>
+                            setState(() => _showPanel = !_showPanel),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.image_outlined, color: kRoyal),
+                        onPressed: _sendImage,
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.attach_file, color: kRoyal),
+                        onPressed: _attachMenu,
+                      ),
+                      Expanded(
+                        child: TextField(
+                          controller: _ctrl,
+                          minLines: 1,
+                          maxLines: 4,
+                          decoration: InputDecoration(
+                            hintText: 'اكتب رسالتك...',
+                            filled: true,
+                            fillColor: kBeige,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 10,
+                            ),
+                            border: ob(kGold, 1),
+                            enabledBorder: ob(kGold.withOpacity(0.6), 1),
+                            focusedBorder: ob(kRoyal, 1.6),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        onTap: () => _sendText(_ctrl.text),
+                        child: Container(
+                          width: 46,
+                          height: 46,
+                          decoration: const BoxDecoration(
+                            gradient: kHeaderGradient,
+                            shape: BoxShape.circle,
+                            border: Border.fromBorderSide(
+                              BorderSide(color: kGoldLight, width: 1.8),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Color(0x662146C7),
+                                blurRadius: 10,
+                                offset: Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: const Icon(
+                            Icons.send,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ===================== الالعاب =====================
+final Random _gRng = Random();
+
+class GameStore {
+  static Future<int> getInt(String key) async {
+    final p = await SharedPreferences.getInstance();
+    return p.getInt(key) ?? 0;
+  }
+
+  static Future<void> setInt(String key, int v) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt(key, v);
+  }
+}
+
+Color shadeColor(Color c, double amt) {
+  final hsl = HSLColor.fromColor(c);
+  return hsl
+      .withLightness((hsl.lightness + amt).clamp(0.0, 1.0).toDouble())
+      .toColor();
+}
+
+// ---------- عناصر مشتركة ----------
+class GameScaffold extends StatelessWidget {
+  final String title;
+  final Widget child;
+  final List<Widget>? actions;
+  const GameScaffold({
+    super.key,
+    required this.title,
+    required this.child,
+    this.actions,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: kNight,
+      appBar: iqAppBar(
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+        actions: actions,
+      ),
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF0A1B52), Color(0xFF14307F), Color(0xFF0A1B52)],
+          ),
+        ),
+        child: Stack(
+          children: [
+            const GeoPattern(color: Color(0x14F3D98B), cell: 54),
+            SafeArea(child: child),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class GlassCard extends StatelessWidget {
+  final Widget child;
+  final EdgeInsets padding;
+  final double radius;
+  final Color? border;
+  const GlassCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(14),
+    this.radius = 20,
+    this.border,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Colors.white.withOpacity(0.16),
+            Colors.white.withOpacity(0.05),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: border ?? kGoldLight.withOpacity(0.55),
+          width: 1.3,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.28),
+            blurRadius: 16,
+            offset: const Offset(0, 7),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+Widget statPill(String text, {Color color = kGoldLight, IconData? icon}) =>
+    Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.28),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: color.withOpacity(0.7), width: 1.2),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 5),
+          ],
+          Text(
+            text,
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.bold,
+              fontSize: 14,
+            ),
+          ),
+        ],
+      ),
+    );
+
+Widget goldButton(String label, VoidCallback? onTap, {IconData? icon}) {
+  return Opacity(
+    opacity: onTap == null ? 0.5 : 1,
+    child: Container(
+      height: 52,
+      decoration: BoxDecoration(
+        gradient: kGoldGradient,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: kGold.withOpacity(0.45),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, color: kNight, size: 22),
+                  const SizedBox(width: 8),
+                ],
+                Text(
+                  label,
+                  style: const TextStyle(
+                    color: kNight,
+                    fontSize: 17,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Widget glowCircle(String emoji, {double size = 96, Color glow = kGold}) =>
+    Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          colors: [
+            Colors.white.withOpacity(0.22),
+            Colors.white.withOpacity(0.04),
+          ],
+        ),
+        border: Border.all(color: kGoldLight, width: 2),
+        boxShadow: [
+          BoxShadow(
+            color: glow.withOpacity(0.5),
+            blurRadius: 26,
+            spreadRadius: 2,
+          ),
+        ],
+      ),
+      alignment: Alignment.center,
+      child: Text(emoji, style: TextStyle(fontSize: size * 0.5)),
+    );
+
+// ---------- قصاصات احتفال ----------
+class _Particle {
+  final double angle;
+  final double speed;
+  final double size;
+  final double spin;
+  final Color color;
+  _Particle(this.angle, this.speed, this.size, this.spin, this.color);
+}
+
+class ConfettiBurst extends StatefulWidget {
+  const ConfettiBurst({super.key});
+
+  @override
+  State<ConfettiBurst> createState() => _ConfettiBurstState();
+}
+
+class _ConfettiBurstState extends State<ConfettiBurst>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+  late final List<_Particle> _ps;
+
+  @override
+  void initState() {
+    super.initState();
+    const palette = [
+      kGoldLight,
+      kGold,
+      kTurquoise,
+      Colors.white,
+      Color(0xFFFF6B6B),
+      Color(0xFF6FA8FF),
+    ];
+    _ps = List.generate(
+      80,
+      (i) => _Particle(
+        -pi + _gRng.nextDouble() * pi, // الى الاعلى
+        0.25 + _gRng.nextDouble() * 0.75,
+        6 + _gRng.nextDouble() * 8,
+        _gRng.nextDouble() * 8 - 4,
+        palette[_gRng.nextInt(palette.length)],
+      ),
+    );
+    _c = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2600),
+    )..forward();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (_, __) => CustomPaint(
+          size: Size.infinite,
+          painter: _ConfettiPainter(_ps, _c.value),
+        ),
+      ),
+    );
+  }
+}
+
+class _ConfettiPainter extends CustomPainter {
+  final List<_Particle> ps;
+  final double t;
+  _ConfettiPainter(this.ps, this.t);
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    final origin = Offset(s.width / 2, s.height * 0.42);
+    for (final p in ps) {
+      final dx = cos(p.angle) * p.speed * t * s.width * 0.9;
+      final dy = sin(p.angle) * p.speed * t * s.height * 0.6 +
+          0.85 * t * t * s.height;
+      final pos = origin + Offset(dx, dy);
+      final op = (1 - t * t).clamp(0.0, 1.0).toDouble();
+      canvas.save();
+      canvas.translate(pos.dx, pos.dy);
+      canvas.rotate(p.spin * t * 3);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset.zero, width: p.size, height: p.size * 0.55),
+          const Radius.circular(2),
+        ),
+        Paint()..color = p.color.withOpacity(op),
+      );
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ConfettiPainter old) => old.t != t;
+}
+
+// ---------- بطاقات تبويب الالعاب ----------
+class GamesTab extends StatelessWidget {
+  const GamesTab({super.key});
+
+  Widget _card(
+    BuildContext context,
+    String emoji,
+    String title,
+    String sub,
+    List<Color> colors,
+    Widget screen,
+  ) {
+    return GestureDetector(
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => screen),
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: colors,
+          ),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: kGoldLight, width: 1.6),
+          boxShadow: [
+            BoxShadow(
+              color: colors.last.withOpacity(0.55),
+              blurRadius: 16,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: Stack(
+                  children: const [
+                    GeoPattern(color: Color(0x22FFFFFF), cell: 40),
+                  ],
+                ),
+              ),
+            ),
+            Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  glowCircle(emoji, size: 72),
+                  const SizedBox(height: 10),
+                  Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    sub,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 12, color: Colors.white70),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GridView.count(
+      padding: const EdgeInsets.all(14),
+      crossAxisCount: 2,
+      mainAxisSpacing: 14,
+      crossAxisSpacing: 14,
+      childAspectRatio: 0.88,
+      children: [
+        _card(context, '🎮', 'العب مع صديق', 'تحدَّ صديقك أونلاين',
+            const [Color(0xFFE0A020), Color(0xFF7A3E00)],
+            const ChallengePickerScreen()),
+        _card(context, '🧠', 'بنك المعلومات', '200 سؤال بفئات متنوعة',
+            const [Color(0xFF6A3FD0), Color(0xFF2A1A7A)], const TriviaScreen()),
+        _card(context, '❌', 'X - O', 'تحدَّ الحاسوب',
+            const [Color(0xFF1B6BD6), Color(0xFF0A2A78)], const TicTacToeScreen()),
+        _card(context, '🧪', 'فرز المياه', 'مراحل لا تنتهي',
+            const [Color(0xFF00A38C), Color(0xFF05566B)], const WaterSortScreen()),
+        _card(context, '💍', 'محيبس', 'خمّن واخفِ الخاتم',
+            const [Color(0xFFC0392B), Color(0xFF5A0F1A)], const MehibesScreen()),
+      ],
+    );
+  }
+}
+
+// ---------------------- بنك المعلومات ----------------------
+class TriviaQ {
+  final String cat;
+  final String q;
+  final String correct;
+  final List<String> options;
+  TriviaQ(this.cat, this.q, this.correct, this.options);
+}
+
+const List<String> kCatOrder = [
+  'عراقيات',
+  'جغرافيا',
+  'علوم',
+  'دين وتاريخ',
+  'ثقافة عامة',
+  'رياضة',
+  'حيوانات',
+  'ألغاز وذكاء',
+  'أكل وشرب',
+  'تكنولوجيا',
+  'أمثال',
+];
+
+const Map<String, String> kCatEmoji = {
+  'عراقيات': '🏺',
+  'جغرافيا': '🌍',
+  'علوم': '🔬',
+  'دين وتاريخ': '🕌',
+  'ثقافة عامة': '🎭',
+  'رياضة': '⚽',
+  'حيوانات': '🦁',
+  'ألغاز وذكاء': '🧩',
+  'أكل وشرب': '🍽️',
+  'تكنولوجيا': '💻',
+  'أمثال': '📜',
+};
+
+const List<List<Color>> kCatColors = [
+  [Color(0xFFD9A441), Color(0xFF8A5A12)],
+  [Color(0xFF1E88E5), Color(0xFF0D3A80)],
+  [Color(0xFF00B894), Color(0xFF00695C)],
+  [Color(0xFF8E44AD), Color(0xFF4A1A6B)],
+  [Color(0xFFE17055), Color(0xFF8E2F1B)],
+  [Color(0xFF43A047), Color(0xFF1B5E20)],
+  [Color(0xFFF39C12), Color(0xFF9A5A00)],
+  [Color(0xFF3F51B5), Color(0xFF1A237E)],
+  [Color(0xFFE84393), Color(0xFF8E1B55)],
+  [Color(0xFF00ACC1), Color(0xFF006064)],
+  [Color(0xFF7D6608), Color(0xFF3B2F04)],
+];
+
+// نسخة احتياطية صغيرة تعمل اذا تعذر قراءة الاسئلة من Supabase
+// الترتيب: الفئة، السؤال، الجواب الصحيح، ثلاثة اجوبة خاطئة
+const List<List<String>> kFallbackQs = [
+  ['عراقيات', 'ما عاصمة العراق؟', 'بغداد', 'البصرة', 'الموصل', 'أربيل'],
+  ['عراقيات', 'ما النهران الرئيسيان في العراق؟', 'دجلة والفرات', 'النيل والفرات', 'دجلة والنيل', 'الليطاني والفرات'],
+  ['عراقيات', 'ما العملة الرسمية في العراق؟', 'الدينار', 'الريال', 'الدرهم', 'الليرة'],
+  ['عراقيات', 'أي مدينة تشتهر ببوابة عشتار؟', 'بابل', 'أور', 'سامراء', 'الحضر'],
+  ['عراقيات', 'من الشاعر العراقي صاحب «أنشودة المطر»؟', 'بدر شاكر السياب', 'نزار قباني', 'المتنبي', 'أحمد شوقي'],
+  ['جغرافيا', 'ما أكبر قارات العالم؟', 'آسيا', 'إفريقيا', 'أوروبا', 'أمريكا الشمالية'],
+  ['جغرافيا', 'ما عاصمة مصر؟', 'القاهرة', 'الإسكندرية', 'الجيزة', 'أسوان'],
+  ['جغرافيا', 'ما عاصمة اليابان؟', 'طوكيو', 'بكين', 'سيول', 'أوساكا'],
+  ['علوم', 'كم عدد كواكب المجموعة الشمسية؟', '8', '7', '9', '10'],
+  ['علوم', 'ما الكوكب المعروف بالكوكب الأحمر؟', 'المريخ', 'الزهرة', 'المشتري', 'عطارد'],
+  ['علوم', 'ما الرمز الكيميائي للماء؟', 'H2O', 'CO2', 'O2', 'NaCl'],
+  ['رياضة', 'كم عدد لاعبي فريق كرة القدم داخل الملعب؟', '11', '9', '10', '12'],
+  ['رياضة', 'في أي عام فاز العراق بكأس آسيا لكرة القدم؟', '2007', '2004', '2011', '2015'],
+  ['ثقافة عامة', 'من رسم لوحة الموناليزا؟', 'ليوناردو دافنشي', 'بيكاسو', 'فان غوخ', 'ميكيلانجلو'],
+  ['ثقافة عامة', 'كم عدد ألوان قوس قزح؟', '7', '5', '6', '8'],
+];
+
+class RingTimerPainter extends CustomPainter {
+  final double progress;
+  final Color color;
+  RingTimerPainter(this.progress, this.color);
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    final c = Offset(s.width / 2, s.height / 2);
+    final r = s.width / 2 - 5;
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 7
+        ..color = Colors.white.withOpacity(0.15),
+    );
+    canvas.drawArc(
+      Rect.fromCircle(center: c, radius: r),
+      -pi / 2,
+      2 * pi * progress.clamp(0.0, 1.0),
+      false,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 7
+        ..strokeCap = StrokeCap.round
+        ..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant RingTimerPainter old) =>
+      old.progress != progress || old.color != color;
+}
+
+class TriviaScreen extends StatefulWidget {
+  const TriviaScreen({super.key});
+
+  @override
+  State<TriviaScreen> createState() => _TriviaScreenState();
+}
+
+class _TriviaScreenState extends State<TriviaScreen> {
+  static const int _perQ = 15;
+  static const int _count = 10;
+  static const List<String> _letters = ['أ', 'ب', 'ج', 'د'];
+
+  List<List<String>> _bank = [];
+  bool _loading = true;
+  bool _fromServer = false;
+  String _cat = 'الكل';
+
+  List<TriviaQ> _round = [];
+  bool _started = false;
+  bool _finished = false;
+  int _i = 0;
+  int _score = 0;
+  int _right = 0;
+  int _streak = 0;
+  int _left = _perQ;
+  int _best = 0;
+  int? _picked;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  // يجرب كل العناوين ويقبل اول رد ناجح (حتى لو الوسيط لا يعرف الجدول الجديد)
+  Future<List> _fetchRows() async {
+    final q = {
+      'select': 'category,question,correct,wrong1,wrong2,wrong3',
+      'active': 'eq.true',
+      'limit': '1000',
+    };
+    for (final base in kApiBaseUrls) {
+      try {
+        final uri = Uri.parse('$base/rest/v1/${kTablePrefix}questions')
+            .replace(queryParameters: q);
+        final res = await http.get(uri, headers: {
+          'apikey': kApiAnonKey,
+          'Authorization': 'Bearer $kApiAnonKey',
+        }).timeout(const Duration(seconds: 12));
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          final d = jsonDecode(utf8.decode(res.bodyBytes));
+          if (d is List && d.isNotEmpty) return d;
+        }
+      } catch (_) {}
+    }
+    return [];
+  }
+
+  Future<void> _init({bool retry = false}) async {
+    if (retry) setState(() => _loading = true);
+    _best = await GameStore.getInt('trivia_best');
+    final bank = <List<String>>[];
+    final rows = await _fetchRows();
+    for (final r in rows) {
+      final m = r as Map;
+      final q = (m['question'] ?? '').toString().trim();
+      final c = (m['correct'] ?? '').toString().trim();
+      final w = [
+        (m['wrong1'] ?? '').toString().trim(),
+        (m['wrong2'] ?? '').toString().trim(),
+        (m['wrong3'] ?? '').toString().trim(),
+      ].where((e) => e.isNotEmpty).toList();
+      if (q.isEmpty || c.isEmpty || w.length < 3) continue;
+      final cat = (m['category'] ?? 'عام').toString().trim();
+      bank.add([cat.isEmpty ? 'عام' : cat, q, c, ...w]);
+    }
+    _fromServer = bank.length >= _count;
+    if (!_fromServer) {
+      bank
+        ..clear()
+        ..addAll(kFallbackQs);
+    }
+    if (!mounted) return;
+    setState(() {
+      _bank = bank;
+      _loading = false;
+    });
+  }
+
+  void _start(String cat) {
+    _cat = cat;
+    final pool = cat == 'الكل'
+        ? [..._bank]
+        : _bank.where((b) => b[0] == cat).toList();
+    if (pool.isEmpty) return;
+    pool.shuffle(_gRng);
+    _round = pool.take(_count).map((b) {
+      final opts = [b[2], b[3], b[4], b[5]]..shuffle(_gRng);
+      return TriviaQ(b[0], b[1], b[2], opts);
+    }).toList();
+    setState(() {
+      _started = true;
+      _finished = false;
+      _i = 0;
+      _score = 0;
+      _right = 0;
+      _streak = 0;
+      _picked = null;
+      _left = _perQ;
+    });
+    _runTimer();
+  }
+
+  void _runTimer() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || _picked != null) return;
+      if (_left <= 1) {
+        setState(() => _left = 0);
+        _answer(-1);
+      } else {
+        setState(() => _left--);
+      }
+    });
+  }
+
+  void _answer(int idx) {
+    if (_picked != null) return;
+    _timer?.cancel();
+    final q = _round[_i];
+    final ok = idx >= 0 && q.options[idx] == q.correct;
+    setState(() {
+      _picked = idx;
+      if (ok) {
+        _streak++;
+        _score += 10 + _left + (_streak >= 3 ? 5 : 0);
+        _right++;
+      } else {
+        _streak = 0;
+      }
+    });
+    Future.delayed(const Duration(milliseconds: 1500), _next);
+  }
+
+  Future<void> _next() async {
+    if (!mounted) return;
+    if (_i + 1 >= _round.length) {
+      if (_score > _best) {
+        _best = _score;
+        await GameStore.setInt('trivia_best', _best);
+      }
+      if (!mounted) return;
+      setState(() => _finished = true);
+      return;
+    }
+    setState(() {
+      _i++;
+      _picked = null;
+      _left = _perQ;
+    });
+    _runTimer();
+  }
+
+  // ----- القائمة: اختيار الفئة -----
+  Widget _catTile(String name, int count, List<Color> colors, String emoji) {
+    return GestureDetector(
+      onTap: () => _start(name),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: colors,
+          ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: kGoldLight.withOpacity(0.8), width: 1.3),
+          boxShadow: [
+            BoxShadow(
+              color: colors.last.withOpacity(0.5),
+              blurRadius: 10,
+              offset: const Offset(0, 5),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(emoji, style: const TextStyle(fontSize: 34)),
+            const SizedBox(height: 4),
+            Text(
+              name,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 15,
+              ),
+            ),
+            Text(
+              '$count سؤال',
+              style: const TextStyle(color: Colors.white70, fontSize: 11),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _menu() {
+    final counts = <String, int>{};
+    for (final b in _bank) {
+      counts[b[0]] = (counts[b[0]] ?? 0) + 1;
+    }
+    final cats = <String>[
+      ...kCatOrder.where((c) => counts.containsKey(c)),
+      ...counts.keys.where((c) => !kCatOrder.contains(c)),
+    ];
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+      children: [
+        Center(child: glowCircle('🧠', size: 92)),
+        const SizedBox(height: 10),
+        const Center(
+          child: Text(
+            'بنك المعلومات',
+            style: TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        const Center(
+          child: Text(
+            '10 أسئلة، 15 ثانية لكل سؤال، وكل ما أجبت أسرع زادت نقاطك',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.white70, fontSize: 13),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Center(child: statPill('أعلى نتيجة: $_best', icon: Icons.emoji_events)),
+        const SizedBox(height: 16),
+        GestureDetector(
+          onTap: () => _start('الكل'),
+          child: Container(
+            height: 70,
+            decoration: BoxDecoration(
+              gradient: kGoldGradient,
+              borderRadius: BorderRadius.circular(18),
+              boxShadow: [
+                BoxShadow(
+                  color: kGold.withOpacity(0.5),
+                  blurRadius: 14,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Text('🎯', style: TextStyle(fontSize: 32)),
+                const SizedBox(width: 10),
+                Text(
+                  'كل الفئات (${_bank.length} سؤال)',
+                  style: const TextStyle(
+                    color: kNight,
+                    fontSize: 19,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        const Align(
+          alignment: Alignment.centerRight,
+          child: Text(
+            'أو اختر فئة:',
+            style: TextStyle(
+              color: kGoldLight,
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        GridView.count(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisCount: 3,
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: 0.95,
+          children: [
+            for (int k = 0; k < cats.length; k++)
+              _catTile(
+                cats[k],
+                counts[cats[k]] ?? 0,
+                kCatColors[k % kCatColors.length],
+                kCatEmoji[cats[k]] ?? '❓',
+              ),
+          ],
+        ),
+        if (!_fromServer) ...[
+          const SizedBox(height: 16),
+          GlassCard(
+            child: Column(
+              children: [
+                const Text(
+                  'تعذر تحميل الأسئلة من الخادم، فتظهر أسئلة قليلة محفوظة بالتطبيق. تأكد من الإنترنت وأن جدول الأسئلة موجود في Supabase.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: () => _init(retry: true),
+                  icon: const Icon(Icons.refresh, color: kGoldLight),
+                  label: const Text(
+                    'إعادة المحاولة',
+                    style: TextStyle(color: kGoldLight),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  // ----- شاشة السؤال -----
+  Widget _quiz() {
+    final q = _round[_i];
+    final low = _left <= 5;
+    final timerColor = _left > 9
+        ? kTurquoise
+        : (_left > 5 ? const Color(0xFFFFB300) : const Color(0xFFFF5252));
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+      children: [
+        Row(
+          children: [
+            statPill('${_score}', icon: Icons.star_rounded),
+            const SizedBox(width: 8),
+            if (_streak >= 2)
+              statPill('x$_streak', color: const Color(0xFFFF9F43), icon: Icons.local_fire_department),
+            const Spacer(),
+            SizedBox(
+              width: 58,
+              height: 58,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  CustomPaint(
+                    size: const Size(58, 58),
+                    painter: RingTimerPainter(_left / _perQ, timerColor),
+                  ),
+                  Text(
+                    '$_left',
+                    style: TextStyle(
+                      color: low ? const Color(0xFFFF5252) : Colors.white,
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            for (int k = 0; k < _round.length; k++)
+              Expanded(
+                child: Container(
+                  height: 6,
+                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                  decoration: BoxDecoration(
+                    color: k < _i
+                        ? kGoldLight
+                        : (k == _i ? kTurquoise : Colors.white24),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        GlassCard(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 22),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(kCatEmoji[q.cat] ?? '❓', style: const TextStyle(fontSize: 22)),
+                  const SizedBox(width: 6),
+                  Text(
+                    q.cat,
+                    style: const TextStyle(color: kGoldLight, fontSize: 14, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    '${_i + 1} / ${_round.length}',
+                    style: const TextStyle(color: Colors.white60, fontSize: 13),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Text(
+                q.q,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 22,
+                  height: 1.5,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        for (int k = 0; k < q.options.length; k++) _optionBtn(q, k),
+      ],
+    );
+  }
+
+  Widget _optionBtn(TriviaQ q, int k) {
+    final isCorrect = q.options[k] == q.correct;
+    final revealed = _picked != null;
+    final isWrongPick = revealed && k == _picked && !isCorrect;
+    final showRight = revealed && isCorrect;
+
+    List<Color> colors = [
+      Colors.white.withOpacity(0.14),
+      Colors.white.withOpacity(0.05),
+    ];
+    Color border = kGoldLight.withOpacity(0.5);
+    if (showRight) {
+      colors = const [Color(0xFF1FBF75), Color(0xFF0B7A48)];
+      border = const Color(0xFF7DFFB8);
+    } else if (isWrongPick) {
+      colors = const [Color(0xFFE53935), Color(0xFF8E1B1B)];
+      border = const Color(0xFFFF9E9E);
+    }
+
+    Widget btn = AnimatedScale(
+      scale: showRight ? 1.03 : 1,
+      duration: const Duration(milliseconds: 250),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 11),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: colors,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: border, width: 1.6),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.25),
+              blurRadius: 8,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: revealed ? null : () => _answer(k),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 12),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: (showRight || isWrongPick) ? null : kGoldGradient,
+                      color: (showRight || isWrongPick) ? Colors.white : null,
+                    ),
+                    alignment: Alignment.center,
+                    child: showRight
+                        ? const Icon(Icons.check_rounded, color: Color(0xFF0B7A48), size: 24)
+                        : (isWrongPick
+                            ? const Icon(Icons.close_rounded, color: Color(0xFF8E1B1B), size: 24)
+                            : Text(
+                                _letters[k],
+                                style: const TextStyle(
+                                  color: kNight,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 17,
+                                ),
+                              )),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      q.options[k],
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (isWrongPick) {
+      btn = TweenAnimationBuilder<double>(
+        key: ValueKey('shake$_i$k'),
+        tween: Tween(begin: 0.0, end: 1.0),
+        duration: const Duration(milliseconds: 450),
+        builder: (_, t, child) => Transform.translate(
+          offset: Offset(sin(t * pi * 6) * 9 * (1 - t), 0),
+          child: child,
+        ),
+        child: btn,
+      );
+    }
+    return btn;
+  }
+
+  // ----- النتيجة -----
+  Widget _resultView() {
+    final stars = _right >= 9 ? 3 : (_right >= 6 ? 2 : (_right >= 3 ? 1 : 0));
+    final isBest = _score >= _best && _score > 0;
+    final msg = _right >= 9
+        ? 'أسطورة! معلوماتك خرافية 🔥'
+        : (_right >= 6 ? 'عاشت ايدك، نتيجة حلوة 👏' : (_right >= 3 ? 'مو سيئ، كمل وتتحسن 💪' : 'لا تيأس، جرّب مرة ثانية 😄'));
+    return Stack(
+      children: [
+        ListView(
+          padding: const EdgeInsets.all(22),
+          children: [
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                for (int s = 0; s < 3; s++)
+                  TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0.0, end: s < stars ? 1.0 : 0.0),
+                    duration: Duration(milliseconds: 500 + s * 300),
+                    curve: Curves.elasticOut,
+                    builder: (_, v, __) => Transform.scale(
+                      scale: 0.6 + v * 0.5,
+                      child: Icon(
+                        Icons.star_rounded,
+                        size: s == 1 ? 96 : 76,
+                        color: s < stars ? kGoldLight : Colors.white24,
+                        shadows: s < stars
+                            ? [Shadow(color: kGold.withOpacity(0.9), blurRadius: 20)]
+                            : null,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Center(
+              child: Text(
+                msg,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            GlassCard(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  _resStat('الإجابات الصحيحة', '$_right / ${_round.length}'),
+                  Container(width: 1, height: 40, color: Colors.white24),
+                  _resStat('النقاط', '$_score'),
+                ],
+              ),
+            ),
+            if (isBest)
+              const Padding(
+                padding: EdgeInsets.only(top: 14),
+                child: Center(
+                  child: Text(
+                    '🎉 هذي أعلى نتيجة وصلتلها!',
+                    style: TextStyle(fontWeight: FontWeight.bold, color: kTurquoise, fontSize: 16),
+                  ),
+                ),
+              ),
+            const SizedBox(height: 26),
+            goldButton('العب مرة ثانية', () => _start(_cat), icon: Icons.replay),
+            const SizedBox(height: 10),
+            TextButton(
+              onPressed: () => setState(() {
+                _started = false;
+                _finished = false;
+              }),
+              child: const Text(
+                'تغيير الفئة',
+                style: TextStyle(color: kGoldLight, fontSize: 16),
+              ),
+            ),
+          ],
+        ),
+        if (_right >= 6) const Positioned.fill(child: ConfettiBurst()),
+      ],
+    );
+  }
+
+  Widget _resStat(String label, String value) => Column(
+        children: [
+          Text(
+            value,
+            style: const TextStyle(
+              color: kGoldLight,
+              fontSize: 26,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        ],
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    Widget body;
+    if (_loading) {
+      body = const Center(child: CircularProgressIndicator(color: kGoldLight));
+    } else if (!_started) {
+      body = _menu();
+    } else if (_finished) {
+      body = _resultView();
+    } else {
+      body = _quiz();
+    }
+    return GameScaffold(title: 'بنك المعلومات', child: body);
+  }
+}
+
+// ---------------------- X - O ----------------------
+const List<List<int>> _kLines = [
+  [0, 1, 2],
+  [3, 4, 5],
+  [6, 7, 8],
+  [0, 3, 6],
+  [1, 4, 7],
+  [2, 5, 8],
+  [0, 4, 8],
+  [2, 4, 6],
+];
+
+class _XoGridPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size s) {
+    final glow = Paint()
+      ..strokeWidth = 9
+      ..strokeCap = StrokeCap.round
+      ..color = kGold.withOpacity(0.35)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
+    final line = Paint()
+      ..strokeWidth = 3.5
+      ..strokeCap = StrokeCap.round
+      ..shader = const LinearGradient(
+        colors: [kGoldLight, kGold, kGoldDeep],
+      ).createShader(Offset.zero & s);
+    final c = s.width / 3;
+    final m = s.width * 0.05;
+    for (int k = 1; k <= 2; k++) {
+      final v1 = Offset(c * k, m);
+      final v2 = Offset(c * k, s.height - m);
+      final h1 = Offset(m, c * k);
+      final h2 = Offset(s.width - m, c * k);
+      canvas.drawLine(v1, v2, glow);
+      canvas.drawLine(h1, h2, glow);
+      canvas.drawLine(v1, v2, line);
+      canvas.drawLine(h1, h2, line);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
+class _MarkPainter extends CustomPainter {
+  final bool isX;
+  final double t;
+  _MarkPainter(this.isX, this.t);
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    final c = Offset(s.width / 2, s.height / 2);
+    final r = s.width * 0.27;
+    final col = isX ? kGoldLight : kTurquoise;
+    final glow = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 16
+      ..strokeCap = StrokeCap.round
+      ..color = (isX ? kGold : kTurquoise).withOpacity(0.55)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9);
+    final main = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 9
+      ..strokeCap = StrokeCap.round
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: isX
+            ? const [kGoldLight, kGold]
+            : const [Color(0xFF7FFFE9), kTurquoise],
+      ).createShader(Rect.fromCircle(center: c, radius: r * 1.4));
+    if (isX) {
+      final a1 = c + Offset(-r, -r);
+      final b1 = c + Offset(r, r);
+      final a2 = c + Offset(r, -r);
+      final b2 = c + Offset(-r, r);
+      final p1 = (t * 2).clamp(0.0, 1.0).toDouble();
+      final p2 = (t * 2 - 1).clamp(0.0, 1.0).toDouble();
+      if (p1 > 0) {
+        final e = Offset.lerp(a1, b1, p1)!;
+        canvas.drawLine(a1, e, glow);
+        canvas.drawLine(a1, e, main);
+      }
+      if (p2 > 0) {
+        final e = Offset.lerp(a2, b2, p2)!;
+        canvas.drawLine(a2, e, glow);
+        canvas.drawLine(a2, e, main);
+      }
+    } else {
+      final rect = Rect.fromCircle(center: c, radius: r * 1.08);
+      canvas.drawArc(rect, -pi / 2, 2 * pi * t, false, glow);
+      canvas.drawArc(rect, -pi / 2, 2 * pi * t, false, main);
+    }
+    // لمعة صغيرة
+    if (t > 0.9) {
+      canvas.drawCircle(
+        c + Offset(-r * 0.5, -r * 0.6),
+        3,
+        Paint()..color = col.withOpacity(0.9),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _MarkPainter old) => old.t != t;
+}
+
+class _WinLinePainter extends CustomPainter {
+  final List<int> win;
+  final double t;
+  _WinLinePainter(this.win, this.t);
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    final cell = s.width / 3;
+    Offset cen(int i) => Offset((i % 3 + 0.5) * cell, (i ~/ 3 + 0.5) * cell);
+    final a = cen(win[0]);
+    final b = cen(win[2]);
+    final dir = (b - a) / (b - a).distance;
+    final p0 = a - dir * (cell * 0.32);
+    final p1 = b + dir * (cell * 0.32);
+    final e = Offset.lerp(p0, p1, t)!;
+    canvas.drawLine(
+      p0,
+      e,
+      Paint()
+        ..strokeWidth = 18
+        ..strokeCap = StrokeCap.round
+        ..color = Colors.white.withOpacity(0.5)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
+    canvas.drawLine(
+      p0,
+      e,
+      Paint()
+        ..strokeWidth = 7
+        ..strokeCap = StrokeCap.round
+        ..color = Colors.white,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _WinLinePainter old) => old.t != t;
+}
+
+class TicTacToeScreen extends StatefulWidget {
+  const TicTacToeScreen({super.key});
+
+  @override
+  State<TicTacToeScreen> createState() => _TicTacToeScreenState();
+}
+
+class _TicTacToeScreenState extends State<TicTacToeScreen> {
+  List<String> _b = List.filled(9, '');
+  bool _hard = true;
+  bool _locked = false;
+  bool _compStarts = false;
+  bool _over = false;
+  List<int> _win = [];
+  String _msg = 'دورك، انت X';
+  int _wins = 0;
+  int _losses = 0;
+  int _draws = 0;
+
+  // يرجع X او O او draw او فارغ اذا مستمرة
+  String _result(List<String> b) {
+    for (final l in _kLines) {
+      if (b[l[0]] != '' && b[l[0]] == b[l[1]] && b[l[1]] == b[l[2]]) {
+        return b[l[0]];
+      }
+    }
+    if (!b.contains('')) return 'draw';
+    return '';
+  }
+
+  int _minimax(List<String> b, bool compTurn, int depth) {
+    final r = _result(b);
+    if (r == 'O') return 10 - depth;
+    if (r == 'X') return depth - 10;
+    if (r == 'draw') return 0;
+    int best = compTurn ? -100 : 100;
+    for (int i = 0; i < 9; i++) {
+      if (b[i] != '') continue;
+      b[i] = compTurn ? 'O' : 'X';
+      final s = _minimax(b, !compTurn, depth + 1);
+      b[i] = '';
+      best = compTurn ? max(best, s) : min(best, s);
+    }
+    return best;
+  }
+
+  int _pickMove() {
+    final empty = [for (int i = 0; i < 9; i++) if (_b[i] == '') i];
+    if (!_hard) {
+      if (_gRng.nextInt(100) < 25) {
+        for (final i in empty) {
+          final t = [..._b];
+          t[i] = 'O';
+          if (_result(t) == 'O') return i;
+        }
+      }
+      return empty[_gRng.nextInt(empty.length)];
+    }
+    int bestScore = -1000;
+    final bestMoves = <int>[];
+    for (final i in empty) {
+      final t = [..._b];
+      t[i] = 'O';
+      final s = _minimax(t, false, 1);
+      if (s > bestScore) {
+        bestScore = s;
+        bestMoves
+          ..clear()
+          ..add(i);
+      } else if (s == bestScore) {
+        bestMoves.add(i);
+      }
+    }
+    return bestMoves[_gRng.nextInt(bestMoves.length)];
+  }
+
+  void _reset({bool first = false}) {
+    if (!first) _compStarts = !_compStarts;
+    setState(() {
+      _b = List.filled(9, '');
+      _win = [];
+      _over = false;
+      _locked = false;
+      _msg = _compStarts ? 'الحاسوب يبدأ...' : 'دورك، انت X';
+    });
+    if (_compStarts) {
+      _locked = true;
+      Future.delayed(const Duration(milliseconds: 600), _compMove);
+    }
+  }
+
+  void _finish() {
+    final r = _result(_b);
+    if (r == '') return;
+    _locked = true;
+    _over = true;
+    _win = [];
+    if (r == 'X' || r == 'O') {
+      for (final l in _kLines) {
+        if (_b[l[0]] == r && _b[l[1]] == r && _b[l[2]] == r) _win = l;
+      }
+    }
+    if (r == 'X') {
+      _wins++;
+      _msg = '🎉 فزت! عاشت ايدك';
+    } else if (r == 'O') {
+      _losses++;
+      _msg = 'الحاسوب فاز... حاول مرة ثانية';
+    } else {
+      _draws++;
+      _msg = 'تعادل 🤝';
+    }
+  }
+
+  void _compMove() {
+    if (!mounted) return;
+    if (_result(_b) != '') return;
+    final m = _pickMove();
+    setState(() {
+      _b[m] = 'O';
+      _locked = false;
+      _finish();
+      if (!_locked) _msg = 'دورك، انت X';
+    });
+  }
+
+  void _tap(int i) {
+    if (_locked || _b[i] != '') return;
+    setState(() {
+      _b[i] = 'X';
+      _finish();
+      if (!_locked) _msg = 'الحاسوب يفكر...';
+    });
+    if (!_locked) {
+      _locked = true;
+      Future.delayed(const Duration(milliseconds: 650), _compMove);
+    }
+  }
+
+  Widget _mark(int i) {
+    final v = _b[i];
+    if (v == '') return const SizedBox.expand();
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('mk$i$v'),
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: const Duration(milliseconds: 420),
+      curve: Curves.easeOut,
+      builder: (_, t, __) => CustomPaint(
+        size: Size.infinite,
+        painter: _MarkPainter(v == 'X', t),
+      ),
+    );
+  }
+
+  Widget _board() {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF0E2A6E), Color(0xFF071642)],
+        ),
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: kGoldLight, width: 2.2),
+        boxShadow: [
+          BoxShadow(
+            color: kGold.withOpacity(0.35),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: AspectRatio(
+        aspectRatio: 1,
+        child: LayoutBuilder(
+          builder: (ctx, c) {
+            final cell = c.maxWidth / 3;
+            return Stack(
+              children: [
+                Positioned.fill(child: CustomPaint(painter: _XoGridPainter())),
+                for (int i = 0; i < 9; i++)
+                  Positioned(
+                    left: (i % 3) * cell,
+                    top: (i ~/ 3) * cell,
+                    width: cell,
+                    height: cell,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _tap(i),
+                      child: _mark(i),
+                    ),
+                  ),
+                if (_win.length == 3)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: TweenAnimationBuilder<double>(
+                        key: ValueKey('win${_win.join()}'),
+                        tween: Tween(begin: 0.0, end: 1.0),
+                        duration: const Duration(milliseconds: 550),
+                        builder: (_, t, __) => CustomPaint(
+                          painter: _WinLinePainter(_win, t),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _player(String label, String mark, int wins, bool active, Color col) {
+    return Expanded(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 250),
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              col.withOpacity(active ? 0.35 : 0.12),
+              col.withOpacity(active ? 0.15 : 0.05),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: active ? col : Colors.white24,
+            width: active ? 2 : 1,
+          ),
+          boxShadow: active
+              ? [BoxShadow(color: col.withOpacity(0.45), blurRadius: 14)]
+              : null,
+        ),
+        child: Column(
+          children: [
+            Text(
+              mark,
+              style: TextStyle(
+                fontSize: 30,
+                fontWeight: FontWeight.bold,
+                color: col,
+              ),
+            ),
+            Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            const SizedBox(height: 2),
+            Text(
+              '$wins',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 22,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _levelBtn(String label, bool on, VoidCallback tap) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: tap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            gradient: on ? kGoldGradient : null,
+            color: on ? null : Colors.white10,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+              color: on ? kNight : Colors.white70,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final playerTurn = !_locked && !_over;
+    return GameScaffold(
+      title: 'X - O',
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.25),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: kGoldLight.withOpacity(0.4)),
+            ),
+            child: Row(
+              children: [
+                _levelBtn('سهل', !_hard, () {
+                  setState(() => _hard = false);
+                  _reset(first: true);
+                }),
+                const SizedBox(width: 4),
+                _levelBtn('صعب', _hard, () {
+                  setState(() => _hard = true);
+                  _reset(first: true);
+                }),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              _player('أنت', 'X', _wins, playerTurn, kGoldLight),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Column(
+                  children: [
+                    const Text('تعادل', style: TextStyle(color: Colors.white60, fontSize: 11)),
+                    Text(
+                      '$_draws',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              _player('الحاسوب', 'O', _losses, !playerTurn && !_over, kTurquoise),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Center(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 250),
+              child: Text(
+                _msg,
+                key: ValueKey(_msg),
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 380),
+              child: _board(),
+            ),
+          ),
+          const SizedBox(height: 22),
+          goldButton('جولة جديدة', () => _reset(), icon: Icons.replay),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------- فرز المياه الملونة ----------------------
+const List<Color> _kWaterColors = [
+  Color(0xFFE53935),
+  Color(0xFF1E88E5),
+  Color(0xFF43A047),
+  Color(0xFFFDD835),
+  Color(0xFF8E24AA),
+  Color(0xFFFB8C00),
+  Color(0xFFEC407A),
+  Color(0xFF00ACC1),
+  Color(0xFF6D4C41),
+  Color(0xFF90A4AE),
+];
+
+class _TubePainter extends CustomPainter {
+  final List<int> layers;
+  final bool selected;
+  final double wave;
+  final int cap;
+  _TubePainter(this.layers, this.selected, this.wave, this.cap);
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    final w = s.width;
+    final h = s.height;
+    final body = Path()
+      ..addRRect(
+        RRect.fromRectAndCorners(
+          Rect.fromLTWH(w * 0.08, h * 0.06, w * 0.84, h * 0.92),
+          topLeft: Radius.circular(w * 0.12),
+          topRight: Radius.circular(w * 0.12),
+          bottomLeft: Radius.circular(w * 0.42),
+          bottomRight: Radius.circular(w * 0.42),
+        ),
+      );
+    // ظل / توهج
+    canvas.drawPath(
+      body.shift(const Offset(0, 6)),
+      Paint()
+        ..color = Colors.black.withOpacity(0.35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7),
+    );
+    if (selected) {
+      canvas.drawPath(
+        body,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 8
+          ..color = kTurquoise.withOpacity(0.7)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+      );
+    }
+    // زجاج
+    canvas.drawPath(body, Paint()..color = Colors.white.withOpacity(0.10));
+
+    // السائل
+    canvas.save();
+    canvas.clipPath(body);
+    final top = h * 0.14;
+    final bottom = h * 0.98;
+    final layerH = (bottom - top) / cap;
+    for (int i = 0; i < layers.length; i++) {
+      final col = _kWaterColors[layers[i]];
+      final y1 = bottom - (i + 1) * layerH;
+      final y0 = bottom - i * layerH;
+      final rect = Rect.fromLTRB(0, y1, w, y0 + 1);
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..shader = LinearGradient(
+            colors: [
+              shadeColor(col, -0.16),
+              col,
+              shadeColor(col, 0.16),
+              shadeColor(col, -0.1),
+            ],
+            stops: const [0.0, 0.35, 0.62, 1.0],
+          ).createShader(rect),
+      );
+    }
+    if (layers.isNotEmpty) {
+      final y = bottom - layers.length * layerH;
+      final col = _kWaterColors[layers.last];
+      final bob = sin(wave * 2 * pi) * 1.3;
+      canvas.drawOval(
+        Rect.fromLTWH(w * 0.08, y - 4 + bob, w * 0.84, 8),
+        Paint()..color = shadeColor(col, 0.22),
+      );
+    }
+    // فقاعات صغيرة
+    if (layers.isNotEmpty) {
+      final y = bottom - layers.length * layerH;
+      final bp = Paint()..color = Colors.white.withOpacity(0.35);
+      canvas.drawCircle(Offset(w * 0.62, y + layerH * 0.5 + sin(wave * 2 * pi) * 3), 2.2, bp);
+      canvas.drawCircle(Offset(w * 0.45, y + layerH * 0.9 + cos(wave * 2 * pi) * 3), 1.6, bp);
+    }
+    canvas.restore();
+
+    // حافة الزجاج
+    canvas.drawPath(
+      body,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = selected ? 3.2 : 2
+        ..color = selected ? kTurquoise : Colors.white.withOpacity(0.7),
+    );
+    // لمعة
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.17, h * 0.16, w * 0.07, h * 0.56),
+        Radius.circular(w * 0.035),
+      ),
+      Paint()..color = Colors.white.withOpacity(0.38),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.17, h * 0.76, w * 0.07, h * 0.06),
+        Radius.circular(w * 0.035),
+      ),
+      Paint()..color = Colors.white.withOpacity(0.3),
+    );
+    // فوهة الانبوب
+    canvas.drawOval(
+      Rect.fromLTWH(w * 0.04, h * 0.035, w * 0.92, h * 0.065),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4
+        ..color = Colors.white.withOpacity(0.8),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _TubePainter old) => true;
+}
+
+class WaterSortScreen extends StatefulWidget {
+  const WaterSortScreen({super.key});
+
+  @override
+  State<WaterSortScreen> createState() => _WaterSortScreenState();
+}
+
+class _WaterSortScreenState extends State<WaterSortScreen>
+    with SingleTickerProviderStateMixin {
+  static const int _cap = 4;
+  late final AnimationController _wave;
+  int _level = 1;
+  List<List<int>> _tubes = [];
+  final List<List<List<int>>> _history = [];
+  int _sel = -1;
+  int _moves = 0;
+  bool _won = false;
+  bool _extraUsed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _wave = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 3),
+    )..repeat();
+    _boot();
+  }
+
+  @override
+  void dispose() {
+    _wave.dispose();
+    super.dispose();
+  }
+
+  Future<void> _boot() async {
+    final saved = await GameStore.getInt('water_level');
+    _level = saved < 1 ? 1 : saved;
+    _build();
+  }
+
+  void _build() {
+    final colors = min(3 + (_level - 1) ~/ 2, _kWaterColors.length);
+    List<List<int>> t;
+    int guard = 0;
+    do {
+      final all = <int>[];
+      for (int c = 0; c < colors; c++) {
+        for (int k = 0; k < _cap; k++) {
+          all.add(c);
+        }
+      }
+      all.shuffle(_gRng);
+      t = [];
+      for (int i = 0; i < colors; i++) {
+        t.add(all.sublist(i * _cap, (i + 1) * _cap));
+      }
+      t.add([]);
+      t.add([]);
+      guard++;
+    } while (t.any((x) => x.length == _cap && x.every((v) => v == x[0])) &&
+        guard < 50);
+    if (!mounted) return;
+    setState(() {
+      _tubes = t;
+      _history.clear();
+      _sel = -1;
+      _moves = 0;
+      _won = false;
+      _extraUsed = false;
+    });
+  }
+
+  bool _solved() => _tubes.every(
+        (t) => t.isEmpty || (t.length == _cap && t.every((v) => v == t[0])),
+      );
+
+  List<List<int>> _copy() => _tubes.map((t) => [...t]).toList();
+
+  void _tap(int i) {
+    if (_won) return;
+    if (_sel == -1) {
+      if (_tubes[i].isNotEmpty) setState(() => _sel = i);
+      return;
+    }
+    if (_sel == i) {
+      setState(() => _sel = -1);
+      return;
+    }
+    final src = _tubes[_sel];
+    final dst = _tubes[i];
+    final can = src.isNotEmpty &&
+        dst.length < _cap &&
+        (dst.isEmpty || dst.last == src.last);
+    if (!can) {
+      setState(() => _sel = _tubes[i].isNotEmpty ? i : -1);
+      return;
+    }
+    _history.add(_copy());
+    final c = src.last;
+    while (src.isNotEmpty && src.last == c && dst.length < _cap) {
+      dst.add(src.removeLast());
+    }
+    setState(() {
+      _sel = -1;
+      _moves++;
+      _won = _solved();
+    });
+    if (_won) GameStore.setInt('water_level', _level + 1);
+  }
+
+  void _nextLevel() {
+    _level++;
+    _build();
+  }
+
+  void _undo() {
+    if (_history.isEmpty || _won) return;
+    setState(() {
+      _tubes = _history.removeLast();
+      _sel = -1;
+      if (_moves > 0) _moves--;
+    });
+  }
+
+  void _addTube() {
+    if (_extraUsed || _won) return;
+    setState(() {
+      _tubes.add([]);
+      _extraUsed = true;
+    });
+  }
+
+  Widget _tube(int i) {
+    final selected = _sel == i;
+    return GestureDetector(
+      onTap: () => _tap(i),
+      child: AnimatedSlide(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        offset: selected ? const Offset(0, -0.12) : Offset.zero,
+        child: SizedBox(
+          width: 60,
+          height: 180,
+          child: CustomPaint(
+            painter: _TubePainter(_tubes[i], selected, _wave.value, _cap),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final done = _tubes
+        .where((t) => t.length == _cap && t.every((v) => v == t[0]))
+        .length;
+    final colors = min(3 + (_level - 1) ~/ 2, _kWaterColors.length);
+    return GameScaffold(
+      title: 'فرز المياه',
+      child: Stack(
+        children: [
+          ListView(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  statPill('المرحلة $_level', icon: Icons.flag_rounded),
+                  statPill('$done / $colors', color: kTurquoise, icon: Icons.check_circle),
+                  statPill('$_moves حركة', icon: Icons.swap_vert),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Center(
+                child: Text(
+                  'اضغط أنبوب ثم الأنبوب اللي تريد تصب بيه',
+                  style: TextStyle(color: Colors.white60, fontSize: 13),
+                ),
+              ),
+              const SizedBox(height: 16),
+              GlassCard(
+                padding: const EdgeInsets.fromLTRB(8, 24, 8, 14),
+                radius: 26,
+                child: AnimatedBuilder(
+                  animation: _wave,
+                  builder: (_, __) => Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 14,
+                    runSpacing: 22,
+                    children: [for (int i = 0; i < _tubes.length; i++) _tube(i)],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(child: _tool(Icons.undo, 'تراجع', _undo)),
+                  const SizedBox(width: 10),
+                  Expanded(child: _tool(Icons.refresh, 'إعادة', _build)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _tool(
+                      Icons.add_circle_outline,
+                      'أنبوب إضافي',
+                      _extraUsed ? null : _addTube,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          if (_won) ...[
+            Positioned.fill(
+              child: Container(color: Colors.black.withOpacity(0.55)),
+            ),
+            const Positioned.fill(child: ConfettiBurst()),
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(26),
+                child: GlassCard(
+                  padding: const EdgeInsets.all(22),
+                  radius: 26,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('🎉', style: TextStyle(fontSize: 56)),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'أحسنت!',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'خلصت المرحلة $_level بـ $_moves حركة',
+                        style: const TextStyle(color: Colors.white70, fontSize: 15),
+                      ),
+                      const SizedBox(height: 18),
+                      goldButton('المرحلة التالية', _nextLevel, icon: Icons.arrow_back_rounded),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _tool(IconData icon, String label, VoidCallback? tap) {
+    return Opacity(
+      opacity: tap == null ? 0.4 : 1,
+      child: GestureDetector(
+        onTap: tap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.08),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: kGoldLight.withOpacity(0.6)),
+          ),
+          child: Column(
+            children: [
+              Icon(icon, color: kGoldLight, size: 24),
+              const SizedBox(height: 3),
+              Text(label, style: const TextStyle(color: Colors.white, fontSize: 12)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------- محيبس ----------------------
+void paintGoldRing(Canvas canvas, Offset c, double r) {
+  canvas.drawCircle(
+    c,
+    r * 1.35,
+    Paint()
+      ..color = kGold.withOpacity(0.4)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9),
+  );
+  final rect = Rect.fromCircle(center: c, radius: r);
+  canvas.drawCircle(
+    c,
+    r,
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = r * 0.42
+      ..shader = const SweepGradient(
+        colors: [kGoldLight, kGold, kGoldDeep, kGoldLight],
+      ).createShader(rect),
+  );
+  final gem = Path()
+    ..moveTo(c.dx, c.dy - r * 1.6)
+    ..lineTo(c.dx + r * 0.45, c.dy - r * 1.12)
+    ..lineTo(c.dx, c.dy - r * 0.7)
+    ..lineTo(c.dx - r * 0.45, c.dy - r * 1.12)
+    ..close();
+  canvas.drawPath(
+    gem,
+    Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFFD6FBFF), Color(0xFF29B6F6)],
+      ).createShader(gem.getBounds()),
+  );
+  canvas.drawPath(
+    gem,
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4
+      ..color = Colors.white,
+  );
+}
+
+class RingIconPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size s) {
+    paintGoldRing(canvas, Offset(s.width / 2, s.height * 0.62), s.width * 0.26);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
+class FistPainter extends CustomPainter {
+  final bool open;
+  final bool ring;
+  FistPainter(this.open, this.ring);
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    final w = s.width;
+    final h = s.height;
+    final skin = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFFFFE0C2), Color(0xFFE9A56E)],
+      ).createShader(Offset.zero & s);
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..color = const Color(0xFFB8733A);
+    final shadow = Paint()
+      ..color = Colors.black.withOpacity(0.3)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
+
+    void draw(RRect r) {
+      canvas.drawRRect(r, skin);
+      canvas.drawRRect(r, line);
+    }
+
+    if (!open) {
+      final body = RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.10, h * 0.32, w * 0.80, h * 0.62),
+        Radius.circular(w * 0.22),
+      );
+      canvas.drawRRect(body.shift(const Offset(0, 4)), shadow);
+      draw(body);
+      final fw = w * 0.185;
+      for (int i = 0; i < 4; i++) {
+        final x = w * 0.115 + i * (fw + w * 0.02);
+        draw(RRect.fromRectAndRadius(
+          Rect.fromLTWH(x, h * 0.12, fw, h * 0.36),
+          Radius.circular(fw * 0.5),
+        ));
+      }
+      canvas.save();
+      canvas.translate(w * 0.5, h * 0.64);
+      canvas.rotate(-0.22);
+      draw(RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset.zero, width: w * 0.64, height: h * 0.2),
+        Radius.circular(h * 0.1),
+      ));
+      canvas.restore();
+    } else {
+      final heights = [0.34, 0.42, 0.40, 0.31];
+      final fw = w * 0.15;
+      for (int i = 0; i < 4; i++) {
+        final x = w * 0.2 + i * (fw + w * 0.025);
+        final fh = h * heights[i];
+        draw(RRect.fromRectAndRadius(
+          Rect.fromLTWH(x, h * 0.5 - fh, fw, fh + h * 0.1),
+          Radius.circular(fw * 0.5),
+        ));
+      }
+      final palm = RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.16, h * 0.5, w * 0.68, h * 0.44),
+        Radius.circular(w * 0.2),
+      );
+      canvas.drawRRect(palm.shift(const Offset(0, 4)), shadow);
+      draw(palm);
+      canvas.save();
+      canvas.translate(w * 0.2, h * 0.68);
+      canvas.rotate(-0.7);
+      draw(RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset.zero, width: w * 0.2, height: h * 0.3),
+        Radius.circular(w * 0.1),
+      ));
+      canvas.restore();
+      if (ring) {
+        paintGoldRing(canvas, Offset(w * 0.5, h * 0.76), w * 0.15);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant FistPainter old) =>
+      old.open != open || old.ring != ring;
+}
+
+class MehibesScreen extends StatefulWidget {
+  const MehibesScreen({super.key});
+
+  @override
+  State<MehibesScreen> createState() => _MehibesScreenState();
+}
+
+class _MehibesScreenState extends State<MehibesScreen>
+    with SingleTickerProviderStateMixin {
+  static const int _fists = 4;
+  static const int _rounds = 6;
+
+  late final AnimationController _shake;
+  Timer? _mixTimer;
+  int _round = 1; // الفردية: انت تخمّن، الزوجية: انت تخفي
+  int _score = 0;
+  int _ring = -1;
+  int _guess = -1;
+  bool _revealed = false;
+  bool _done = false;
+  bool _mixing = false;
+  final List<int> _myHides = [];
+
+  bool get _youGuess => _round.isOdd;
+
+  @override
+  void initState() {
+    super.initState();
+    _shake = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 450),
+    )..repeat();
+    _prepare();
+  }
+
+  @override
+  void dispose() {
+    _mixTimer?.cancel();
+    _shake.dispose();
+    super.dispose();
+  }
+
+  void _prepare() {
+    _ring = _youGuess ? _gRng.nextInt(_fists) : -1;
+    _guess = -1;
+    _revealed = false;
+    _mixTimer?.cancel();
+    _mixing = _youGuess;
+    if (_mixing) {
+      _mixTimer = Timer(const Duration(milliseconds: 1300), () {
+        if (mounted) setState(() => _mixing = false);
+      });
+    }
+  }
+
+  int _compGuess() {
+    if (_myHides.isNotEmpty && _gRng.nextInt(100) < 45) {
+      final counts = List.filled(_fists, 0);
+      for (final h in _myHides) {
+        counts[h]++;
+      }
+      int best = 0;
+      for (int i = 1; i < _fists; i++) {
+        if (counts[i] > counts[best]) best = i;
+      }
+      return best;
+    }
+    return _gRng.nextInt(_fists);
+  }
+
+  void _tap(int i) {
+    if (_revealed || _mixing) return;
+    if (_youGuess) {
+      setState(() {
+        _guess = i;
+        _revealed = true;
+        if (i == _ring) _score++;
+      });
+    } else {
+      final g = _compGuess();
+      setState(() {
+        _ring = i;
+        _guess = g;
+        _revealed = true;
+        _myHides.add(i);
+        if (g != i) _score++;
+      });
+    }
+  }
+
+  void _next() {
+    if (_round >= _rounds) {
+      setState(() => _done = true);
+      return;
+    }
+    setState(() {
+      _round++;
+      _prepare();
+    });
+  }
+
+  void _restart() {
+    setState(() {
+      _round = 1;
+      _score = 0;
+      _done = false;
+      _myHides.clear();
+      _prepare();
+    });
+  }
+
+  String get _info {
+    if (_mixing) return 'الحاسوب يخبّي الخاتم...';
+    if (!_revealed) {
+      return _youGuess
+          ? 'خمّن بأي قبضة الخاتم'
+          : 'دورك تخبّي: اختار القبضة اللي تخبّي بيها الخاتم';
+    }
+    if (_youGuess) {
+      return _guess == _ring
+          ? '🎉 لگيته! نقطة إلك'
+          : 'ما لگيته... الخاتم كان بقبضة ثانية';
+    }
+    return _guess != _ring
+        ? '😎 الحاسوب ما لگاه! نقطة إلك'
+        : 'الحاسوب لگى الخاتم، نقطة إله';
+  }
+
+  Widget _fist(int i) {
+    final reveal = _revealed;
+    final isRing = reveal && i == _ring;
+    final isGuess = reveal && i == _guess;
+    Color glow = Colors.transparent;
+    if (isRing) {
+      glow = kTurquoise;
+    } else if (isGuess) {
+      glow = const Color(0xFFFF5252);
+    }
+    return GestureDetector(
+      onTap: () => _tap(i),
+      child: AnimatedBuilder(
+        animation: _shake,
+        builder: (_, child) {
+          final a = _mixing ? sin((_shake.value + i * 0.25) * 2 * pi) * 0.15 : 0.0;
+          return Transform.rotate(angle: a, child: child);
+        },
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 250),
+              width: 92,
+              height: 96,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const RadialGradient(
+                  center: Alignment(-0.3, -0.4),
+                  radius: 0.95,
+                  colors: [Color(0xFFB8465A), Color(0xFF6A1826)],
+                ),
+                border: Border.all(
+                  color: glow == Colors.transparent ? kGoldLight : glow,
+                  width: glow == Colors.transparent ? 2.2 : 3.4,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: glow == Colors.transparent
+                        ? Colors.black.withOpacity(0.4)
+                        : glow.withOpacity(0.7),
+                    blurRadius: glow == Colors.transparent ? 10 : 20,
+                    offset: const Offset(0, 5),
+                  ),
+                ],
+              ),
+              child: CustomPaint(painter: FistPainter(reveal, isRing)),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${i + 1}',
+              style: const TextStyle(
+                color: kGoldLight,
+                fontWeight: FontWeight.bold,
+                fontSize: 15,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _carpet(Widget child) {
+    return Container(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF9B2C3D), Color(0xFF4A0F1A)],
+        ),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: kGoldLight, width: 2.6),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.4),
+            blurRadius: 20,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(25),
+        child: Stack(
+          children: [
+            const GeoPattern(color: Color(0x30F3D98B), cell: 36),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 8),
+              child: child,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget body;
+    if (_done) {
+      final won = _score > _rounds / 2;
+      final draw = _score * 2 == _rounds;
+      body = Stack(
+        children: [
+          ListView(
+            padding: const EdgeInsets.all(22),
+            children: [
+              const SizedBox(height: 20),
+              Center(child: glowCircle(won ? '🏆' : (draw ? '🤝' : '💪'), size: 110)),
+              const SizedBox(height: 16),
+              Center(
+                child: Text(
+                  won ? 'فزت بالمحيبس!' : (draw ? 'تعادل' : 'الحاسوب فاز هالمرة'),
+                  style: const TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              GlassCard(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    _scoreCol('نقاطك', '$_score', kGoldLight),
+                    Container(width: 1, height: 40, color: Colors.white24),
+                    _scoreCol('الحاسوب', '${_rounds - _score}', kTurquoise),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 26),
+              goldButton('العب مرة ثانية', _restart, icon: Icons.replay),
+            ],
+          ),
+          if (won) const Positioned.fill(child: ConfettiBurst()),
+        ],
+      );
+    } else {
+      body = ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              statPill('الجولة $_round / $_rounds', icon: Icons.flag_rounded),
+              statPill(
+                _youGuess ? 'أنت تخمّن' : 'أنت تخبّي',
+                color: kTurquoise,
+                icon: _youGuess ? Icons.search : Icons.visibility_off,
+              ),
+              statPill('$_score', icon: Icons.star_rounded),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Center(
+            child: SizedBox(
+              width: 90,
+              height: 90,
+              child: CustomPaint(painter: RingIconPainter()),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Center(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 250),
+              child: Text(
+                _info,
+                key: ValueKey(_info),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          _carpet(
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 14,
+              runSpacing: 16,
+              children: [for (int i = 0; i < _fists; i++) _fist(i)],
+            ),
+          ),
+          const SizedBox(height: 24),
+          if (_revealed)
+            goldButton(
+              _round >= _rounds ? 'النتيجة' : 'الجولة التالية',
+              _next,
+              icon: Icons.arrow_back_rounded,
+            ),
+        ],
+      );
+    }
+    return GameScaffold(title: 'محيبس', child: body);
+  }
+
+  Widget _scoreCol(String label, String value, Color c) => Column(
+        children: [
+          Text(
+            value,
+            style: TextStyle(color: c, fontSize: 30, fontWeight: FontWeight.bold),
+          ),
+          Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        ],
+      );
+}
+
+// ===================== اللعب مع صديق (تحدي أونلاين) =====================
+final Random _mpRng = Random();
+const int kInviteSeconds = 120;
+
+String gameTitleOf(String type) =>
+    type == 'trivia' ? 'بنك المعلومات' : 'X - O';
+
+class Challenges {
+  static Future<Map?> create({
+    required String to,
+    required String type,
+    Map<String, dynamic>? data,
+  }) async {
+    final rows = await ApiClient.insertReturning('game_challenges', {
+      'challenger_number': LocalStore.personalNumber,
+      'challenged_number': to,
+      'game_type': type,
+      'status': 'pending',
+      'game_data': data ?? <String, dynamic>{},
+      'current_turn': LocalStore.personalNumber,
+    });
+    if (rows.isEmpty) return null;
+    return Map.from(rows.first as Map);
+  }
+
+  static Future<Map?> get(dynamic id) async {
+    final rows = await ApiClient.getRows('game_challenges', {
+      'select': '*',
+      'id': 'eq.$id',
+      'limit': '1',
+    });
+    if (rows.isEmpty) return null;
+    return Map.from(rows.first as Map);
+  }
+
+  static Future<void> patch(dynamic id, Map<String, dynamic> body) =>
+      ApiClient.updateRows('game_challenges', {'id': 'eq.$id'}, body);
+
+  static Future<List> pendingForMe() {
+    final since = DateTime.now()
+        .toUtc()
+        .add(ApiClient.clockOffset)
+        .subtract(const Duration(seconds: kInviteSeconds));
+    return ApiClient.getRows('game_challenges', {
+      'select': '*',
+      'challenged_number': 'eq.${LocalStore.personalNumber}',
+      'status': 'eq.pending',
+      'created_at': 'gt.${since.toIso8601String()}',
+      'order': 'created_at.desc',
+    });
+  }
+}
+
+Future<List<Map<String, dynamic>>> pickTriviaQuestions({int count = 10}) async {
+  final rows = await ApiClient.getRows('questions', {
+    'select': 'category,question,correct,wrong1,wrong2,wrong3',
+    'active': 'eq.true',
+    'limit': '2000',
+  });
+  final pool = <Map<String, dynamic>>[];
+  for (final r in rows) {
+    final m = r as Map;
+    final q = (m['question'] ?? '').toString().trim();
+    final c = (m['correct'] ?? '').toString().trim();
+    final w = [
+      (m['wrong1'] ?? '').toString().trim(),
+      (m['wrong2'] ?? '').toString().trim(),
+      (m['wrong3'] ?? '').toString().trim(),
+    ].where((e) => e.isNotEmpty).toList();
+    if (q.isEmpty || c.isEmpty || w.length < 3) continue;
+    pool.add({
+      'q': q,
+      'c': c,
+      'w': w,
+      'cat': (m['category'] ?? '').toString().trim(),
+    });
+  }
+  pool.shuffle(_mpRng);
+  return pool.take(count).toList();
+}
+
+Widget buildChallengeGame(
+  Map c, {
+  required bool iAmChallenger,
+  required String oppNumber,
+  required String oppName,
+}) {
+  if ('${c['game_type']}' == 'trivia') {
+    return TriviaVsScreen(
+      challenge: c,
+      oppNumber: oppNumber,
+      oppName: oppName,
+    );
+  }
+  return XoVsScreen(
+    challenge: c,
+    iAmChallenger: iAmChallenger,
+    oppNumber: oppNumber,
+    oppName: oppName,
+  );
+}
+
+Future<String?> pickGameSheet(BuildContext context) {
+  Widget tile(BuildContext c, String emoji, String title, String sub, String v) {
+    return GestureDetector(
+      onTap: () => Navigator.pop(c, v),
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              Colors.white.withOpacity(0.16),
+              Colors.white.withOpacity(0.05),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: kGoldLight.withOpacity(0.6)),
+        ),
+        child: Row(
+          children: [
+            Text(emoji, style: const TextStyle(fontSize: 34)),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  Text(
+                    sub,
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_left, color: kGoldLight),
+          ],
+        ),
+      ),
+    );
+  }
+
+  return showModalBottomSheet<String>(
+    context: context,
+    backgroundColor: kNight,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (c) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(height: 14),
+          const Text(
+            'اختر اللعبة',
+            style: TextStyle(
+              color: kGoldLight,
+              fontSize: 19,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 8),
+          tile(c, '❌', 'X - O', 'دور بدور، الاسرع تفكيرا يفوز', 'tictactoe'),
+          tile(c, '🧠', 'بنك المعلومات', '10 اسئلة لكلاكما، والاعلى نقاطا يفوز', 'trivia'),
+          const SizedBox(height: 12),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<void> startChallengeFlow(
+  BuildContext context, {
+  required String number,
+  required String name,
+}) async {
+  final nav = Navigator.of(context);
+  final messenger = ScaffoldMessenger.of(context);
+  void say(String t) => messenger.showSnackBar(SnackBar(content: Text(t)));
+
+  final type = await pickGameSheet(context);
+  if (type == null) return;
+
+  try {
+    var data = <String, dynamic>{};
+    if (type == 'trivia') {
+      final qs = await pickTriviaQuestions();
+      if (qs.length < 5) {
+        say('تعذر تحميل الاسئلة، حاول مرة ثانية');
+        return;
+      }
+      data = {'questions': qs};
+    }
+    final ch = await Challenges.create(to: number, type: type, data: data);
+    if (ch == null) {
+      say('تعذر انشاء التحدي');
+      return;
+    }
+    // رسالة في الدردشة حتى يصل اشعار للصديق
+    try {
+      await ApiClient.insertRow('messages', {
+        'sender_number': LocalStore.personalNumber,
+        'receiver_number': number,
+        'content': '🎮 تحداك بلعبة ${gameTitleOf(type)} - افتح التطبيق وقبل التحدي',
+        'message_type': 'text',
+        'is_read': false,
+      });
+    } catch (_) {}
+    nav.push(
+      MaterialPageRoute(
+        builder: (_) => ChallengeWaitScreen(
+          challenge: ch,
+          opponentNumber: number,
+          opponentName: name,
+        ),
+      ),
+    );
+  } catch (e) {
+    say('تعذر ارسال التحدي، تاكد من تشغيل كود SQL الخاص بالتحديات\n$e');
+  }
+}
+
+class ChallengePickerScreen extends StatelessWidget {
+  const ChallengePickerScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final friends = LocalStore.contacts;
+    return GameScaffold(
+      title: 'العب مع صديق',
+      child: friends.isEmpty
+          ? const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'اضف اصدقاء اولا من تبويب الاصدقاء، ثم تحداهم من هنا',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white70, fontSize: 15),
+                ),
+              ),
+            )
+          : ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    'اختر الصديق الذي تريد تحديه',
+                    style: TextStyle(
+                      color: kGoldLight,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                for (final f in friends)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: GestureDetector(
+                      onTap: () => startChallengeFlow(
+                        context,
+                        number: '${f['friend_number']}',
+                        name: '${f['name'] ?? 'صديق'}',
+                      ),
+                      child: GlassCard(
+                        child: Row(
+                          children: [
+                            UserAvatar(photo: '${f['photo'] ?? ''}'),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                '${f['name'] ?? 'صديق'}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            const Icon(Icons.sports_esports, color: kGoldLight),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+}
+
+// ---- شاشة انتظار قبول التحدي (عند المتحدي) ----
+class ChallengeWaitScreen extends StatefulWidget {
+  final Map challenge;
+  final String opponentNumber;
+  final String opponentName;
+  const ChallengeWaitScreen({
+    super.key,
+    required this.challenge,
+    required this.opponentNumber,
+    required this.opponentName,
+  });
+
+  @override
+  State<ChallengeWaitScreen> createState() => _ChallengeWaitScreenState();
+}
+
+class _ChallengeWaitScreenState extends State<ChallengeWaitScreen> {
+  Timer? _t;
+  int _left = kInviteSeconds;
+  int _tick = 0;
+  bool _busy = false;
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || _done) return;
+      _tick++;
+      setState(() => _left--);
+      if (_left <= 0) {
+        _expire();
+        return;
+      }
+      if (_tick % 2 == 0) _poll();
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _expire() async {
+    if (_done) return;
+    _done = true;
+    _t?.cancel();
+    try {
+      await Challenges.patch(widget.challenge['id'], {'status': 'expired'});
+    } catch (_) {}
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${widget.opponentName} لم يرد على التحدي')),
+    );
+    Navigator.pop(context);
+  }
+
+  Future<void> _cancel() async {
+    if (_done) return;
+    _done = true;
+    _t?.cancel();
+    try {
+      await Challenges.patch(widget.challenge['id'], {'status': 'cancelled'});
+    } catch (_) {}
+    if (mounted) Navigator.pop(context);
+  }
+
+  Future<void> _poll() async {
+    if (_busy || _done) return;
+    _busy = true;
+    try {
+      final c = await Challenges.get(widget.challenge['id']);
+      final st = (c?['status'] ?? '').toString();
+      if (c != null && mounted && !_done) {
+        if (st == 'accepted') {
+          _done = true;
+          _t?.cancel();
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (_) => buildChallengeGame(
+                c,
+                iAmChallenger: true,
+                oppNumber: widget.opponentNumber,
+                oppName: widget.opponentName,
+              ),
+            ),
+          );
+        } else if (st == 'declined') {
+          _done = true;
+          _t?.cancel();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('${widget.opponentName} رفض التحدي')),
+          );
+          Navigator.pop(context);
+        }
+      }
+    } catch (_) {}
+    _busy = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final type = '${widget.challenge['game_type']}';
+    return GameScaffold(
+      title: 'بانتظار الرد',
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              glowCircle(type == 'trivia' ? '🧠' : '❌', size: 96),
+              const SizedBox(height: 18),
+              Text(
+                'ارسلت تحديا الى ${widget.opponentName}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'لعبة ${gameTitleOf(type)}',
+                style: const TextStyle(color: kGoldLight, fontSize: 16),
+              ),
+              const SizedBox(height: 22),
+              const CircularProgressIndicator(color: kGoldLight),
+              const SizedBox(height: 14),
+              Text(
+                'ينتهي التحدي خلال $_left ثانية',
+                style: const TextStyle(color: Colors.white70),
+              ),
+              const SizedBox(height: 26),
+              goldButton('الغاء التحدي', _cancel, icon: Icons.close),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---- X - O بين لاعبين ----
+List<int> _xoWinLine(List<String> b) {
+  const lines = [
+    [0, 1, 2],
+    [3, 4, 5],
+    [6, 7, 8],
+    [0, 3, 6],
+    [1, 4, 7],
+    [2, 5, 8],
+    [0, 4, 8],
+    [2, 4, 6],
+  ];
+  for (final l in lines) {
+    if (b[l[0]] != '' && b[l[0]] == b[l[1]] && b[l[1]] == b[l[2]]) {
+      return List<int>.from(l);
+    }
+  }
+  return <int>[];
+}
+
+class XoVsScreen extends StatefulWidget {
+  final Map challenge;
+  final bool iAmChallenger;
+  final String oppNumber;
+  final String oppName;
+  const XoVsScreen({
+    super.key,
+    required this.challenge,
+    required this.iAmChallenger,
+    required this.oppNumber,
+    required this.oppName,
+  });
+
+  @override
+  State<XoVsScreen> createState() => _XoVsScreenState();
+}
+
+class _XoVsScreenState extends State<XoVsScreen> {
+  List<String> _board = List.filled(9, '');
+  List<int> _win = [];
+  String _turn = '';
+  String _winner = '';
+  bool _over = false;
+  bool _sending = false;
+  bool _busy = false;
+  Timer? _timer;
+  final String _me = LocalStore.personalNumber;
+
+  String get _id => '${widget.challenge['id']}';
+  String get _myMark => widget.iAmChallenger ? 'X' : 'O';
+
+  @override
+  void initState() {
+    super.initState();
+    _apply(widget.challenge);
+    _timer = Timer.periodic(const Duration(milliseconds: 1500), (_) => _poll());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _apply(Map c) {
+    if (_sending) return;
+    final gdRaw = c['game_data'];
+    final gd = gdRaw is Map ? Map<String, dynamic>.from(gdRaw) : <String, dynamic>{};
+    var b = List<String>.filled(9, '');
+    if (gd['board'] is List && (gd['board'] as List).length == 9) {
+      b = (gd['board'] as List).map((e) => '$e').toList();
+    }
+    final line = <int>[];
+    if (gd['line'] is List) {
+      for (final e in gd['line'] as List) {
+        final n = int.tryParse('$e');
+        if (n != null) line.add(n);
+      }
+    }
+    final turn = (c['current_turn'] ?? '').toString();
+    final winner = (c['winner_number'] ?? '').toString();
+    final finished = (c['status'] ?? '').toString() == 'finished';
+    final oldCount = _board.where((e) => e != '').length;
+    final newCount = b.where((e) => e != '').length;
+    if (!mounted) return;
+    setState(() {
+      _board = b;
+      _win = line;
+      _turn = turn;
+      _winner = winner;
+      _over = finished;
+    });
+    if (newCount > oldCount && turn == _me && !finished) {
+      HapticFeedback.mediumImpact();
+    }
+    if (finished) _timer?.cancel();
+  }
+
+  Future<void> _poll() async {
+    if (_busy || _sending || _over) return;
+    _busy = true;
+    try {
+      final c = await Challenges.get(_id);
+      if (c != null && mounted) _apply(c);
+    } catch (_) {}
+    _busy = false;
+  }
+
+  Future<void> _tap(int i) async {
+    if (_sending || _over || _turn != _me || _board[i] != '') return;
+    final old = List<String>.from(_board);
+    final nb = List<String>.from(_board);
+    nb[i] = _myMark;
+    final line = _xoWinLine(nb);
+    final full = !nb.contains('');
+    final body = <String, dynamic>{
+      'game_data': {'board': nb, 'line': line},
+      'current_turn': widget.oppNumber,
+    };
+    String winner = '';
+    if (line.isNotEmpty) {
+      winner = _me;
+    } else if (full) {
+      winner = 'draw';
+    }
+    if (winner.isNotEmpty) {
+      body['status'] = 'finished';
+      body['winner_number'] = winner;
+      body['finished_at'] = DateTime.now().toUtc().toIso8601String();
+    }
+    setState(() {
+      _sending = true;
+      _board = nb;
+      _win = line;
+      _turn = widget.oppNumber;
+      if (winner.isNotEmpty) {
+        _over = true;
+        _winner = winner;
+      }
+    });
+    try {
+      await Challenges.patch(widget.challenge['id'], body);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _board = old;
+          _win = [];
+          _turn = _me;
+          _over = false;
+          _winner = '';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر ارسال الحركة، حاول مرة ثانية')),
+        );
+      }
+    }
+    _sending = false;
+    if (_over) _timer?.cancel();
+  }
+
+  Future<void> _forfeit() async {
+    if (_over) return;
+    try {
+      await Challenges.patch(widget.challenge['id'], {
+        'status': 'finished',
+        'winner_number': widget.oppNumber,
+        'finished_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _confirmLeave() async {
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('الانسحاب من اللعبة؟'),
+        content: const Text('اذا انسحبت سيفوز صديقك.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d, false),
+            child: const Text('كمّل'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(d, true),
+            child: const Text('انسحب'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true) {
+      await _forfeit();
+      if (mounted) Navigator.pop(context);
+    }
+  }
+
+  Widget _mark(int i) {
+    final v = _board[i];
+    if (v == '') return const SizedBox.expand();
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('vm$i$v'),
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: const Duration(milliseconds: 420),
+      curve: Curves.easeOut,
+      builder: (_, t, __) => CustomPaint(
+        size: Size.infinite,
+        painter: _MarkPainter(v == 'X', t),
+      ),
+    );
+  }
+
+  Widget _boardW() {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF0E2A6E), Color(0xFF071642)],
+        ),
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: kGoldLight, width: 2.2),
+        boxShadow: [
+          BoxShadow(
+            color: kGold.withOpacity(0.35),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: AspectRatio(
+        aspectRatio: 1,
+        child: LayoutBuilder(
+          builder: (ctx, c) {
+            final cell = c.maxWidth / 3;
+            return Stack(
+              children: [
+                Positioned.fill(child: CustomPaint(painter: _XoGridPainter())),
+                for (int i = 0; i < 9; i++)
+                  Positioned(
+                    left: (i % 3) * cell,
+                    top: (i ~/ 3) * cell,
+                    width: cell,
+                    height: cell,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _tap(i),
+                      child: _mark(i),
+                    ),
+                  ),
+                if (_win.length == 3)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: TweenAnimationBuilder<double>(
+                        key: ValueKey('vw${_win.join()}'),
+                        tween: Tween(begin: 0.0, end: 1.0),
+                        duration: const Duration(milliseconds: 550),
+                        builder: (_, t, __) => CustomPaint(
+                          painter: _WinLinePainter(_win, t),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _who(String label, String mark, bool active, Color col) {
+    return Expanded(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 250),
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              col.withOpacity(active ? 0.35 : 0.12),
+              col.withOpacity(active ? 0.15 : 0.05),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: active ? col : Colors.white24,
+            width: active ? 2 : 1,
+          ),
+        ),
+        child: Column(
+          children: [
+            Text(
+              mark,
+              style: TextStyle(
+                fontSize: 30,
+                fontWeight: FontWeight.bold,
+                color: col,
+              ),
+            ),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String get _statusText {
+    if (_over) {
+      if (_winner == _me) return 'فزت! 🎉';
+      if (_winner == 'draw') return 'تعادل 🤝';
+      return '${widget.oppName} فاز';
+    }
+    return _turn == _me ? 'دورك الان ($_myMark)' : 'بانتظار ${widget.oppName}...';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final myCol = _myMark == 'X' ? kGoldLight : kTurquoise;
+    final oppCol = _myMark == 'X' ? kTurquoise : kGoldLight;
+    final oppMark = _myMark == 'X' ? 'O' : 'X';
+    return PopScope(
+      canPop: _over,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: GameScaffold(
+        title: 'X - O ضد ${widget.oppName}',
+        child: Stack(
+          children: [
+            ListView(
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
+              children: [
+                Row(
+                  children: [
+                    _who('أنت', _myMark, !_over && _turn == _me, myCol),
+                    const SizedBox(width: 12),
+                    _who(widget.oppName, oppMark, !_over && _turn != _me, oppCol),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Center(
+                  child: Text(
+                    _statusText,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 380),
+                    child: _boardW(),
+                  ),
+                ),
+                const SizedBox(height: 22),
+                if (_over)
+                  goldButton('رجوع', () => Navigator.pop(context),
+                      icon: Icons.arrow_back),
+              ],
+            ),
+            if (_over && _winner == _me)
+              const Positioned.fill(child: IgnorePointer(child: ConfettiBurst())),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---- بنك المعلومات بين لاعبين ----
+class TriviaVsScreen extends StatefulWidget {
+  final Map challenge;
+  final String oppNumber;
+  final String oppName;
+  const TriviaVsScreen({
+    super.key,
+    required this.challenge,
+    required this.oppNumber,
+    required this.oppName,
+  });
+
+  @override
+  State<TriviaVsScreen> createState() => _TriviaVsScreenState();
+}
+
+class _TriviaVsScreenState extends State<TriviaVsScreen> {
+  static const int _perQ = 15;
+
+  List<Map<String, dynamic>> _qs = [];
+  List<List<String>> _opts = [];
+  int _i = 0;
+  int _left = _perQ;
+  int? _picked;
+  int _myScore = 0;
+  int _myRight = 0;
+  bool _finished = false;
+  bool _ended = false;
+  bool _busy = false;
+  int _oppCount = 0;
+  int _oppScore = 0;
+  DateTime? _finishedAt;
+  Timer? _qTimer;
+  Timer? _pollTimer;
+  final List<Map<String, dynamic>> _unsent = [];
+  final String _me = LocalStore.personalNumber;
+
+  @override
+  void initState() {
+    super.initState();
+    final gd = widget.challenge['game_data'];
+    final raw = (gd is Map && gd['questions'] is List)
+        ? gd['questions'] as List
+        : <dynamic>[];
+    _qs = raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    _opts = _qs.map((q) {
+      final o = <String>['${q['c']}', ...((q['w'] as List).map((e) => '$e'))];
+      o.shuffle(_mpRng);
+      return o;
+    }).toList();
+    if (_qs.isEmpty) {
+      _ended = true;
+    } else {
+      _startQ();
+    }
+    _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) => _poll());
+  }
+
+  @override
+  void dispose() {
+    _qTimer?.cancel();
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startQ() {
+    _qTimer?.cancel();
+    setState(() {
+      _left = _perQ;
+      _picked = null;
+    });
+    _qTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || _picked != null) return;
+      if (_left <= 1) {
+        setState(() => _left = 0);
+        _answer(-1);
+      } else {
+        setState(() => _left--);
+      }
+    });
+  }
+
+  void _answer(int idx) {
+    if (_picked != null || _i >= _qs.length) return;
+    _qTimer?.cancel();
+    final opts = _opts[_i];
+    final ok = idx >= 0 && opts[idx] == '${_qs[_i]['c']}';
+    final pts = ok ? 10 + _left : 0;
+    setState(() {
+      _picked = idx;
+      if (ok) {
+        _myScore += pts;
+        _myRight++;
+      }
+    });
+    _sendMove(_i, {
+      'q': _i,
+      'ans': idx >= 0 ? opts[idx] : '',
+      'ok': ok,
+      'pts': pts,
+    });
+    Future.delayed(const Duration(milliseconds: 1300), _next);
+  }
+
+  void _sendMove(int qi, Map<String, dynamic> md) {
+    final row = {
+      'challenge_id': int.tryParse('${widget.challenge['id']}') ??
+          widget.challenge['id'],
+      'player_number': _me,
+      'move_data': md,
+      'turn_number': qi,
+    };
+    _unsent.add(row);
+    _flush();
+  }
+
+  Future<void> _flush() async {
+    for (final m in List<Map<String, dynamic>>.from(_unsent)) {
+      try {
+        await ApiClient.insertRow('game_moves', m);
+        _unsent.remove(m);
+      } catch (_) {
+        break;
+      }
+    }
+  }
+
+  void _next() {
+    if (!mounted) return;
+    if (_i + 1 >= _qs.length) {
+      _qTimer?.cancel();
+      setState(() {
+        _finished = true;
+        _finishedAt = DateTime.now();
+      });
+      _poll();
+      return;
+    }
+    setState(() => _i++);
+    _startQ();
+  }
+
+  Future<void> _poll() async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      await _flush();
+      final rows = await ApiClient.getRows('game_moves', {
+        'select': 'player_number,move_data,turn_number',
+        'challenge_id': 'eq.${widget.challenge['id']}',
+      });
+      final opp = <int, int>{};
+      for (final r in rows) {
+        final m = r as Map;
+        if ('${m['player_number']}' == _me) continue;
+        final qi = int.tryParse('${m['turn_number']}') ?? -1;
+        final md = m['move_data'];
+        final pts = md is Map ? (int.tryParse('${md['pts']}') ?? 0) : 0;
+        if (qi >= 0) opp[qi] = pts;
+      }
+      _oppCount = opp.length;
+      _oppScore = opp.values.fold(0, (a, b) => a + b);
+      if (mounted) setState(() {});
+      if (_finished && !_ended) {
+        final waited =
+            DateTime.now().difference(_finishedAt ?? DateTime.now()).inSeconds;
+        if (_oppCount >= _qs.length || waited >= 90) await _finish();
+      }
+    } catch (_) {}
+    _busy = false;
+  }
+
+  Future<void> _finish() async {
+    if (_ended) return;
+    if (mounted) setState(() => _ended = true);
+    _pollTimer?.cancel();
+    final winner = _myScore > _oppScore
+        ? _me
+        : (_myScore < _oppScore ? widget.oppNumber : 'draw');
+    try {
+      await Challenges.patch(widget.challenge['id'], {
+        'status': 'finished',
+        'winner_number': winner,
+        'finished_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _confirmLeave() async {
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('الخروج من التحدي؟'),
+        content: const Text('اذا خرجت ستُحتسب نقاطك الحالية فقط.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d, false),
+            child: const Text('كمّل'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(d, true),
+            child: const Text('خروج'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true && mounted) Navigator.pop(context);
+  }
+
+  Widget _chip(String t, {Color col = kGoldLight}) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: Colors.white.withOpacity(0.1),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: col.withOpacity(0.7)),
+        ),
+        child: Text(
+          t,
+          style: TextStyle(
+            color: col,
+            fontWeight: FontWeight.bold,
+            fontSize: 13,
+          ),
+        ),
+      );
+
+  Widget _optBtn(int k) {
+    final q = _qs[_i];
+    final text = _opts[_i][k];
+    final isCorrect = text == '${q['c']}';
+    var bg = Colors.white.withOpacity(0.12);
+    var bd = kGoldLight.withOpacity(0.55);
+    if (_picked != null) {
+      if (isCorrect) {
+        bg = const Color(0xFF1E8E5A).withOpacity(0.55);
+        bd = const Color(0xFF4ADE80);
+      } else if (_picked == k) {
+        bg = const Color(0xFFC62828).withOpacity(0.55);
+        bd = const Color(0xFFFF6B6B);
+      }
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: GestureDetector(
+        onTap: _picked == null ? () => _answer(k) : null,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 14),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: bd, width: 1.8),
+          ),
+          child: Text(
+            text,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 17,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _quiz() {
+    final q = _qs[_i];
+    final low = _left <= 5;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            _chip('السؤال ${_i + 1} / ${_qs.length}'),
+            _chip('نقاطك: $_myScore'),
+            _chip('$_left ث', col: low ? const Color(0xFFFF6B6B) : kTurquoise),
+          ],
+        ),
+        const SizedBox(height: 8),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(
+            value: _left / _perQ,
+            minHeight: 6,
+            backgroundColor: Colors.white12,
+            color: low ? const Color(0xFFFF6B6B) : kTurquoise,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Center(
+          child: Text(
+            '${widget.oppName}: $_oppCount/${_qs.length} • $_oppScore نقطة',
+            style: const TextStyle(color: Colors.white60, fontSize: 12),
+          ),
+        ),
+        const SizedBox(height: 12),
+        GlassCard(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            children: [
+              if ('${q['cat']}'.isNotEmpty)
+                Text(
+                  '${q['cat']}',
+                  style: const TextStyle(color: kGoldLight, fontSize: 13),
+                ),
+              const SizedBox(height: 8),
+              Text(
+                '${q['q']}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                  height: 1.4,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        for (int k = 0; k < _opts[_i].length; k++) _optBtn(k),
+      ],
+    );
+  }
+
+  Widget _waiting() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            glowCircle('⏳', size: 90),
+            const SizedBox(height: 16),
+            Text(
+              'انهيت اسئلتك: $_myScore نقطة',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'بانتظار ${widget.oppName}: $_oppCount / ${_qs.length}',
+              style: const TextStyle(color: kGoldLight, fontSize: 16),
+            ),
+            const SizedBox(height: 20),
+            const CircularProgressIndicator(color: kGoldLight),
+            const SizedBox(height: 22),
+            goldButton('انهاء الان واعلان النتيجة', _finish, icon: Icons.flag),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _result() {
+    final win = _myScore > _oppScore;
+    final draw = _myScore == _oppScore;
+    return Stack(
+      children: [
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                glowCircle(win ? '🏆' : (draw ? '🤝' : '💪'), size: 100),
+                const SizedBox(height: 16),
+                Text(
+                  win
+                      ? 'فزت على ${widget.oppName}!'
+                      : (draw ? 'تعادل!' : '${widget.oppName} فاز هالمرة'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                _chip('نقاطك: $_myScore  (اجابات صحيحة: $_myRight)'),
+                const SizedBox(height: 8),
+                _chip('${widget.oppName}: $_oppScore', col: kTurquoise),
+                const SizedBox(height: 26),
+                goldButton('رجوع', () => Navigator.pop(context),
+                    icon: Icons.arrow_back),
+              ],
+            ),
+          ),
+        ),
+        if (win) const Positioned.fill(child: IgnorePointer(child: ConfettiBurst())),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget body;
+    if (_ended) {
+      body = _result();
+    } else if (_finished) {
+      body = _waiting();
+    } else if (_qs.isEmpty) {
+      body = const Center(
+        child: Text(
+          'تعذر تحميل اسئلة التحدي',
+          style: TextStyle(color: Colors.white70),
+        ),
+      );
+    } else {
+      body = _quiz();
+    }
+    return PopScope(
+      canPop: _ended,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: GameScaffold(
+        title: 'تحدي ضد ${widget.oppName}',
+        child: body,
+      ),
+    );
+  }
+}
