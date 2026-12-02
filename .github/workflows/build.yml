@@ -17,10 +17,17 @@ jobs:
           flutter-version: '3.35.7'
           channel: 'stable'
 
+      - name: Check main.dart is complete
+        run: |
+          n=$(wc -l < lib/main.dart)
+          echo "main.dart lines: $n"
+          test "$n" -gt 8000
+
       - name: Backup root files
         run: |
           mkdir -p /tmp/backup
-          cp main.dart pubspec.yaml google-services.json /tmp/backup/
+          cp lib/main.dart /tmp/backup/main.dart
+          cp pubspec.yaml google-services.json /tmp/backup/
           cp icon.png iraq_map.png ishtar_gate.jfif /tmp/backup/
 
       - name: Create Flutter structure
@@ -32,111 +39,6 @@ jobs:
           cp /tmp/backup/icon.png assets/icon.png
           cp /tmp/backup/iraq_map.png assets/iraq_map.png
           cp /tmp/backup/ishtar_gate.jfif assets/ishtar_gate.jfif
-
-      - name: Patch secure login
-        run: |
-          python3 - <<'PYEOF'
-          import sys
-          p = 'lib/main.dart'
-          s = open(p, encoding='utf-8').read()
-          if '_registerOld' in s:
-              print('already patched')
-              sys.exit(0)
-          anchor = '  Future<void> _register() async {'
-          if s.count(anchor) != 1:
-              print('ERROR: anchor not found, count =', s.count(anchor))
-              sys.exit(1)
-          new = r"""  Future<dynamic> _rpc(String fn, Map<String, dynamic> args) async {
-            final errors = <String>[];
-            for (final i in ApiClient._order) {
-              final base = kApiBaseUrls[i];
-              try {
-                final res = await http
-                    .post(
-                      Uri.parse('$base/rest/v1/rpc/$fn'),
-                      headers: ApiClient._headers,
-                      body: jsonEncode(args),
-                    )
-                    .timeout(const Duration(seconds: 12));
-                if (res.statusCode == 404 || res.statusCode >= 500) {
-                  errors.add('[$base] HTTP ${res.statusCode}');
-                  continue;
-                }
-                ApiClient._preferred = i;
-                final body = utf8.decode(res.bodyBytes);
-                if (res.statusCode < 200 || res.statusCode >= 300) {
-                  var m = body;
-                  try {
-                    m = (jsonDecode(body) as Map)['message'].toString();
-                  } catch (_) {}
-                  throw FormatException(m);
-                }
-                return jsonDecode(body);
-              } on FormatException {
-                rethrow;
-              } catch (e) {
-                errors.add('[$base] $e');
-              }
-            }
-            throw Exception(errors.join('\n'));
-          }
-
-          Future<void> _register() async {
-            final name = _name.text.trim();
-            final pass = _pass.text.trim();
-            if (name.isEmpty) {
-              setState(() => _msg = 'سجل اسمك اولا');
-              return;
-            }
-            if (!isStrongPassword(pass)) {
-              setState(() => _msg = 'كلمة المرور ضعيفة - راجع الملاحظة بالاسفل');
-              return;
-            }
-            setState(() {
-              _loading = true;
-              _msg = '';
-            });
-            try {
-              final r = await _rpc('iq_enter', {'p_name': name, 'p_pass': pass});
-              final m = r as Map;
-              final pn = '${m['personal_number']}';
-              final created = m['created'] == true;
-              LocalStore.name = name;
-              LocalStore.password = '';
-              LocalStore.personalNumber = pn;
-              LocalStore.status = '${m['status'] ?? ''}';
-              await LocalStore.save();
-              if (!mounted) return;
-              setState(() => _loading = false);
-              Navigator.pushReplacement(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => created
-                      ? Screen2PersonalNumber(number: pn)
-                      : const Screen4Contacts(),
-                ),
-              );
-            } on FormatException catch (e) {
-              if (!mounted) return;
-              setState(() {
-                _loading = false;
-                _msg = e.message == 'wrong_password'
-                    ? 'كلمة المرور غير صحيحة لهذا الاسم'
-                    : 'تعذر التسجيل: ${e.message}';
-              });
-            } catch (e) {
-              if (!mounted) return;
-              setState(() {
-                _loading = false;
-                _msg = 'تعذر الاتصال بالخادم، تحقق من الانترنت وحاول لاحقا.\n$e';
-              });
-            }
-          }
-          """
-          s = s.replace(anchor, new + '\n  Future<void> _registerOld() async {')
-          open(p, 'w', encoding='utf-8').write(s)
-          print('patched OK')
-          PYEOF
 
       - name: Set Arabic app name
         run: |
