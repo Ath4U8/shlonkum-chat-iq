@@ -17,6 +17,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:vibration/vibration.dart';
 
+part 'sfx.dart';
+part 'game_memory.dart';
+part 'game_dominoes.dart';
+part 'game_bubbles.dart';
+
 // عناوين الخادم بالترتيب: الوسيط (Cloudflare Worker) اولا ثم Supabase مباشرة
 const List<String> kApiBaseUrls = [
   'https://iq-api.a00072288.workers.dev',
@@ -704,6 +709,7 @@ const int kOfflineAfterSeconds = 20;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Sfx.load();
   runApp(const ShlonkumApp());
 }
 
@@ -1288,18 +1294,25 @@ const List<EmojiTab> kEmojiTabs = [
     '😲', '🥱', '😴', '🤤', '😪', '😵', '🤐', '🥴', '🤢', '🤮', '🤧', '😷',
     '🤒', '🤕', '🤑', '🤠', '😈', '👿', '👹', '👺', '🤡', '💩', '👻', '💀',
     '👽', '🤖',
+    '😺', '😸', '😹', '😻', '😼', '😽', '🙀', '😿', '😾', '🙈', '🙉', '🙊',
+    '💋', '💌', '💭', '💬', '🗯️', 
   ]),
   EmojiTab('👋 أيدي', [
     '👋', '🤚', '🖐️', '✋', '🖖', '👌', '✌️', '🤞', '🤟', '🤘', '🤙', '👈',
     '👉', '👆', '👇', '☝️', '👍', '👎', '✊', '👊', '🤛', '🤜', '👏', '🙌',
     '👐', '🤲', '🤝', '🙏', '✍️', '💅', '🤳', '💪', '👀', '👁️', '👅', '👄',
     '🧠', '👑', '🎩', '👓', '🕶️', '💍', '👔', '👗',
+    '🙋', '🙆', '🙅', '🤷', '🤦', '💁', '🙇', '🚶', '🏃', '💃', '🕺', '👯',
+    '👨', '👩', '👴', '👵', '👶', '👦', '👧', '🧒', '🎅', '👼', '🦷', '🦴',
+    '👣', 
   ]),
   EmojiTab('❤️ قلوب', [
     '❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💔', '❣️', '💕',
     '💞', '💓', '💗', '💖', '💘', '💝', '💟', '✨', '⭐', '🌟', '💫', '🔥',
     '💥', '💯', '✅', '❌', '❗', '❓', '💢', '💤', '🎵', '🎶', '🔔', '🧿',
     '☪️', '🌙', '☮️', '♾️',
+    '💌', '💠', '🔱', '⚜️', '🔰', '♻️', '✔️', '➕', '➖', '➗', '✖️', '‼️',
+    '⁉️', '🆗', '🆒', '🆕', '🆓', '🔝', '🔜', '🔙', '💲', '™️', '©️', '®️',
   ]),
   EmojiTab('🍽️ طعام', [
     '☕', '🍵', '🥛', '🍞', '🥐', '🥖', '🧀', '🍳', '🥞', '🥓', '🥩', '🍗',
@@ -1307,6 +1320,9 @@ const List<EmojiTab> kEmojiTabs = [
     '🍛', '🍣', '🍚', '🍤', '🍢', '🥙', '🍎', '🍉', '🍇', '🍓', '🍒', '🍑',
     '🍍', '🥭', '🍌', '🍊', '🍋', '🥥', '🥑', '🍅', '🥕', '🌽', '🌶️', '🥔',
     '🍯', '🍰', '🎂', '🍪', '🍫', '🍬', '🍦', '🍩', '🍿', '🥤', '🍽️',
+    '🍘', '🍙', '🍱', '🍥', '🥟', '🍡', '🍧', '🍨', '🍭', '🍮', '🥧', '🧁',
+    '🥜', '🌰', '🍠', '🥦', '🥬', '🥒', '🍆', '🥨', '🥯', '🍐', '🍈', '🍏',
+    '🍄', '🍷', '🧃', '🍼', '🍴', '🥄', '🔪',
   ]),
   EmojiTab('🐪 طبيعة', [
     '🐶', '🐱', '🐭', '🐹', '🐰', '🦊', '🐻', '🐼', '🦁', '🐯', '🐮', '🐷',
@@ -1314,21 +1330,43 @@ const List<EmojiTab> kEmojiTabs = [
     '🐢', '🐍', '🐬', '🐳', '🐟', '🐙', '🦀', '🐪', '🐫', '🦒', '🐘', '🌴',
     '🌳', '🌵', '🌹', '🌺', '🌻', '🌼', '🌷', '🍀', '🌍', '🌙', '☀️', '🌈',
     '☁️', '🌧️', '⛈️', '❄️', '🌊',
+    '🐑', '🐐', '🐓', '🦃', '🦆', '🐺', '🐗', '🦓', '🦌', '🐂', '🐃', '🐄',
+    '🐎', '🐖', '🐏', '🐕', '🐩', '🐈', '🐇', '🐿️', '🦔', '🦎', '🐊', '🐠',
+    '🐡', '🦈', '🐌', '🐛', '🐜', '🕷️', '🦂', '🦢', '🦚', '🦜', '🌸', '💐',
+    '🌾', '🍃', '🍂', '🍁', '🌲', '🌱', '🌿', '☘️', '⛅', '⛄', '⚡', '🌤️',
+    '🌪️', '🌫️', '🌋', '⛰️', '🏔️', '🏜️', '🏝️', '🏖️', '🌌', '🌠',
   ]),
   EmojiTab('⚽ نشاط', [
     '⚽', '🏀', '🏈', '🎾', '🏐', '🏉', '🎱', '🏓', '🥊', '🏹', '🎯', '🎮',
     '🕹️', '🎲', '🧩', '🎨', '🎬', '🎤', '🎧', '🎸', '🎹', '🥁', '🏆', '🥇',
     '🥈', '🥉', '🏅', '🎉', '🎊', '🎁', '🎈', '🎂',
+    '🏊', '🚴', '🏋️', '🤸', '⛹️', '🎳', '🏏', '🏑', '🥅', '⛳', '🎣', '🛹',
+    '🎿', '🏄', '🧗', '🎭', '🎪', '🎷', '🎺', '🎻', '🎼', '🎰', '🎠', '🎡',
+    '🎢', '🎆', '🎇', '🧨', '🏁', '🚩', '🎖️', '🎫', '🎟️', '🏵️',
   ]),
   EmojiTab('🚗 أشياء', [
     '🚗', '🚕', '🚌', '✈️', '🚀', '🚢', '⛵', '🏠', '🏢', '🕌', '🕋', '⛪',
     '🏰', '🗼', '🌉', '🌅', '🌄', '📱', '💻', '⌚', '📷', '🔦', '💡', '📚',
     '✏️', '📌', '📍', '🔑', '💰', '💳', '💎', '🎒', '🧳', '☂️',
+    '🚓', '🚑', '🚒', '🚚', '🚜', '🏍️', '🚲', '🛵', '🚁', '🛩️', '🚂', '🚇',
+    '⛽', '🚦', '🏥', '🏫', '🏪', '🏨', '🕍', '⛲', '🌃', '🌆', '🌇', '🖥️',
+    '🖨️', '📞', '☎️', '📺', '📻', '🔋', '🔌', '🔧', '🔨', '⚙️', '🔒', '🔓',
+    '🧲', '💊', '📦', '📧', '📅', '📝', '📖', '📰', '🗞️', '📈', '📉', '⏰',
+    '⌛', '🕐', '🧭', '🪑', '🛏️', '🚪', '🧹', '🧺', '🛒',
+  ]),
+  EmojiTab('🕌 مناسبات', [
+    '🕌', '🕋', '🌙', '⭐', '🤲', '📿', '🧿', '🕯️', '🎆', '🎇', '🎉', '🎊',
+    '🎁', '🎈', '💐', '🌹', '🍬', '🍫', '☕', '🍵', '🍯', '🍰', '🎂', '🥳',
+    '👰', '🤵', '💍', '💒', '👶', '🎓', '🏆', '🥇', '🎖️', '🏅', '🚗', '✈️',
+    '🏠', '🛏️', '🕊️', '🖤', '🥀', '🏺', '🐪', '🌴', '🌾', '🛶', '🌉', '🏛️',
   ]),
   EmojiTab('🇮🇶 أعلام', [
     '🇮🇶', '🇸🇦', '🇰🇼', '🇦🇪', '🇶🇦', '🇧🇭', '🇴🇲', '🇯🇴', '🇱🇧', '🇸🇾',
     '🇪🇬', '🇲🇦', '🇩🇿', '🇹🇳', '🇱🇾', '🇸🇩', '🇾🇪', '🇵🇸', '🇹🇷', '🇮🇷',
     '🏺', '🌴', '🕌', '🌙', '🐪', '☕', '🍵', '🧿', '🌉', '🛶',
+    '🇺🇸', '🇬🇧', '🇫🇷', '🇩🇪', '🇪🇸', '🇮🇹', '🇧🇷', '🇦🇷', '🇵🇹', '🇳🇱', '🇯🇵', '🇰🇷',
+    '🇨🇳', '🇮🇳', '🇵🇰', '🇷🇺', '🇨🇦', '🇦🇺', '🇲🇽', '🇸🇪', '🇬🇷', '🇦🇿', '🇦🇫', '🇸🇴',
+    '🇩🇯', '🇲🇷', '🇰🇲', '🇪🇺', '🏴', '🏳️', '🏁',
   ]),
 ];
 
@@ -1402,6 +1440,85 @@ const List<IqSticker> kStickers = [
   IqSticker('دجلة والفرات', '🌊', Color(0xFF0288D1)),
   IqSticker('بابل', '🏺', Color(0xFF8D6E63)),
   IqSticker('كرة وجنون', '⚽', Color(0xFF2E7D32)),
+  // ===== ملصقات عراقية اضافية =====
+  IqSticker('شلونكم؟', '👋', Color(0xFF1565C0)),
+  IqSticker('شخبارك؟', '🤝', Color(0xFF00838F)),
+  IqSticker('صباح النور', '🌞', Color(0xFFF9A825)),
+  IqSticker('مساء الخير', '🌆', Color(0xFFEF6C00)),
+  IqSticker('مساء النور', '🌇', Color(0xFF6A1B9A)),
+  IqSticker('الله يعافيك', '💚', Color(0xFF2E7D32)),
+  IqSticker('ما قصرت وياي', '🙏', Color(0xFF37474F)),
+  IqSticker('عيوني', '😍', Color(0xFFD81B60)),
+  IqSticker('روحي', '💖', Color(0xFFC2185B)),
+  IqSticker('يا روحي', '💕', Color(0xFFAD1457)),
+  IqSticker('اني اخوك', '🤝', Color(0xFF283593)),
+  IqSticker('ابشر', '🙋', Color(0xFF00695C)),
+  IqSticker('تأمر امر', '🎖️', Color(0xFFB8860B)),
+  IqSticker('على راسي', '🙇', Color(0xFF4E342E)),
+  IqSticker('تكرم عينك', '👏', Color(0xFF2E7D32)),
+  IqSticker('جان زين', '😮', Color(0xFFE65100)),
+  IqSticker('شنو هالحلو', '😍', Color(0xFFE91E63)),
+  IqSticker('هسه اجي', '⏰', Color(0xFF1565C0)),
+  IqSticker('دقيقة وراجع', '⏱️', Color(0xFF6A1B9A)),
+  IqSticker('خلصت', '🏁', Color(0xFF37474F)),
+  IqSticker('ماشي الحال', '👌', Color(0xFF00897B)),
+  IqSticker('عاش البطل', '🏅', Color(0xFFB8860B)),
+  IqSticker('يا الله', '🙏', Color(0xFF1B3A8F)),
+  IqSticker('استغفر الله', '🤲', Color(0xFF004D40)),
+  IqSticker('سبحان الله', '✨', Color(0xFF0277BD)),
+  IqSticker('الحمد لله', '🌙', Color(0xFF1A237E)),
+  IqSticker('بالتوفيق', '🍀', Color(0xFF2E7D32)),
+  IqSticker('ربي يوفقك', '🤲', Color(0xFF00695C)),
+  IqSticker('الف مبروك', '🎉', Color(0xFF8E24AA)),
+  IqSticker('مبروك النجاح', '🎓', Color(0xFF1565C0)),
+  IqSticker('مبروك الخطوبة', '💍', Color(0xFFC2185B)),
+  IqSticker('مبروك المولود', '👶', Color(0xFF0097A7)),
+  IqSticker('الله يرحمه', '🕊️', Color(0xFF455A64)),
+  IqSticker('عظم الله اجركم', '🖤', Color(0xFF263238)),
+  IqSticker('شفاك الله', '💐', Color(0xFF2E7D32)),
+  IqSticker('سلامات', '🌹', Color(0xFFD81B60)),
+  IqSticker('الحمد لله على السلامة', '🏠', Color(0xFF00796B)),
+  IqSticker('نورت', '💡', Color(0xFFF9A825)),
+  IqSticker('بيتنا بيتك', '🏠', Color(0xFF6D4C41)),
+  IqSticker('اهلا بالغالي', '🌟', Color(0xFFB8860B)),
+  IqSticker('حللت اهلا', '🤗', Color(0xFFEF6C00)),
+  IqSticker('وينك غايب', '🔍', Color(0xFF283593)),
+  IqSticker('تعبان', '😴', Color(0xFF546E7A)),
+  IqSticker('نعسان', '🥱', Color(0xFF5E35B1)),
+  IqSticker('جوعان', '🍔', Color(0xFFD84315)),
+  IqSticker('زهكان', '😒', Color(0xFF607D8B)),
+  IqSticker('خوش اكلة', '😋', Color(0xFFE65100)),
+  IqSticker('عفية عليك', '💪', Color(0xFF6A1B9A)),
+  IqSticker('لا والله', '😳', Color(0xFFC62828)),
+  IqSticker('صدك؟', '🤔', Color(0xFF1565C0)),
+  IqSticker('دوختني', '😵', Color(0xFF7B1FA2)),
+  IqSticker('حظ سعيد', '🍀', Color(0xFF2E7D32)),
+  IqSticker('ليلة سعيدة', '🌌', Color(0xFF1A237E)),
+  IqSticker('احلام سعيدة', '💤', Color(0xFF3949AB)),
+  IqSticker('نوم العوافي', '😴', Color(0xFF37474F)),
+  IqSticker('يوم جميل', '🌤️', Color(0xFF0288D1)),
+  IqSticker('جمعة مباركة', '🕌', Color(0xFF00695C)),
+  IqSticker('عيد سعيد', '🎊', Color(0xFFEF6C00)),
+  IqSticker('شناشيل بغداد', '🏠', Color(0xFF8D6E63)),
+  IqSticker('الموصل', '🏛️', Color(0xFF4E342E)),
+  IqSticker('اربيل', '🏰', Color(0xFFB8860B)),
+  IqSticker('النجف', '🕌', Color(0xFF004D40)),
+  IqSticker('السليمانية', '⛰️', Color(0xFF2E7D32)),
+  IqSticker('كركوك', '🌅', Color(0xFFE65100)),
+  IqSticker('ميسان', '🛶', Color(0xFF00838F)),
+  IqSticker('الناصرية', '🏺', Color(0xFF8D6E63)),
+  IqSticker('دهوك', '🏔️', Color(0xFF37474F)),
+  IqSticker('دولمة', '🥬', Color(0xFF2E7D32)),
+  IqSticker('تشريب', '🍲', Color(0xFFBF360C)),
+  IqSticker('برياني', '🍛', Color(0xFFE65100)),
+  IqSticker('كليچة', '🍪', Color(0xFF8D6E63)),
+  IqSticker('قيمر وعسل', '🍯', Color(0xFFB8860B)),
+  IqSticker('فلافل وعمبة', '🥙', Color(0xFFEF6C00)),
+  IqSticker('هدف!', '⚽', Color(0xFF2E7D32)),
+  IqSticker('فوز عراقي', '🏆', Color(0xFFB8860B)),
+  IqSticker('يلا نلعب', '🎮', Color(0xFF6A1B9A)),
+  IqSticker('تحداك', '🎲', Color(0xFF1565C0)),
+  IqSticker('انت الاحسن', '🥇', Color(0xFFB8860B)),
 ];
 
 IqSticker? findSticker(String text) {
@@ -5571,7 +5688,7 @@ class GamesTab extends StatelessWidget {
         _card(context, '🎮', 'العب مع صديق', 'تحدَّ صديقك أونلاين',
             const [Color(0xFFE0A020), Color(0xFF7A3E00)],
             const ChallengePickerScreen()),
-        _card(context, '🧠', 'بنك المعلومات', '200 سؤال بفئات متنوعة',
+        _card(context, '🧠', 'بنك المعلومات', '1000 سؤال بفئات متنوعة',
             const [Color(0xFF6A3FD0), Color(0xFF2A1A7A)], const TriviaScreen()),
         _card(context, '❌', 'X - O', 'تحدَّ الحاسوب',
             const [Color(0xFF1B6BD6), Color(0xFF0A2A78)], const TicTacToeScreen()),
@@ -5579,6 +5696,12 @@ class GamesTab extends StatelessWidget {
             const [Color(0xFF00A38C), Color(0xFF05566B)], const WaterSortScreen()),
         _card(context, '💍', 'محيبس', 'خمّن واخفِ الخاتم',
             const [Color(0xFFC0392B), Color(0xFF5A0F1A)], const MehibesScreen()),
+        _card(context, '🎲', 'الدومينو', 'ضد الجوال او صديق',
+            const [Color(0xFF2E8B57), Color(0xFF0B3D2A)], const DominoScreen()),
+        _card(context, '🃏', 'البطاقات المتشابهة', 'اختبر ذاكرتك',
+            const [Color(0xFFD9822B), Color(0xFF6B2E0A)], const MemoryScreen()),
+        _card(context, '🎯', 'قاذفة الكرات', 'فجّر الكرات الملونة',
+            const [Color(0xFFD63384), Color(0xFF5A1038)], const BubbleShooterScreen()),
       ],
     );
   }
@@ -5828,6 +5951,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
     _timer?.cancel();
     final q = _round[_i];
     final ok = idx >= 0 && q.options[idx] == q.correct;
+    Sfx.play(ok ? SfxKind.good : SfxKind.bad);
     setState(() {
       _picked = idx;
       if (ok) {
@@ -6625,6 +6749,7 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
 
   void _tap(int i) {
     if (_locked || _b[i] != '') return;
+    Sfx.play(SfxKind.tap);
     setState(() {
       _b[i] = 'X';
       _finish();
@@ -7765,8 +7890,9 @@ class _MehibesScreenState extends State<MehibesScreen>
 final Random _mpRng = Random();
 const int kInviteSeconds = 120;
 
-String gameTitleOf(String type) =>
-    type == 'trivia' ? 'بنك المعلومات' : 'X - O';
+String gameTitleOf(String type) => type == 'trivia'
+    ? 'بنك المعلومات'
+    : (type == 'domino' ? 'الدومينو' : 'X - O');
 
 class Challenges {
   static Future<Map?> create({
@@ -7855,6 +7981,14 @@ Widget buildChallengeGame(
       oppName: oppName,
     );
   }
+  if ('${c['game_type']}' == 'domino') {
+    return DominoScreen(
+      challenge: c,
+      iAmChallenger: iAmChallenger,
+      oppNumber: oppNumber,
+      oppName: oppName,
+    );
+  }
   return XoVsScreen(
     challenge: c,
     iAmChallenger: iAmChallenger,
@@ -7932,6 +8066,7 @@ Future<String?> pickGameSheet(BuildContext context) {
           const SizedBox(height: 8),
           tile(c, '❌', 'X - O', 'دور بدور، الاسرع تفكيرا يفوز', 'tictactoe'),
           tile(c, '🧠', 'بنك المعلومات', '10 اسئلة لكلاكما، والاعلى نقاطا يفوز', 'trivia'),
+          tile(c, '🎲', 'الدومينو', 'دور بدور، اول من يخلص قطعه يفوز', 'domino'),
           const SizedBox(height: 12),
         ],
       ),
@@ -7960,6 +8095,8 @@ Future<void> startChallengeFlow(
         return;
       }
       data = {'questions': qs};
+    } else if (type == 'domino') {
+      data = DominoLogic.deal(LocalStore.personalNumber, number);
     }
     final ch = await Challenges.create(to: number, type: type, data: data);
     if (ch == null) {
@@ -8318,6 +8455,7 @@ class _XoVsScreenState extends State<XoVsScreen> {
     final old = List<String>.from(_board);
     final nb = List<String>.from(_board);
     nb[i] = _myMark;
+    Sfx.play(SfxKind.tap);
     final line = _xoWinLine(nb);
     final full = !nb.contains('');
     final body = <String, dynamic>{
