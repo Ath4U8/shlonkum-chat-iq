@@ -17,16 +17,22 @@ jobs:
           flutter-version: '3.35.7'
           channel: 'stable'
 
-      - name: Check main.dart is complete
+      - name: Pick the new main.dart
         run: |
-          n=$(wc -l < lib/main.dart)
-          echo "main.dart lines: $n"
+          mkdir -p /tmp/backup
+          found=""
+          for f in lib/*.dart; do
+            if grep -q "iq_enter" "$f" && grep -q "iq_renew" "$f"; then found="$f"; fi
+          done
+          echo "picked: $found"
+          test -n "$found" || { echo "ERROR: new main.dart not found in lib"; exit 1; }
+          n=$(wc -l < "$found")
+          echo "lines: $n"
           test "$n" -gt 8000
+          cp "$found" /tmp/backup/main.dart
 
       - name: Backup root files
         run: |
-          mkdir -p /tmp/backup
-          cp lib/main.dart /tmp/backup/main.dart
           cp pubspec.yaml google-services.json /tmp/backup/
           cp icon.png iraq_map.png ishtar_gate.jfif /tmp/backup/
 
