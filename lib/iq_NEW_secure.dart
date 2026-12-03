@@ -1616,7 +1616,7 @@ Widget stickerCard(IqSticker s) {
                     maxLines: 2,
                     textAlign: TextAlign.center,
                     overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.reemKufi(
+                    style: GoogleFonts.elMessiri(
                       color: Colors.white,
                       fontSize: 15,
                       fontWeight: FontWeight.bold,
@@ -1815,6 +1815,103 @@ class CreatorWatermark extends StatelessWidget {
   }
 }
 
+// عنوان التطبيق الفاخر: خط ثلث/رقعة بتدرج ذهبي مع حد داكن وشارة IQ
+class LuxuryTitle extends StatelessWidget {
+  final double size;
+  const LuxuryTitle({super.key, this.size = 48});
+
+  @override
+  Widget build(BuildContext context) {
+    final base = GoogleFonts.arefRuqaa(
+      fontSize: size,
+      fontWeight: FontWeight.bold,
+      height: 1.25,
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Stack(
+          alignment: Alignment.center,
+          children: [
+            Text(
+              'شلونكم چات',
+              style: base.copyWith(
+                foreground: Paint()
+                  ..style = PaintingStyle.stroke
+                  ..strokeWidth = size * 0.07
+                  ..strokeJoin = StrokeJoin.round
+                  ..color = const Color(0xFF3B2600),
+              ),
+            ),
+            ShaderMask(
+              blendMode: BlendMode.srcIn,
+              shaderCallback: (r) => const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color(0xFFFFF6D6),
+                  Color(0xFFF3D98B),
+                  Color(0xFFD9A62E),
+                  Color(0xFFF3D98B),
+                ],
+                stops: [0.0, 0.4, 0.75, 1.0],
+              ).createShader(r),
+              child: Text(
+                'شلونكم چات',
+                style: base.copyWith(color: Colors.white),
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: size * 0.04),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: size * 0.9,
+              height: 1.4,
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [Color(0x00F3D98B), Color(0xFFF3D98B)],
+                ),
+              ),
+            ),
+            Container(
+              margin: EdgeInsets.symmetric(horizontal: size * 0.2),
+              padding: EdgeInsets.symmetric(
+                horizontal: size * 0.28,
+                vertical: size * 0.03,
+              ),
+              decoration: BoxDecoration(
+                border: Border.all(color: const Color(0xFFF3D98B), width: 1.3),
+                borderRadius: BorderRadius.circular(size * 0.3),
+              ),
+              child: Text(
+                'IQ',
+                style: GoogleFonts.cinzel(
+                  fontSize: size * 0.4,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: size * 0.12,
+                  color: const Color(0xFFF3D98B),
+                ),
+              ),
+            ),
+            Container(
+              width: size * 0.9,
+              height: 1.4,
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [Color(0xFFF3D98B), Color(0x00F3D98B)],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 class ShlonkumApp extends StatelessWidget {
   const ShlonkumApp({super.key});
 
@@ -1827,7 +1924,7 @@ class ShlonkumApp extends StatelessWidget {
         primaryColor: kRoyal,
         colorScheme: ColorScheme.fromSeed(seedColor: kRoyal),
         scaffoldBackgroundColor: kBeige,
-        textTheme: GoogleFonts.tajawalTextTheme(),
+        textTheme: GoogleFonts.almaraiTextTheme(),
         pageTransitionsTheme: const PageTransitionsTheme(
           builders: {
             TargetPlatform.android: IqPageTransitions(),
@@ -1835,8 +1932,8 @@ class ShlonkumApp extends StatelessWidget {
           },
         ),
         appBarTheme: AppBarTheme(
-          titleTextStyle: GoogleFonts.reemKufi(
-            fontSize: 22,
+          titleTextStyle: GoogleFonts.elMessiri(
+            fontSize: 23,
             fontWeight: FontWeight.bold,
             color: Colors.white,
           ),
@@ -1848,7 +1945,7 @@ class ShlonkumApp extends StatelessWidget {
             borderRadius: BorderRadius.circular(14),
             side: BorderSide(color: kGold.withOpacity(0.6)),
           ),
-          contentTextStyle: GoogleFonts.tajawal(color: Colors.white, fontSize: 14),
+          contentTextStyle: GoogleFonts.almarai(color: Colors.white, fontSize: 14),
         ),
         useMaterial3: true,
       ),
@@ -2006,30 +2103,7 @@ class _SplashGateState extends State<SplashGate>
                       ],
                     ),
                     const SizedBox(height: 14),
-                    ShaderMask(
-                      blendMode: BlendMode.srcIn,
-                      shaderCallback: (r) => const LinearGradient(
-                        colors: [Colors.white, kGoldLight, Colors.white],
-                      ).createShader(r),
-                      child: Text(
-                        'شلونكم چات',
-                        style: GoogleFonts.reemKufi(
-                          fontSize: 42,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    const Text(
-                      'IQ',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
-                        color: kGoldLight,
-                        letterSpacing: 10,
-                      ),
-                    ),
+                    const LuxuryTitle(size: 54),
                     const SizedBox(height: 18),
                     const SizedBox(width: 130, child: OrnamentDivider()),
                     const SizedBox(height: 10),
@@ -2210,14 +2284,7 @@ class _Screen1RegisterState extends State<Screen1Register> {
                               ),
                             ),
                             const SizedBox(height: 14),
-                            const Text(
-                              'شلونكم چات - IQ',
-                              style: TextStyle(
-                                fontSize: 32,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                              ),
-                            ),
+                            const LuxuryTitle(size: 44),
                             const SizedBox(height: 2),
                             const Text(
                               'تطبيق تواصل اجتماعي عراقي',

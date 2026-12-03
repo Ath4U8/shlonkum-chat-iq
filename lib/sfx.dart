@@ -20,19 +20,21 @@ enum SfxKind {
   round,
 }
 
-// طبقة صوتية واحدة: نغمة أو ضجيج، مع انزلاق تردد وبداية زمنية
+// طبقة صوتية واحدة: نغمة أو ضجيج مفلتر، مع انزلاق تردد وبداية زمنية
 class _Lyr {
-  final double at; // بداية الطبقة بالثواني
-  final double dur; // مدتها
-  final double f0; // التردد في البداية (0 = ضجيج فقط)
-  final double f1; // التردد في النهاية
+  final double at;
+  final double dur;
+  final double f0; // 0 = ضجيج فقط
+  final double f1;
   final double vol;
-  final double noise; // 0 نغمة صافية .. 1 ضجيج فقط
-  final double bright; // سطوع الضجيج (0.1 غامق .. 0.9 حاد)
-  final double vib; // عمق الاهتزاز
+  final double noise; // 0 نغمة .. 1 ضجيج
+  final double hi; // مرشح تمرير منخفض للضجيج (0.05 غامق .. 0.8 حاد)
+  final double lo; // يقص الترددات الواطئة (0 = بدون)
+  final double am; // تموّج الصوت (للجمهور والماء)
+  final double vib;
   final double attack;
   final double decay;
-  final int wave; // 0 جيبية، 1 مثلثية، 2 مربعة
+  final int wave; // 0 جيبية، 1 مثلثية
   _Lyr(
     this.at,
     this.dur,
@@ -40,9 +42,11 @@ class _Lyr {
     double? f1,
     this.vol = 0.5,
     this.noise = 0,
-    this.bright = 0.35,
+    this.hi = 0.3,
+    this.lo = 0,
+    this.am = 0,
     this.vib = 0,
-    this.attack = 0.004,
+    this.attack = 0.006,
     this.decay = 6,
     this.wave = 0,
   }) : f1 = f1 ?? f0;
@@ -50,12 +54,11 @@ class _Lyr {
 
 class Sfx {
   static bool enabled = true;
-  static final List<AudioPlayer> _pool = [];
-  static AudioPlayer? _long;
-  static int _next = 0;
+  static final Map<SfxKind, AudioPlayer> _players = {};
+  static final Map<SfxKind, String> _files = {};
   static final Map<SfxKind, Uint8List> _cache = {};
   static final Random _r = Random(7);
-  static const int _rate = 22050;
+  static const int _rate = 44100;
 
   static Future<void> load() async {
     try {
@@ -72,13 +75,13 @@ class Sfx {
     } catch (_) {}
   }
 
-  // يخلط الطبقات كلها في ملف WAV واحد
+  // يخلط الطبقات في WAV واحد بعلو ثابت (بدون تضخيم تلقائي)
   static Uint8List _mix(List<_Lyr> layers) {
     var total = 0.0;
     for (final l in layers) {
       if (l.at + l.dur > total) total = l.at + l.dur;
     }
-    total += 0.05;
+    total += 0.04;
     final count = (_rate * total).toInt();
     final buf = List<double>.filled(count, 0.0);
 
@@ -87,40 +90,43 @@ class Sfx {
       final s0 = (_rate * l.at).toInt();
       if (n <= 0) continue;
       var phase = 0.0;
-      var lp = 0.0;
+      var lpHi = 0.0;
+      var lpLo = 0.0;
+      final ph1 = _r.nextDouble() * 6.28;
+      final ph2 = _r.nextDouble() * 6.28;
       for (var i = 0; i < n; i++) {
         final idx = s0 + i;
         if (idx >= count) break;
         final t = i / _rate;
         final p = i / n;
-        var f = l.f0 + (l.f1 - l.f0) * p;
-        if (l.vib > 0) f *= 1 + l.vib * sin(2 * pi * 6 * t);
-        phase += 2 * pi * f / _rate;
-        double v;
-        if (l.wave == 1) {
-          v = (2 / pi) * asin(sin(phase));
-        } else if (l.wave == 2) {
-          v = sin(phase) >= 0 ? 0.6 : -0.6;
-        } else {
-          v = sin(phase);
+        var v = 0.0;
+        if (l.f0 > 0) {
+          var f = l.f0 + (l.f1 - l.f0) * p;
+          if (l.vib > 0) f *= 1 + l.vib * sin(2 * pi * 5.5 * t);
+          phase += 2 * pi * f / _rate;
+          v = l.wave == 1 ? (2 / pi) * asin(sin(phase)) : sin(phase);
         }
         if (l.noise > 0) {
           final nz = _r.nextDouble() * 2 - 1;
-          lp += l.bright * (nz - lp);
-          v = v * (1 - l.noise) + lp * 2.2 * l.noise;
+          lpHi += l.hi * (nz - lpHi);
+          var x = lpHi;
+          if (l.lo > 0) {
+            lpLo += l.lo * (nz - lpLo);
+            x = lpHi - lpLo;
+          }
+          v = v * (1 - l.noise) + x * 2.6 * l.noise;
         }
-        final att = t < l.attack ? t / l.attack : 1.0;
-        final env = att * exp(-l.decay * p);
+        var env = exp(-l.decay * p);
+        env *= t < l.attack ? t / l.attack : 1.0;
+        if (l.am > 0) {
+          env *= 1 -
+              l.am +
+              l.am * (0.5 + 0.25 * sin(2 * pi * 7 * t + ph1) +
+                  0.25 * sin(2 * pi * 11.3 * t + ph2));
+        }
         buf[idx] += v * env * l.vol;
       }
     }
-
-    var peak = 0.0;
-    for (final v in buf) {
-      final a = v.abs();
-      if (a > peak) peak = a;
-    }
-    final scale = peak > 0.92 ? 0.92 / peak : 1.0;
 
     final b = ByteData(44 + count * 2);
     void tag(int o, String s) {
@@ -142,60 +148,54 @@ class Sfx {
     b.setUint16(34, 16, Endian.little);
     tag(36, 'data');
     b.setUint32(40, count * 2, Endian.little);
+    final fadeIn = (_rate * 0.003).toInt();
+    final fadeOut = (_rate * 0.02).toInt();
     for (var i = 0; i < count; i++) {
-      final s = (buf[i] * scale * 32767).toInt();
+      var x = buf[i];
+      // محدد ناعم يمنع التشويه
+      x = x / (1 + x.abs() * 0.6);
+      if (i < fadeIn) x *= i / fadeIn;
+      if (i > count - fadeOut) x *= (count - i) / fadeOut;
+      final s = (x * 30000).clamp(-32767.0, 32767.0).toInt();
       b.setInt16(44 + i * 2, s, Endian.little);
     }
     return b.buffer.asUint8List();
   }
 
-  // نغمة جرس: أساسي + توافقي أعلى
+  // نغمة ناعمة كالجرس الخشبي: أساسي + توافقي خفيف
   static List<_Lyr> _bell(double at, double f, double dur, double vol) => [
-        _Lyr(at, dur, f, vol: vol, decay: 5),
-        _Lyr(at, dur * 0.7, f * 2.0, vol: vol * 0.35, decay: 7),
+        _Lyr(at, dur, f, vol: vol, decay: 4.5, attack: 0.008),
+        _Lyr(at, dur * 0.6, f * 2.0, vol: vol * 0.25, decay: 7),
       ];
 
-  // تصفيق جمهور: مئات الضربات القصيرة بكثافة تتصاعد ثم تخفت
+  // تصفيق جمهور: طبقة ضجيج دافئة متموجة + نقرات متفرقة فوقها
   static List<_Lyr> _applause(double at, double len, int claps, int seed) {
     final r = Random(seed);
-    final out = <_Lyr>[];
+    final out = <_Lyr>[
+      // الجمهور (هدير يرتفع ثم يخفت)
+      _Lyr(at, len, 0,
+          noise: 1, hi: 0.28, lo: 0.045, am: 0.55, vol: 0.5,
+          attack: 0.35, decay: 2.3),
+      _Lyr(at + 0.1, len - 0.1, 0,
+          noise: 1, hi: 0.45, lo: 0.12, am: 0.6, vol: 0.3,
+          attack: 0.5, decay: 2.6),
+    ];
     for (var k = 0; k < claps; k++) {
+      // الأغلب في أول الثلثين
       final u = r.nextDouble();
-      // كثافة أعلى في الوسط
-      final pos = (u * u * (3 - 2 * u)) * 0.5 + u * 0.5;
+      final pos = u * u * 0.85 + u * 0.1;
+      final loud = 1.0 - pos;
       out.add(_Lyr(
-        at + pos * len,
-        0.02 + r.nextDouble() * 0.03,
+        at + 0.05 + pos * len * 0.85,
+        0.035,
         0,
         noise: 1,
-        bright: 0.55 + r.nextDouble() * 0.35,
-        vol: 0.22 + r.nextDouble() * 0.3,
-        attack: 0.001,
-        decay: 5,
+        hi: 0.35 + r.nextDouble() * 0.2,
+        lo: 0.1,
+        vol: (0.10 + r.nextDouble() * 0.2) * (0.4 + loud),
+        attack: 0.0008,
+        decay: 7,
       ));
-    }
-    return out;
-  }
-
-  // هتاف جمهور: عدة أصوات "آآآه" مرتفعة تتصاعد قليلاً
-  static List<_Lyr> _cheer(double at, double len, int seed) {
-    final r = Random(seed);
-    final out = <_Lyr>[];
-    for (var k = 0; k < 7; k++) {
-      final base = 330 + r.nextDouble() * 260;
-      final st = at + r.nextDouble() * 0.25;
-      out.add(_Lyr(st, len, base,
-          f1: base * 1.18,
-          wave: 1,
-          vib: 0.025,
-          vol: 0.1,
-          noise: 0.18,
-          bright: 0.2,
-          attack: 0.12,
-          decay: 2.4));
-      // صدى الحنجرة
-      out.add(_Lyr(st, len, base * 2.1,
-          f1: base * 2.4, vib: 0.03, vol: 0.04, attack: 0.15, decay: 2.8));
     }
     return out;
   }
@@ -204,138 +204,123 @@ class Sfx {
     switch (k) {
       case SfxKind.click:
         return [
-          _Lyr(0, 0.04, 1500, vol: 0.3, decay: 8),
-          _Lyr(0, 0.02, 0, noise: 1, bright: 0.8, vol: 0.15, decay: 8),
+          _Lyr(0, 0.03, 1800, vol: 0.2, decay: 8),
         ];
       case SfxKind.tap:
         return [
-          _Lyr(0, 0.08, 720, f1: 540, vol: 0.45, decay: 6),
-          _Lyr(0, 0.03, 0, noise: 1, bright: 0.7, vol: 0.12, decay: 8),
+          _Lyr(0, 0.07, 640, f1: 520, vol: 0.4, decay: 6),
         ];
       case SfxKind.tile:
         // طقطقة خشبية
         return [
-          _Lyr(0, 0.07, 170, f1: 120, vol: 0.75, decay: 7),
-          _Lyr(0, 0.035, 0, noise: 1, bright: 0.45, vol: 0.5, decay: 7),
-          _Lyr(0.045, 0.05, 130, vol: 0.4, decay: 7),
+          _Lyr(0, 0.06, 190, f1: 130, vol: 0.7, decay: 7),
+          _Lyr(0, 0.025, 0, noise: 1, hi: 0.3, lo: 0.08, vol: 0.4, decay: 8),
         ];
       case SfxKind.flip:
-        // قلب بطاقة
         return [
-          _Lyr(0, 0.07, 0, noise: 1, bright: 0.65, vol: 0.4, attack: 0.01, decay: 4),
-          _Lyr(0.03, 0.06, 500, f1: 900, vol: 0.18, decay: 6),
+          _Lyr(0, 0.07, 0,
+              noise: 1, hi: 0.4, lo: 0.1, vol: 0.3, attack: 0.012, decay: 4),
         ];
       case SfxKind.good:
-        return [..._bell(0, 784, 0.16, 0.45), ..._bell(0.1, 1175, 0.3, 0.5)];
+        return [..._bell(0, 698, 0.18, 0.35), ..._bell(0.11, 1047, 0.32, 0.4)];
       case SfxKind.bad:
-        // طنين خطأ
+        // نغمتان واطئتان ناعمتان نازلتان
         return [
-          _Lyr(0, 0.28, 170, f1: 110, wave: 2, vol: 0.32, decay: 3),
-          _Lyr(0, 0.28, 225, f1: 150, wave: 2, vol: 0.2, decay: 3),
+          _Lyr(0, 0.16, 262, wave: 1, vol: 0.35, decay: 4),
+          _Lyr(0.13, 0.26, 196, wave: 1, vol: 0.38, decay: 4),
         ];
       case SfxKind.pop:
         return [
-          _Lyr(0, 0.08, 950, f1: 320, vol: 0.5, decay: 6),
-          _Lyr(0, 0.03, 0, noise: 1, bright: 0.5, vol: 0.2, decay: 7),
+          _Lyr(0, 0.07, 800, f1: 380, vol: 0.4, decay: 6),
         ];
       case SfxKind.send:
-        // صوت إرسال الرسالة: وشوشة صاعدة ثم نقرة
+        // نقرة خفيفة ولطيفة
         return [
-          _Lyr(0, 0.11, 0, noise: 1, bright: 0.5, vol: 0.2, attack: 0.02, decay: 3),
-          _Lyr(0, 0.11, 520, f1: 1500, vol: 0.38, decay: 3.5),
-          _Lyr(0.1, 0.07, 2100, vol: 0.28, decay: 6),
-          _Lyr(0.1, 0.04, 0, noise: 1, bright: 0.8, vol: 0.12, decay: 7),
+          _Lyr(0, 0.045, 1150, f1: 900, vol: 0.28, decay: 7, attack: 0.002),
+          _Lyr(0, 0.02, 0,
+              noise: 1, hi: 0.3, lo: 0.1, vol: 0.12, attack: 0.001, decay: 8),
         ];
       case SfxKind.pour:
-        // صب ماء: خرير + فقاعات
+        // خرير ماء: ضجيج مفلتر متموج + فقاعات
         final r = Random(21);
         final out = <_Lyr>[
-          _Lyr(0, 0.42, 0, noise: 1, bright: 0.22, vol: 0.4, attack: 0.04, decay: 2.2),
+          _Lyr(0, 0.45, 0,
+              noise: 1, hi: 0.22, lo: 0.04, am: 0.5, vol: 0.45,
+              attack: 0.05, decay: 2.0),
         ];
-        for (var i = 0; i < 8; i++) {
-          final f = 320 + r.nextDouble() * 380;
-          out.add(_Lyr(0.02 + i * 0.045 + r.nextDouble() * 0.02,
-              0.05 + r.nextDouble() * 0.03, f,
-              f1: f * 1.9, vol: 0.28, decay: 4));
+        for (var i = 0; i < 9; i++) {
+          final f = 380 + r.nextDouble() * 420;
+          out.add(_Lyr(0.03 + i * 0.04 + r.nextDouble() * 0.02,
+              0.06, f, f1: f * 1.7, vol: 0.2, decay: 5));
         }
         return out;
       case SfxKind.full:
-        // اكتمال أنبوب: رنين بلوري
         return [
-          ..._bell(0, 1319, 0.2, 0.35),
-          ..._bell(0.07, 1568, 0.2, 0.35),
-          ..._bell(0.14, 2093, 0.4, 0.4),
+          ..._bell(0, 1047, 0.2, 0.3),
+          ..._bell(0.08, 1319, 0.2, 0.3),
+          ..._bell(0.16, 1568, 0.45, 0.35),
         ];
       case SfxKind.select:
         return [
-          _Lyr(0, 0.06, 680, f1: 880, vol: 0.35, decay: 6),
+          _Lyr(0, 0.05, 760, f1: 900, vol: 0.3, decay: 6),
         ];
       case SfxKind.undo:
         return [
-          _Lyr(0, 0.12, 700, f1: 380, vol: 0.38, decay: 4),
+          _Lyr(0, 0.1, 620, f1: 420, vol: 0.3, decay: 4),
         ];
       case SfxKind.round:
-        return [..._bell(0, 659, 0.18, 0.4), ..._bell(0.14, 523, 0.3, 0.4)];
+        return [..._bell(0, 659, 0.18, 0.35), ..._bell(0.14, 523, 0.3, 0.35)];
       case SfxKind.draw:
         return [
-          ..._bell(0, 523, 0.22, 0.4),
-          ..._bell(0.2, 523, 0.4, 0.4),
+          ..._bell(0, 523, 0.22, 0.35),
+          ..._bell(0.2, 523, 0.4, 0.35),
         ];
       case SfxKind.lose:
-        // "ووو" حزينة نازلة + تنهيدة جمهور
+        // نغمات ناعمة نازلة بدون أصوات مضحكة
         return [
-          _Lyr(0, 0.3, 392, wave: 1, vib: 0.01, vol: 0.4, decay: 3),
-          _Lyr(0.28, 0.3, 349, wave: 1, vib: 0.01, vol: 0.4, decay: 3),
-          _Lyr(0.56, 0.3, 311, wave: 1, vib: 0.01, vol: 0.4, decay: 3),
-          _Lyr(0.84, 0.8, 262, f1: 196, wave: 1, vib: 0.03, vol: 0.45, decay: 2.5),
-          ..._cheer(0.15, 1.2, 5).map((l) => _Lyr(
-                l.at,
-                l.dur,
-                l.f0 * 0.7,
-                f1: l.f0 * 0.5,
-                wave: 1,
-                vib: 0.03,
-                vol: l.vol * 0.7,
-                noise: l.noise,
-                bright: 0.15,
-                attack: 0.15,
-                decay: 2.4,
-              )),
+          _Lyr(0, 0.3, 392, wave: 1, vol: 0.35, decay: 3),
+          _Lyr(0.26, 0.3, 349, wave: 1, vol: 0.35, decay: 3),
+          _Lyr(0.52, 0.7, 294, f1: 262, wave: 1, vol: 0.4, decay: 2.5),
         ];
       case SfxKind.win:
-        // فانفير + تصفيق + هتاف
+        // فانفير قصير + تصفيق جمهور
         return [
-          ..._bell(0, 523, 0.16, 0.45),
-          ..._bell(0.13, 659, 0.16, 0.45),
-          ..._bell(0.26, 784, 0.16, 0.45),
-          ..._bell(0.39, 1047, 0.6, 0.55),
-          ..._applause(0.3, 2.2, 150, 11),
-          ..._cheer(0.35, 1.5, 3),
+          ..._bell(0, 523, 0.16, 0.38),
+          ..._bell(0.13, 659, 0.16, 0.38),
+          ..._bell(0.26, 784, 0.16, 0.38),
+          ..._bell(0.39, 1047, 0.55, 0.45),
+          ..._applause(0.3, 2.3, 110, 11),
         ];
     }
   }
 
-  static bool _isLong(SfxKind k) =>
-      k == SfxKind.win || k == SfxKind.lose || k == SfxKind.draw;
+  // يكتب الملف مرة واحدة ثم يعيد تشغيله من الذاكرة المؤقتة
+  static Future<String?> _file(SfxKind k) async {
+    final have = _files[k];
+    if (have != null) return have;
+    try {
+      final data = _cache.putIfAbsent(k, () => _mix(_layers(k)));
+      final f = File('${Directory.systemTemp.path}/sfx2_${k.name}.wav');
+      await f.writeAsBytes(data, flush: true);
+      _files[k] = f.path;
+      return f.path;
+    } catch (_) {
+      return null;
+    }
+  }
 
   static Future<void> play(SfxKind k) async {
     if (!enabled) return;
     try {
-      // الوضع العادي (وليس lowLatency): هو الذي يدعم BytesSource على اندرويد
-      final data = _cache.putIfAbsent(k, () => _mix(_layers(k)));
-      if (_isLong(k)) {
-        _long ??= AudioPlayer();
-        await _long!.stop();
-        await _long!.play(BytesSource(data), volume: 1.0);
-        return;
+      final p = _players.putIfAbsent(k, () => AudioPlayer());
+      final path = await _file(k);
+      if (path != null) {
+        await p.stop();
+        await p.play(DeviceFileSource(path), volume: 1.0);
+      } else {
+        final data = _cache.putIfAbsent(k, () => _mix(_layers(k)));
+        await p.play(BytesSource(data), volume: 1.0);
       }
-      if (_pool.isEmpty) {
-        for (var i = 0; i < 5; i++) {
-          _pool.add(AudioPlayer());
-        }
-      }
-      final p = _pool[_next++ % _pool.length];
-      await p.play(BytesSource(data), volume: 0.9);
     } catch (_) {}
   }
 }
