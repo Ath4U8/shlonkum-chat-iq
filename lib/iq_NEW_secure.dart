@@ -850,7 +850,7 @@ class ApiClient {
         } else {
           req = http.patch(uri, headers: _headers, body: jsonEncode(body));
         }
-        final res = await req.timeout(const Duration(seconds: 10));
+        final res = await req.timeout(const Duration(seconds: 4));
         _preferred = i;
         final d = res.headers['date'];
         if (d != null) {
@@ -1118,7 +1118,6 @@ class Presence with WidgetsBindingObserver {
 
 // صوت واهتزاز عند وصول رسالة (والتطبيق مفتوح)
 class Alerts {
-  static final AudioPlayer _player = AudioPlayer();
   static Uint8List? _wav;
 
   // نغمة قصيرة من نوتتين تُولَّد داخل التطبيق بدون ملف صوت
@@ -1167,7 +1166,11 @@ class Alerts {
     }
     try {
       _wav ??= _makeWav();
-      await _player.play(BytesSource(_wav!));
+      // مشغّل جديد في كل مرة: مشغّل واحد ثابت يتعطل بعد تكرار الاستعمال
+      // فيتوقف صوت الاشعار عن العمل بعد فترة، وهذا هو العلاج.
+      final p = AudioPlayer();
+      p.onPlayerComplete.listen((_) => p.dispose());
+      await p.play(BytesSource(_wav!));
     } catch (_) {
       try {
         await SystemSound.play(SystemSoundType.alert);
@@ -2909,15 +2912,15 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     _startTimers();
   }
 
-  // تحديث القائمة كل 15 ثانية، والتحديات كل 4 ثوانٍ داخل تبويب الالعاب وكل 16 ثانية خارجه
+  // تحديث القائمة كل 4 ثوانٍ، والتحديات كل 4 ثوانٍ ايضاً، بلا توقف في الخلفية
+  // (التوقف في الخلفية كان سبب عدم وصول الرسائل الا بفتح التطبيق يدوياً)
   void _startTimers() {
     _timer?.cancel();
     _inviteTimer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (!_inChat && !_busy && !_bg) _load(silent: true);
+    _timer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!_inChat && !_busy) _load(silent: true);
     });
     _inviteTimer = Timer.periodic(const Duration(seconds: 4), (_) {
-      if (_bg) return;
       _inviteTick++;
       if (_tab.index == 2 || _inviteTick % 4 == 0) _checkInvites();
     });
@@ -2928,7 +2931,6 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     if (state == AppLifecycleState.resumed) {
       if (_bg) {
         _bg = false;
-        _startTimers();
         if (!_inChat && !_busy) _load(silent: true);
         _checkInvites();
       }
@@ -2936,8 +2938,6 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       _bg = true;
-      _timer?.cancel();
-      _inviteTimer?.cancel();
     }
   }
 
@@ -4538,21 +4538,17 @@ class _Screen5ChatState extends State<Screen5Chat>
     if (_isGroup) _loadNames();
     WidgetsBinding.instance.addObserver(this);
     _load();
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _load());
+    _timer = Timer.periodic(const Duration(seconds: 3), (_) => _load());
   }
 
-  // توقف الجلب عند خروجك من التطبيق، ويستأنف عند عودتك
+  // لا نوقف الجلب في الخلفية: توقفه كان سبب تاخر وصول الرسائل
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       if (_timer == null || !_timer!.isActive) {
         _load();
-        _timer = Timer.periodic(const Duration(seconds: 5), (_) => _load());
+        _timer = Timer.periodic(const Duration(seconds: 3), (_) => _load());
       }
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.detached) {
-      _timer?.cancel();
     }
   }
 
