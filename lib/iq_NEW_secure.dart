@@ -1170,6 +1170,21 @@ class Alerts {
       // فيتوقف صوت الاشعار عن العمل بعد فترة، وهذا هو العلاج.
       final p = AudioPlayer();
       p.onPlayerComplete.listen((_) => p.dispose());
+      // نشغّل عبر مجرى الاشعارات لا مجرى الوسائط، ليعمل الصوت
+      // حتى لو كان صوت الوسائط صفراً وصوت الاشعارات مرتفعاً
+      await p.setAudioContext(AudioContext(
+        android: AudioContextAndroid(
+          isSpeakerphoneOn: false,
+          stayAwake: false,
+          contentType: AndroidContentType.sonification,
+          usageType: AndroidUsageType.notification,
+          audioFocus: AndroidAudioFocus.none,
+        ),
+        iOS: AudioContextIOS(
+          category: AVAudioSessionCategory.ambient,
+          options: const {AVAudioSessionOptions.mixWithOthers},
+        ),
+      ));
       await p.play(BytesSource(_wav!));
     } catch (_) {
       try {
