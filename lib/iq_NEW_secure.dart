@@ -387,45 +387,24 @@ class GoldCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // تصميم عصري نظيف: بطاقة بيضاء، زوايا مدوّرة، ظل خفيف
     return Container(
       margin: margin,
-      padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        gradient: kGoldGradient,
-        borderRadius: BorderRadius.circular(22),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFF0E9D8), width: 1),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x332146C7),
-            blurRadius: 18,
-            offset: Offset(0, 8),
-          ),
-          BoxShadow(
-            color: Color(0x40E6B143),
-            blurRadius: 8,
-            offset: Offset(0, 3),
+            color: Color(0x14091A55),
+            blurRadius: 14,
+            offset: Offset(0, 4),
           ),
         ],
       ),
-      child: Container(
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Colors.white, Color(0xFFFFFDF7), Color(0xFFFBF1DA)],
-          ),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Stack(
-          fit: StackFit.passthrough,
-          children: [
-            Material(
-              type: MaterialType.transparency,
-              child: Padding(padding: padding, child: child),
-            ),
-            Positioned(top: 6, right: 6, child: _gem()),
-            Positioned(bottom: 6, left: 6, child: _gem()),
-          ],
-        ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Padding(padding: padding, child: child),
       ),
     );
   }
@@ -705,7 +684,7 @@ Widget iqLabel(String t) => Align(
     );
 
 // المدة التي يعتبر بعدها الصديق غير متصل
-const int kOfflineAfterSeconds = 20;
+const int kOfflineAfterSeconds = 30;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -1077,7 +1056,7 @@ class ApiClient {
   }
 }
 
-// هل الصديق متصل الان: متصل فقط اذا آخر ظهور له خلال 20 ثانية
+// هل الصديق متصل الان: متصل فقط اذا آخر ظهور له خلال 30 ثانية
 bool presenceOnline(Map? p) {
   if (p == null) return false;
   if (p['is_online'] != true) return false;
@@ -1087,7 +1066,7 @@ bool presenceOnline(Map? p) {
   return now.difference(ls.toUtc()).inSeconds < kOfflineAfterSeconds;
 }
 
-// يرسل نبضة كل 5 ثوانٍ وانت داخل التطبيق، ويوقفها عند الخروج منه
+// يرسل نبضة كل 10 ثوانٍ وانت داخل التطبيق، ويوقفها عند الخروج منه
 class Presence with WidgetsBindingObserver {
   static final Presence _i = Presence._();
   Presence._();
@@ -1105,7 +1084,7 @@ class Presence with WidgetsBindingObserver {
 
   void _run() {
     _t?.cancel();
-    _t = Timer.periodic(const Duration(seconds: 5), (_) => _beat());
+    _t = Timer.periodic(const Duration(seconds: 10), (_) => _beat());
   }
 
   Future<void> _beat({bool online = true}) async {
@@ -1923,7 +1902,7 @@ class ShlonkumApp extends StatelessWidget {
       theme: ThemeData(
         primaryColor: kRoyal,
         colorScheme: ColorScheme.fromSeed(seedColor: kRoyal),
-        scaffoldBackgroundColor: kBeige,
+        scaffoldBackgroundColor: const Color(0xFFF6F7FB),
         textTheme: GoogleFonts.almaraiTextTheme(),
         pageTransitionsTheme: const PageTransitionsTheme(
           builders: {
@@ -2900,7 +2879,7 @@ class Screen4Contacts extends StatefulWidget {
 }
 
 class _Screen4ContactsState extends State<Screen4Contacts>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   List _contacts = [];
   List _groups = [];
   bool _loading = true;
@@ -2910,6 +2889,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   Timer? _timer;
   Timer? _inviteTimer;
   bool _inviteBusy = false;
+  bool _bg = false; // التطبيق في الخلفية: لا نسأل الخادم
+  int _inviteTick = 0;
   final Set<String> _seenInvites = {};
   late final TabController _tab;
 
@@ -2923,18 +2904,46 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     Presence.start();
     ProfilePhoto.sync();
     Push.init();
+    WidgetsBinding.instance.addObserver(this);
     _load();
-    _timer = Timer.periodic(const Duration(seconds: 4), (_) {
-      if (!_inChat && !_busy) _load(silent: true);
+    _startTimers();
+  }
+
+  // تحديث القائمة كل 15 ثانية، والتحديات كل 4 ثوانٍ داخل تبويب الالعاب وكل 16 ثانية خارجه
+  void _startTimers() {
+    _timer?.cancel();
+    _inviteTimer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!_inChat && !_busy && !_bg) _load(silent: true);
     });
-    _inviteTimer = Timer.periodic(
-      const Duration(seconds: 3),
-      (_) => _checkInvites(),
-    );
+    _inviteTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (_bg) return;
+      _inviteTick++;
+      if (_tab.index == 2 || _inviteTick % 4 == 0) _checkInvites();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (_bg) {
+        _bg = false;
+        _startTimers();
+        if (!_inChat && !_busy) _load(silent: true);
+        _checkInvites();
+      }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _bg = true;
+      _timer?.cancel();
+      _inviteTimer?.cancel();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _inviteTimer?.cancel();
     _tab.dispose();
@@ -3811,51 +3820,61 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   @override
   Widget build(BuildContext context) {
     final onFriends = _tab.index == 0;
+    final onGames = _tab.index == 2;
     return Scaffold(
-      backgroundColor: kBeige,
-      appBar: iqAppBar(
-        title: const Text(
-          'شلونكم چات',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            fontSize: 21,
-            letterSpacing: 0.5,
-          ),
-        ),
-        actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
-          _settingsMenu(),
-        ],
-        bottom: TabBar(
-          controller: _tab,
-          indicatorSize: TabBarIndicatorSize.tab,
-          indicatorPadding:
-              const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-          indicator: BoxDecoration(
-            gradient: kGoldGradient,
-            borderRadius: BorderRadius.circular(18),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x66E6B143),
-                blurRadius: 8,
-                offset: Offset(0, 3),
+      backgroundColor: const Color(0xFFF6F7FB),
+      appBar: onGames
+          ? null
+          : AppBar(
+              backgroundColor: Colors.white,
+              surfaceTintColor: Colors.white,
+              elevation: 0,
+              scrolledUnderElevation: 0.5,
+              centerTitle: false,
+              iconTheme: const IconThemeData(color: kNight),
+              title: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('🇮🇶', style: TextStyle(fontSize: 22)),
+                  const SizedBox(width: 8),
+                  Text(
+                    _tab.index == 1 ? 'المجموعات' : 'شلونكم چات',
+                    style: const TextStyle(
+                      color: kNight,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 21,
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
-          dividerColor: Colors.transparent,
-          labelColor: kNight,
-          unselectedLabelColor: Colors.white70,
-          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-          tabs: const [
-            Tab(text: 'الأصدقاء'),
-            Tab(text: 'المجموعات'),
-            Tab(text: 'العاب'),
-          ],
-        ),
-      ),
+              actions: [
+                IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+                _settingsMenu(),
+              ],
+              bottom: PreferredSize(
+                preferredSize: const Size.fromHeight(2.5),
+                child: Container(
+                  height: 2.5,
+                  decoration: const BoxDecoration(gradient: kGoldGradient),
+                ),
+              ),
+            ),
       body: Stack(
         children: [
-          const LuxuryBackdrop(),
+          if (onGames)
+            const SizedBox.shrink()
+          else
+            Positioned.fill(
+              child: Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xFFF9F8F3), Color(0xFFEEF1F8)],
+                  ),
+                ),
+              ),
+            ),
           _loading
               ? const Center(child: CircularProgressIndicator(color: kRoyal))
               : TabBarView(
@@ -3864,18 +3883,59 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 ),
         ],
       ),
-      floatingActionButton: _tab.index == 2
+      bottomNavigationBar: NavigationBar(
+        height: 64,
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        elevation: 8,
+        indicatorColor: kGold.withOpacity(0.28),
+        selectedIndex: _tab.index,
+        onDestinationSelected: (i) {
+          if (i == 3) {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                  builder: (_) => const Screen3Profile(edit: true)),
+            );
+            return;
+          }
+          _tab.animateTo(i);
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.chat_bubble_outline),
+            selectedIcon: Icon(Icons.chat_bubble, color: kNight),
+            label: 'أصدقاء',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.groups_outlined),
+            selectedIcon: Icon(Icons.groups, color: kNight),
+            label: 'مجموعات',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.sports_esports_outlined),
+            selectedIcon: Icon(Icons.sports_esports, color: kNight),
+            label: 'ألعاب',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.person_outline),
+            selectedIcon: Icon(Icons.person, color: kNight),
+            label: 'حسابي',
+          ),
+        ],
+      ),
+      floatingActionButton: onGames
           ? null
           : FloatingActionButton.extended(
-        onPressed: onFriends ? _addFriend : _createGroup,
-        backgroundColor: kGold,
-        foregroundColor: kNight,
-        icon: Icon(onFriends ? Icons.person_add : Icons.group_add),
-        label: Text(
-          onFriends ? 'إضافة صديق' : 'مجموعة جديدة',
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-      ),
+              onPressed: onFriends ? _addFriend : _createGroup,
+              backgroundColor: kGold,
+              foregroundColor: kNight,
+              icon: Icon(onFriends ? Icons.person_add : Icons.group_add),
+              label: Text(
+                onFriends ? 'إضافة صديق' : 'مجموعة جديدة',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
     );
   }
 }
@@ -4455,7 +4515,8 @@ class Screen5Chat extends StatefulWidget {
   State<Screen5Chat> createState() => _Screen5ChatState();
 }
 
-class _Screen5ChatState extends State<Screen5Chat> {
+class _Screen5ChatState extends State<Screen5Chat>
+    with WidgetsBindingObserver {
   final _ctrl = TextEditingController();
   final _scroll = ScrollController();
   List _msgs = [];
@@ -4475,12 +4536,29 @@ class _Screen5ChatState extends State<Screen5Chat> {
     super.initState();
     _online = widget.isOnline;
     if (_isGroup) _loadNames();
+    WidgetsBinding.instance.addObserver(this);
     _load();
-    _timer = Timer.periodic(const Duration(seconds: 3), (_) => _load());
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _load());
+  }
+
+  // توقف الجلب عند خروجك من التطبيق، ويستأنف عند عودتك
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (_timer == null || !_timer!.isActive) {
+        _load();
+        _timer = Timer.periodic(const Duration(seconds: 5), (_) => _load());
+      }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _timer?.cancel();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _ctrl.dispose();
     _scroll.dispose();
@@ -5150,7 +5228,9 @@ class _Screen5ChatState extends State<Screen5Chat> {
       appBar: _appBar(),
       body: Stack(
         children: [
-          const LuxuryBackdrop(),
+          Positioned.fill(
+            child: Container(color: const Color(0xFFEFF1F6)),
+          ),
           Column(
             children: [
               if (!_isGroup)
@@ -5228,16 +5308,11 @@ class _Screen5ChatState extends State<Screen5Chat> {
                                     bottomRight:
                                         Radius.circular(isMine ? 4 : 18),
                                   ),
-                                  border: isMine
-                                      ? null
-                                      : Border.all(
-                                          color: kGold.withOpacity(0.45),
-                                        ),
                                   boxShadow: const [
                                     BoxShadow(
-                                      color: Color(0x141B3A8F),
-                                      blurRadius: 6,
-                                      offset: Offset(0, 2),
+                                      color: Color(0x14000000),
+                                      blurRadius: 4,
+                                      offset: Offset(0, 1),
                                     ),
                                   ],
                                 ),
@@ -5277,17 +5352,9 @@ class _Screen5ChatState extends State<Screen5Chat> {
               Container(
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
                 decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [Colors.white, Color(0xFFFFF6E0)],
-                  ),
-                  border: Border(top: BorderSide(color: kGold, width: 1.6)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Color(0x222146C7),
-                      blurRadius: 12,
-                      offset: Offset(0, -4),
-                    ),
-                  ],
+                  color: Colors.white,
+                  border: Border(
+                      top: BorderSide(color: Color(0xFFE8E8EE), width: 1)),
                 ),
                 child: SafeArea(
                   top: false,
@@ -5327,14 +5394,14 @@ class _Screen5ChatState extends State<Screen5Chat> {
                               color: Colors.black45,
                             ),
                             filled: true,
-                            fillColor: kBeige,
+                            fillColor: const Color(0xFFF2F3F7),
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 16,
                               vertical: 10,
                             ),
-                            border: ob(kGold, 1),
-                            enabledBorder: ob(kGold.withOpacity(0.6), 1),
-                            focusedBorder: ob(kRoyal, 1.6),
+                            border: ob(Colors.transparent, 0),
+                            enabledBorder: ob(Colors.transparent, 0),
+                            focusedBorder: ob(kGold, 1.4),
                           ),
                         ),
                       ),
@@ -5682,110 +5749,421 @@ class _ConfettiPainter extends CustomPainter {
 }
 
 // ---------- بطاقات تبويب الالعاب ----------
-class GamesTab extends StatelessWidget {
-  const GamesTab({super.key});
+class _HallGameDef {
+  final String emoji, title, sub, badge;
+  final List<Color> colors;
+  final Widget Function() screen;
+  const _HallGameDef(this.emoji, this.title, this.sub, this.badge, this.colors, this.screen);
+}
 
-  Widget _card(
-    BuildContext context,
-    String emoji,
-    String title,
-    String sub,
-    List<Color> colors,
-    Widget screen,
-  ) {
-    return GestureDetector(
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => screen),
-      ),
-      child: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topRight,
-            end: Alignment.bottomLeft,
-            colors: colors,
-          ),
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(color: kGoldLight, width: 1.6),
-          boxShadow: [
-            BoxShadow(
-              color: colors.last.withOpacity(0.55),
-              blurRadius: 16,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: Stack(
-                  children: const [
-                    GeoPattern(color: Color(0x22FFFFFF), cell: 40),
-                  ],
-                ),
-              ),
-            ),
-            Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  glowCircle(emoji, size: 72),
-                  const SizedBox(height: 10),
-                  Text(
-                    title,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    sub,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 12, color: Colors.white70),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+class GamesTab extends StatefulWidget {
+  const GamesTab({super.key});
+  @override
+  State<GamesTab> createState() => _GamesTabState();
+}
+
+class _GamesTabState extends State<GamesTab>
+    with SingleTickerProviderStateMixin {
+  // مُتحكّم حركة واحد للشاشة كلها (نجوم + فقاعات + طفو + لمعان)
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 12),
+  )..repeat();
+
+  static final List<_HallGameDef> _games = [
+    _HallGameDef('🧠', 'بنك المعلومات', '', '1000 سؤال',
+        const [Color(0xFF8E5BFF), Color(0xFF4A22B8)], () => const TriviaScreen()),
+    _HallGameDef('❌', 'X - O', '', 'ضد الحاسوب',
+        const [Color(0xFF3D8BFF), Color(0xFF1546B8)], () => const TicTacToeScreen()),
+    _HallGameDef('🧪', 'فرز المياه', '', 'مراحل',
+        const [Color(0xFF14D1B5), Color(0xFF07727F)], () => const WaterSortScreen()),
+    _HallGameDef('💍', 'محيبس', '', 'تراثي',
+        const [Color(0xFFFF5A52), Color(0xFFA11B2B)], () => const MehibesScreen()),
+    _HallGameDef('🎲', 'الدومينو', '', 'جوال/صديق',
+        const [Color(0xFF3CC77F), Color(0xFF0F6B45)], () => const DominoScreen()),
+    _HallGameDef('🃏', 'البطاقات', '', 'ذاكرة',
+        const [Color(0xFFFFA043), Color(0xFFB4501A)], () => const MemoryScreen()),
+    _HallGameDef('🎯', 'قاذفة الكرات', '', 'جديد',
+        const [Color(0xFFFF5FA8), Color(0xFF9A1E5E)], () => const BubbleShooterScreen()),
+  ];
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _open(Widget Function() s) {
+    Sfx.play(SfxKind.select);
+    Navigator.push(context, MaterialPageRoute(builder: (_) => s()));
   }
 
   @override
   Widget build(BuildContext context) {
-    return GridView.count(
-      padding: const EdgeInsets.all(14),
-      crossAxisCount: 2,
-      mainAxisSpacing: 14,
-      crossAxisSpacing: 14,
-      childAspectRatio: 0.88,
+    final name = LocalStore.name.trim();
+    return Stack(
       children: [
-        _card(context, '🎮', 'العب مع صديق', 'تحدَّ صديقك أونلاين',
-            const [Color(0xFFE0A020), Color(0xFF7A3E00)],
-            const ChallengePickerScreen()),
-        _card(context, '🧠', 'بنك المعلومات', '1000 سؤال بفئات متنوعة',
-            const [Color(0xFF6A3FD0), Color(0xFF2A1A7A)], const TriviaScreen()),
-        _card(context, '❌', 'X - O', 'تحدَّ الحاسوب',
-            const [Color(0xFF1B6BD6), Color(0xFF0A2A78)], const TicTacToeScreen()),
-        _card(context, '🧪', 'فرز المياه', 'مراحل لا تنتهي',
-            const [Color(0xFF00A38C), Color(0xFF05566B)], const WaterSortScreen()),
-        _card(context, '💍', 'محيبس', 'خمّن واخفِ الخاتم',
-            const [Color(0xFFC0392B), Color(0xFF5A0F1A)], const MehibesScreen()),
-        _card(context, '🎲', 'الدومينو', 'ضد الجوال او صديق',
-            const [Color(0xFF2E8B57), Color(0xFF0B3D2A)], const DominoScreen()),
-        _card(context, '🃏', 'البطاقات المتشابهة', 'اختبر ذاكرتك',
-            const [Color(0xFFD9822B), Color(0xFF6B2E0A)], const MemoryScreen()),
-        _card(context, '🎯', 'قاذفة الكرات', 'فجّر الكرات الملونة',
-            const [Color(0xFFD63384), Color(0xFF5A1038)], const BubbleShooterScreen()),
+        // خلفية متدرجة داكنة
+        Positioned.fill(
+          child: Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xFF0B1650), Color(0xFF2A1670), Color(0xFF4A1F86)],
+              ),
+            ),
+          ),
+        ),
+        // نجوم وفقاعات (رسم واحد خفيف)
+        Positioned.fill(
+          child: IgnorePointer(
+            child: RepaintBoundary(
+              child: AnimatedBuilder(
+                animation: _c,
+                builder: (_, __) => CustomPaint(painter: _HallSkyPainter(_c.value)),
+              ),
+            ),
+          ),
+        ),
+        SafeArea(
+          bottom: false,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+            children: [
+              // الترويسة: صورة + اسم + تحية
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: kGoldGradient,
+                    ),
+                    child: _HallAvatar(),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name.isEmpty ? 'أهلاً بيك' : name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.bold),
+                        ),
+                        const Text('شلونك؟ يلا نلعب 👋',
+                            style: TextStyle(color: Colors.white70, fontSize: 12.5)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              // عنوان بتوهج خفيف
+              Center(
+                child: Text(
+                  'الألعاب',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 32,
+                    fontWeight: FontWeight.w900,
+                    shadows: [
+                      Shadow(color: kGoldLight.withOpacity(0.75), blurRadius: 14),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              // بطاقة عريضة: العب مع صديق
+              _HallPress(
+                onTap: () => _open(() => const ChallengePickerScreen()),
+                child: AnimatedBuilder(
+                  animation: _c,
+                  builder: (_, child) => CustomPaint(
+                    foregroundPainter: _HallShine(_c.value, 0.0, 22),
+                    child: child,
+                  ),
+                  child: Container(
+                    height: 96,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        begin: Alignment.topRight,
+                        end: Alignment.bottomLeft,
+                        colors: [Color(0xFFFFC94A), Color(0xFFD98300)],
+                      ),
+                      borderRadius: BorderRadius.circular(22),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(0xFFFFB300).withOpacity(0.45),
+                          blurRadius: 14,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      children: [
+                        const Text('🎮', style: TextStyle(fontSize: 46)),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('العب مع صديق',
+                                  style: TextStyle(
+                                      color: kNight,
+                                      fontSize: 21,
+                                      fontWeight: FontWeight.w900)),
+                              Text('تحدَّ صديقك أونلاين الآن',
+                                  style: TextStyle(color: Color(0xFF5A3A00), fontSize: 13)),
+                            ],
+                          ),
+                        ),
+                        _badge('أونلاين', dark: true),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              // شبكة الأيقونات المربعة
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: _games.length,
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  mainAxisSpacing: 14,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 0.74,
+                ),
+                itemBuilder: (_, i) => _tile(i),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
+
+  Widget _badge(String t, {bool dark = false}) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: dark ? kNight.withOpacity(0.85) : Colors.white.withOpacity(0.18),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(t,
+            style: TextStyle(
+                color: dark ? kGoldLight : Colors.white,
+                fontSize: 10.5,
+                fontWeight: FontWeight.bold)),
+      );
+
+  Widget _tile(int i) {
+    final g = _games[i];
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (_, child) {
+        // طفو خفيف متفاوت لكل أيقونة
+        final dy = sin(_c.value * 2 * pi + i * 0.9) * 3.0;
+        return Transform.translate(offset: Offset(0, dy), child: child);
+      },
+      child: _HallPress(
+        onTap: () => _open(g.screen),
+        child: Column(
+          children: [
+            Expanded(
+              child: AnimatedBuilder(
+                animation: _c,
+                builder: (_, child) => CustomPaint(
+                  foregroundPainter: _HallShine(_c.value, i * 0.13, 20),
+                  child: child,
+                ),
+                child: Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topRight,
+                      end: Alignment.bottomLeft,
+                      colors: g.colors,
+                    ),
+                    borderRadius: BorderRadius.circular(20),
+                    boxShadow: [
+                      BoxShadow(
+                        color: g.colors.last.withOpacity(0.55),
+                        blurRadius: 10,
+                        offset: const Offset(0, 5),
+                      ),
+                    ],
+                  ),
+                  child: Stack(
+                    children: [
+                      // لمعة زجاجية في النصف العلوي
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        top: 0,
+                        height: 46,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: const BorderRadius.vertical(
+                                top: Radius.circular(20)),
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.white.withOpacity(0.38),
+                                Colors.white.withOpacity(0.0),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      Center(
+                        child: Text(g.emoji, style: const TextStyle(fontSize: 42)),
+                      ),
+                      Positioned(
+                        bottom: 6,
+                        left: 0,
+                        right: 0,
+                        child: Center(child: _badge(g.badge)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              g.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HallAvatar extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final p = LocalStore.photoPath;
+    if (p.isNotEmpty && File(p).existsSync()) {
+      return CircleAvatar(radius: 24, backgroundImage: FileImage(File(p)));
+    }
+    return const CircleAvatar(
+      radius: 24,
+      backgroundColor: kRoyal,
+      child: Icon(Icons.person, color: Colors.white),
+    );
+  }
+}
+
+// ضغط للداخل ثم ارتداد نابض
+class _HallPress extends StatefulWidget {
+  final Widget child;
+  final VoidCallback onTap;
+  const _HallPress({required this.child, required this.onTap});
+  @override
+  State<_HallPress> createState() => _HallPressState();
+}
+
+class _HallPressState extends State<_HallPress> {
+  bool _down = false;
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _down = true),
+      onTapCancel: () => setState(() => _down = false),
+      onTapUp: (_) => setState(() => _down = false),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _down ? 0.92 : 1.0,
+        duration: Duration(milliseconds: _down ? 90 : 320),
+        curve: _down ? Curves.easeOut : Curves.elasticOut,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+// لمعان يمر كل بضع ثوانٍ فوق الأيقونة
+class _HallShine extends CustomPainter {
+  final double t, phase;
+  final double radius;
+  _HallShine(this.t, this.phase, this.radius);
+  @override
+  void paint(Canvas canvas, Size s) {
+    // دورة 12ث؛ اللمعة تظهر خلال 12% فقط من الدورة (~كل 12 ثانية بتأخير مختلف)
+    final k = ((t * 3 + phase) % 1.0); // 3 مرات بالدورة = كل ~4 ثوانٍ
+    if (k > 0.35) return;
+    final p = k / 0.35;
+    final x = -s.width * 0.4 + p * s.width * 1.8;
+    canvas.save();
+    canvas.clipRRect(RRect.fromRectAndRadius(
+        Offset.zero & s, Radius.circular(radius)));
+    final path = Path()
+      ..moveTo(x, 0)
+      ..lineTo(x + s.width * 0.22, 0)
+      ..lineTo(x + s.width * 0.22 - s.height * 0.35, s.height)
+      ..lineTo(x - s.height * 0.35, s.height)
+      ..close();
+    canvas.drawPath(path, Paint()..color = Colors.white.withOpacity(0.28));
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_HallShine o) => o.t != t;
+}
+
+// نجوم ثابتة تومض + فقاعات ضوء صاعدة ببطء
+class _HallSkyPainter extends CustomPainter {
+  final double t;
+  _HallSkyPainter(this.t);
+  static final List<List<double>> _stars = () {
+    final r = Random(7);
+    return List.generate(40, (_) => [r.nextDouble(), r.nextDouble(), 0.6 + r.nextDouble() * 1.4, r.nextDouble()]);
+  }();
+  static final List<List<double>> _bubbles = () {
+    final r = Random(11);
+    return List.generate(9, (_) => [r.nextDouble(), r.nextDouble(), 6 + r.nextDouble() * 16]);
+  }();
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    final p = Paint();
+    for (final st in _stars) {
+      final tw = 0.35 + 0.65 * (0.5 + 0.5 * sin(t * 2 * pi * 2 + st[3] * 6.28));
+      p.color = Colors.white.withOpacity(0.55 * tw);
+      canvas.drawCircle(Offset(st[0] * s.width, st[1] * s.height), st[2], p);
+    }
+    for (final b in _bubbles) {
+      final y = ((b[1] - t) % 1.0) * (s.height + 40) - 20;
+      final x = b[0] * s.width + sin(t * 2 * pi + b[1] * 6) * 8;
+      p.color = Colors.white.withOpacity(0.07);
+      canvas.drawCircle(Offset(x, y), b[2], p);
+      p
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = Colors.white.withOpacity(0.16);
+      canvas.drawCircle(Offset(x, y), b[2], p);
+      p.style = PaintingStyle.fill;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_HallSkyPainter o) => o.t != t;
 }
 
 // ---------------------- بنك المعلومات ----------------------
