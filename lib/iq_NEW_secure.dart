@@ -5023,7 +5023,11 @@ class _Screen5ChatState extends State<Screen5Chat> {
     }
     return Text(
       content,
-      style: const TextStyle(color: Colors.black87),
+      style: GoogleFonts.notoSansArabic(
+        color: Colors.black87,
+        fontSize: 16,
+        height: 1.5,
+      ),
     );
   }
 
@@ -5311,8 +5315,17 @@ class _Screen5ChatState extends State<Screen5Chat> {
                           controller: _ctrl,
                           minLines: 1,
                           maxLines: 4,
+                          style: GoogleFonts.notoSansArabic(
+                            fontSize: 16,
+                            height: 1.4,
+                            color: Colors.black87,
+                          ),
                           decoration: InputDecoration(
                             hintText: 'اكتب رسالتك...',
+                            hintStyle: GoogleFonts.notoSansArabic(
+                              fontSize: 15,
+                              color: Colors.black45,
+                            ),
                             filled: true,
                             fillColor: kBeige,
                             contentPadding: const EdgeInsets.symmetric(

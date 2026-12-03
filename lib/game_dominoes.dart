@@ -511,16 +511,20 @@ class _DominoScreenState extends State<DominoScreen> {
             : SingleChildScrollView(
                 padding: const EdgeInsets.all(12),
                 child: Center(
-                  child: Wrap(
-                    alignment: WrapAlignment.center,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 3,
-                    runSpacing: 8,
-                    children: [
-                      for (final t in _chain)
-                        DominoTileW(t[0], t[1],
-                            s: 30, vertical: t[0] == t[1]),
-                    ],
+                  // اتجاه ثابت من اليسار لليمين: وإلا ينعكس ترتيب القطع في التطبيق العربي
+                  child: Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Wrap(
+                      alignment: WrapAlignment.center,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 3,
+                      runSpacing: 8,
+                      children: [
+                        for (final t in _chain)
+                          DominoTileW(t[0], t[1],
+                              s: 30, vertical: t[0] == t[1]),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -591,13 +595,18 @@ class _DominoScreenState extends State<DominoScreen> {
             if (showSides)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
-                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  goldButton('من اليسار', () => _chooseSide('L'),
-                      icon: Icons.arrow_back),
-                  const SizedBox(width: 10),
-                  goldButton('من اليمين', () => _chooseSide('R'),
-                      icon: Icons.arrow_forward),
-                ]),
+                child: Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        goldButton('من اليسار', () => _chooseSide('L'),
+                            icon: Icons.arrow_back),
+                        const SizedBox(width: 10),
+                        goldButton('من اليمين', () => _chooseSide('R'),
+                            icon: Icons.arrow_forward),
+                      ]),
+                ),
               ),
             if (_myTurn && !_hasMove && !_over)
               Padding(
