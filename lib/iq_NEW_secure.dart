@@ -684,7 +684,7 @@ Widget iqLabel(String t) => Align(
     );
 
 // المدة التي يعتبر بعدها الصديق غير متصل
-const int kOfflineAfterSeconds = 30;
+const int kOfflineAfterSeconds = 20;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -705,6 +705,9 @@ class Push {
   static bool _starting = false;
   static String lastError = '';
 
+  // يزداد كل مرة يصل اشعار والتطبيق مفتوح؛ الشاشات تستمع له وتحدّث نفسها فوراً
+  static final ValueNotifier<int> inbox = ValueNotifier<int>(0);
+
   // يهيئ Firebase ويطلب صلاحية الاشعارات ويسجل رمز هذا الجهاز على الخادم
   static Future<void> init() async {
     if (_ready || _starting) return;
@@ -714,6 +717,11 @@ class Push {
       FirebaseMessaging.onBackgroundMessage(iqBackgroundHandler);
       final fm = FirebaseMessaging.instance;
       await fm.requestPermission(alert: true, badge: true, sound: true);
+      // التطبيق مفتوح: النظام لا يعرض الاشعار بنفسه، فنشغّل الصوت ونحدّث الشاشات
+      FirebaseMessaging.onMessage.listen((m) {
+        Alerts.ping();
+        inbox.value++;
+      });
       await _register(await fm.getToken());
       fm.onTokenRefresh.listen(_register);
       _ready = true;
@@ -830,6 +838,62 @@ class ApiClient {
   static String imageUrl(String name, int baseIndex) =>
       '${kApiBaseUrls[baseIndex]}/storage/v1/object/public/iq-images/$name';
 
+  // قراءة (GET) بسرعة: نبدأ بالعنوان المفضل، فاذا لم يرد خلال 2.5 ثانية نجرب
+  // الثاني بالتوازي ونأخذ اول رد ناجح. (القراءة آمنة التكرار، اما الارسال فلا)
+  static Future<http.Response> _hedgedGet(
+      String table, Map<String, String>? query) async {
+    final order = _order;
+    final c = Completer<http.Response>();
+    final errors = <String>[];
+    var pending = 0;
+    var next = 0;
+
+    void launchNext() {
+      if (next >= order.length) return;
+      final i = order[next++];
+      pending++;
+      () async {
+        try {
+          final res = await http
+              .get(_uri(kApiBaseUrls[i], table, query), headers: _headers)
+              .timeout(const Duration(seconds: 10));
+          if (!c.isCompleted) {
+            _preferred = i;
+            final d = res.headers['date'];
+            if (d != null) {
+              try {
+                _clockOffset =
+                    HttpDate.parse(d).difference(DateTime.now().toUtc());
+              } catch (_) {}
+            }
+            c.complete(res);
+          }
+        } catch (e) {
+          errors.add('[${kApiBaseUrls[i]}] $e');
+        } finally {
+          pending--;
+          if (!c.isCompleted) {
+            if (next < order.length) {
+              launchNext();
+            } else if (pending == 0) {
+              c.completeError(Exception(errors.join('\n')));
+            }
+          }
+        }
+      }();
+    }
+
+    launchNext();
+    final t = Timer(const Duration(milliseconds: 2500), () {
+      if (!c.isCompleted) launchNext();
+    });
+    try {
+      return await c.future;
+    } finally {
+      t.cancel();
+    }
+  }
+
   // يجرب العناوين بالترتيب، وينتقل للتالي فقط عند فشل الشبكة
   static Future<http.Response> _request(
     String method,
@@ -837,6 +901,9 @@ class ApiClient {
     Map<String, String>? query, {
     Object? body,
   }) async {
+    if (method == 'GET' && _order.length > 1) {
+      return _hedgedGet(table, query);
+    }
     final errors = <String>[];
     for (final i in _order) {
       final base = kApiBaseUrls[i];
@@ -850,7 +917,7 @@ class ApiClient {
         } else {
           req = http.patch(uri, headers: _headers, body: jsonEncode(body));
         }
-        final res = await req.timeout(const Duration(seconds: 4));
+        final res = await req.timeout(const Duration(seconds: 10));
         _preferred = i;
         final d = res.headers['date'];
         if (d != null) {
@@ -1056,7 +1123,7 @@ class ApiClient {
   }
 }
 
-// هل الصديق متصل الان: متصل فقط اذا آخر ظهور له خلال 30 ثانية
+// هل الصديق متصل الان: متصل فقط اذا آخر ظهور له خلال 20 ثانية
 bool presenceOnline(Map? p) {
   if (p == null) return false;
   if (p['is_online'] != true) return false;
@@ -1066,7 +1133,7 @@ bool presenceOnline(Map? p) {
   return now.difference(ls.toUtc()).inSeconds < kOfflineAfterSeconds;
 }
 
-// يرسل نبضة كل 10 ثوانٍ وانت داخل التطبيق، ويوقفها عند الخروج منه
+// يرسل نبضة كل 5 ثوانٍ وانت داخل التطبيق، ويوقفها عند الخروج منه
 class Presence with WidgetsBindingObserver {
   static final Presence _i = Presence._();
   Presence._();
@@ -1084,7 +1151,7 @@ class Presence with WidgetsBindingObserver {
 
   void _run() {
     _t?.cancel();
-    _t = Timer.periodic(const Duration(seconds: 10), (_) => _beat());
+    _t = Timer.periodic(const Duration(seconds: 5), (_) => _beat());
   }
 
   Future<void> _beat({bool online = true}) async {
@@ -1156,7 +1223,13 @@ class Alerts {
     return b.buffer.asUint8List();
   }
 
+  static DateTime _lastPing = DateTime.fromMillisecondsSinceEpoch(0);
+
   static Future<void> ping() async {
+    // لا نكرر الصوت اذا اكتشفت اكثر من شاشة الرسالة نفسها في نفس اللحظة
+    final now = DateTime.now();
+    if (now.difference(_lastPing).inMilliseconds < 1500) return;
+    _lastPing = now;
     try {
       await Vibration.vibrate(duration: 300);
     } catch (_) {
@@ -1166,26 +1239,16 @@ class Alerts {
     }
     try {
       _wav ??= _makeWav();
-      // مشغّل جديد في كل مرة: مشغّل واحد ثابت يتعطل بعد تكرار الاستعمال
-      // فيتوقف صوت الاشعار عن العمل بعد فترة، وهذا هو العلاج.
+      // مشغّل جديد لكل تنبيه يُغلق بعد انتهائه. نستعمل مجرى الوسائط الافتراضي
+      // (نفس مجرى اصوات الالعاب التي تعمل عندك) كما كان قبل التحديث الاخير.
       final p = AudioPlayer();
       p.onPlayerComplete.listen((_) => p.dispose());
-      // نشغّل عبر مجرى الاشعارات لا مجرى الوسائط، ليعمل الصوت
-      // حتى لو كان صوت الوسائط صفراً وصوت الاشعارات مرتفعاً
-      await p.setAudioContext(AudioContext(
-        android: AudioContextAndroid(
-          isSpeakerphoneOn: false,
-          stayAwake: false,
-          contentType: AndroidContentType.sonification,
-          usageType: AndroidUsageType.notification,
-          audioFocus: AndroidAudioFocus.none,
-        ),
-        iOS: AudioContextIOS(
-          category: AVAudioSessionCategory.ambient,
-          options: const {AVAudioSessionOptions.mixWithOthers},
-        ),
-      ));
-      await p.play(BytesSource(_wav!));
+      Future.delayed(const Duration(seconds: 5), () {
+        try {
+          p.dispose();
+        } catch (_) {}
+      });
+      await p.play(BytesSource(_wav!), volume: 1.0);
     } catch (_) {
       try {
         await SystemSound.play(SystemSoundType.alert);
@@ -1525,89 +1588,114 @@ IqSticker? findSticker(String text) {
   return null;
 }
 
-// ملصق عراقي بلا خلفية ولا فقاعة: رمز كبير + نص بتدرج لوني خاص بكل ملصق،
-// بحد داكن رفيع وظل ناعم، وزخرفة ماسية صغيرة حوله ليظهر واضحاً فوق أي خلفية.
+// ملصق عراقي فاخر: تدرج لوني + زخارف + اطار ذهبي مزدوج + اشراقة خلف الرمز
 Widget stickerCard(IqSticker s) {
-  final light = shadeColor(s.color, 0.22);
-  final dark = shadeColor(s.color, -0.22);
-  Widget diamond() => Transform.rotate(
-        angle: pi / 4,
-        child: Container(
-          width: 5,
-          height: 5,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(colors: [kGoldLight, s.color]),
-          ),
+  final light = shadeColor(s.color, 0.14);
+  final dark = shadeColor(s.color, -0.16);
+  return Container(
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topRight,
+        end: Alignment.bottomLeft,
+        colors: [light, s.color, dark],
+      ),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: kGoldLight, width: 2),
+      boxShadow: [
+        BoxShadow(
+          color: s.color.withOpacity(0.45),
+          blurRadius: 10,
+          offset: const Offset(0, 5),
         ),
-      );
-  return SizedBox(
-    width: 140,
-    height: 120,
-    child: Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          s.emoji,
-          style: const TextStyle(
-            fontSize: 44,
-            shadows: [
-              Shadow(color: Color(0x55000000), blurRadius: 8, offset: Offset(0, 4)),
-            ],
-          ),
-        ),
-        const SizedBox(height: 4),
-        diamond(),
-        const SizedBox(height: 4),
-        Stack(
-          alignment: Alignment.center,
-          children: [
-            // حد داكن رفيع حول النص (نسخ مزاحة بالاتجاهات الاربعة)، خارج
-            // التدرج اللوني حتى يبقى الحد غامقاً ولا يتلون بالتدرج
-            for (final o in const [
-              Offset(-1, 0), Offset(1, 0), Offset(0, -1), Offset(0, 1),
-            ])
-              Transform.translate(
-                offset: o,
-                child: Text(
-                  s.text,
-                  maxLines: 2,
-                  textAlign: TextAlign.center,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.elMessiri(
-                    color: Colors.black.withOpacity(0.55),
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w900,
-                    height: 1.15,
+      ],
+    ),
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const GeoPattern(color: Color(0x2AFFFFFF), cell: 30),
+          Positioned(
+            top: -18,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: Container(
+                width: 90,
+                height: 90,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      Colors.white.withOpacity(0.34),
+                      Colors.white.withOpacity(0.0),
+                    ],
                   ),
                 ),
               ),
-            ShaderMask(
-              blendMode: BlendMode.srcIn,
-              shaderCallback: (r) => LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [light, s.color, dark],
-              ).createShader(r),
-              child: Text(
-                s.text,
-                maxLines: 2,
-                textAlign: TextAlign.center,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.elMessiri(
-                  color: Colors.white,
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.w900,
-                  height: 1.15,
-                  shadows: const [
-                    Shadow(color: Color(0x44000000), blurRadius: 3, offset: Offset(0, 1)),
-                  ],
-                ),
-              ),
             ),
-          ],
-        ),
-      ],
+          ),
+          Positioned(
+            top: 5,
+            right: 5,
+            child: Transform.rotate(
+              angle: pi / 4,
+              child: Container(width: 6, height: 6, color: kGoldLight),
+            ),
+          ),
+          Positioned(
+            bottom: 5,
+            left: 5,
+            child: Transform.rotate(
+              angle: pi / 4,
+              child: Container(width: 6, height: 6, color: kGoldLight),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(6),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  s.emoji,
+                  style: const TextStyle(
+                    fontSize: 34,
+                    shadows: [
+                      Shadow(
+                        color: Color(0x66000000),
+                        blurRadius: 6,
+                        offset: Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Flexible(
+                  child: Text(
+                    s.text,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.elMessiri(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      height: 1.15,
+                      shadows: const [
+                        Shadow(
+                          color: Color(0x88000000),
+                          blurRadius: 4,
+                          offset: Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -2881,6 +2969,9 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   int _prevUnread = -1;
   Timer? _timer;
   Timer? _inviteTimer;
+  Timer? _watchTimer;
+  bool _watchBusy = false;
+  int _lastMsgId = -1;
   bool _inviteBusy = false;
   bool _bg = false; // التطبيق في الخلفية: لا نسأل الخادم
   int _inviteTick = 0;
@@ -2899,6 +2990,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     Push.init();
     WidgetsBinding.instance.addObserver(this);
     _load();
+    Push.inbox.addListener(_onPush);
     _startTimers();
   }
 
@@ -2907,7 +2999,10 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   void _startTimers() {
     _timer?.cancel();
     _inviteTimer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 4), (_) {
+    _watchTimer?.cancel();
+    _watchTimer = Timer.periodic(const Duration(seconds: 3), (_) => _watchNew());
+    _watchNew();
+    _timer = Timer.periodic(const Duration(seconds: 12), (_) {
       if (!_inChat && !_busy) _load(silent: true);
     });
     _inviteTimer = Timer.periodic(const Duration(seconds: 4), (_) {
@@ -2934,8 +3029,10 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    Push.inbox.removeListener(_onPush);
     _timer?.cancel();
     _inviteTimer?.cancel();
+    _watchTimer?.cancel();
     _tab.dispose();
     super.dispose();
   }
@@ -2945,6 +3042,37 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(t), duration: Duration(seconds: seconds)),
     );
+  }
+
+  // وصل اشعار والتطبيق مفتوح: حدّث القائمة فوراً
+  void _onPush() {
+    if (mounted && !_inChat && !_busy) _load(silent: true);
+  }
+
+  // فحص خفيف (طلب واحد صغير) كل 3 ثوانٍ: هل وصلتني رسالة جديدة؟
+  // يعمل الصوت فوراً بدل انتظار تحميل القائمة كاملة (عدة طلبات متتالية).
+  Future<void> _watchNew() async {
+    if (_watchBusy || !mounted) return;
+    _watchBusy = true;
+    try {
+      final me = LocalStore.personalNumber;
+      if (me.isEmpty) return;
+      final rows = await ApiClient.getRows('messages', {
+        'select': 'id,sender_number',
+        'receiver_number': 'eq.$me',
+        'order': 'id.desc',
+        'limit': '1',
+      });
+      final id = rows.isEmpty ? 0 : (int.tryParse('${rows.first['id']}') ?? 0);
+      if (_lastMsgId >= 0 && id > _lastMsgId && !_inChat) {
+        Alerts.ping();
+        if (!_busy) _load(silent: true);
+      }
+      if (id > _lastMsgId) _lastMsgId = id;
+    } catch (_) {
+    } finally {
+      _watchBusy = false;
+    }
   }
 
   Future<void> _checkInvites() async {
@@ -3030,7 +3158,14 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     if (!silent && mounted) setState(() => _loading = true);
     final me = LocalStore.personalNumber;
     int total = 0;
+    var failed = false;
     try {
+      final unreadFut = ApiClient.getRows('messages', {
+        'select': 'sender_number',
+        'receiver_number': 'eq.$me',
+        'is_read': 'eq.false',
+      });
+      unreadFut.catchError((_) => <dynamic>[]); // يمنع خطأ غير معالج اذا فشل الاول
       final res = await ApiClient.getRows('contacts', {
         'select': 'friend_number',
         'owner_number': 'eq.$me',
@@ -3042,11 +3177,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       }
 
       // الرسائل غير المقروءة (للعداد وللتعرف على من راسلني ولم اضفه)
-      final unreadRows = await ApiClient.getRows('messages', {
-        'select': 'sender_number',
-        'receiver_number': 'eq.$me',
-        'is_read': 'eq.false',
-      });
+      final unreadRows = await unreadFut;
       final counts = <String, int>{};
       for (final r in unreadRows) {
         final s = (r['sender_number'] ?? '').toString();
@@ -3064,6 +3195,13 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         }
       }
 
+      // صور الاصدقاء تُطلب بالتوازي مع الملفات الشخصية (لا تعطّل القائمة اذا فشلت)
+      final Future<List> prFut = nums.isEmpty
+          ? Future<List>.value(<dynamic>[])
+          : ApiClient.getRows('profiles', {
+              'select': 'personal_number,photo_name',
+              'personal_number': 'in.(${nums.join(',')})',
+            }).catchError((_) => <dynamic>[]);
       final profMap = <String, Map>{};
       if (nums.isNotEmpty) {
         final profs = await ApiClient.getRows('profiles', {
@@ -3085,10 +3223,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       }
       if (nums.isNotEmpty) {
         try {
-          final pr = await ApiClient.getRows('profiles', {
-            'select': 'personal_number,photo_name',
-            'personal_number': 'in.(${nums.join(',')})',
-          });
+          final pr = await prFut;
           for (final p in pr) {
             final pn = (p['personal_number'] ?? '').toString();
             final ph = (p['photo_name'] ?? '').toString();
@@ -3123,6 +3258,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
 
       total += counts.values.fold<int>(0, (a, b) => a + b);
     } catch (_) {
+      failed = true;
       if (_contacts.isEmpty) _contacts = List.from(LocalStore.contacts);
     }
 
@@ -3189,10 +3325,12 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       _groups = groups;
     } catch (_) {}
 
-    if (_prevUnread >= 0 && total > _prevUnread && mounted) {
-      _notifyNew();
+    if (!failed) {
+      if (_prevUnread >= 0 && total > _prevUnread && mounted) {
+        _notifyNew();
+      }
+      _prevUnread = total;
     }
-    _prevUnread = total;
 
     _busy = false;
     if (!mounted) return;
@@ -3468,8 +3606,19 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 color: kNight,
               ),
             ),
-            // النقطة الملونة على الصورة تكفي لبيان الحالة، بدون نص
-            subtitle: Text(num, textDirection: TextDirection.ltr),
+            subtitle: Row(
+              children: [
+                Text(num, textDirection: TextDirection.ltr),
+                const SizedBox(width: 8),
+                Text(
+                  online ? 'متصل' : 'غير متصل',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: online ? Colors.green : Colors.red,
+                  ),
+                ),
+              ],
+            ),
             trailing: _unreadBadge(unread),
             onTap: () async {
               _inChat = true;
@@ -3817,7 +3966,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                   const Text('🇮🇶', style: TextStyle(fontSize: 22)),
                   const SizedBox(width: 8),
                   Text(
-                    _tab.index == 1 ? 'المجموعات' : 'جهات الاتصال',
+                    _tab.index == 1 ? 'المجموعات' : 'شلونكم چات',
                     style: const TextStyle(
                       color: kNight,
                       fontWeight: FontWeight.w900,
@@ -4504,9 +4653,9 @@ class _Screen5ChatState extends State<Screen5Chat>
   bool _showPanel = false;
   bool _busy = false;
   bool _online = false;
-  bool _typing = false;
-  DateTime _lastTypingPing = DateTime.fromMillisecondsSinceEpoch(0);
   int _prevIncoming = -1;
+  List _raw = []; // آخر نتيجة خام من الخادم (لدمج الرسائل الجديدة معها)
+  int _tick = 0;
   int _namesTried = 0;
   Timer? _timer;
 
@@ -4517,21 +4666,10 @@ class _Screen5ChatState extends State<Screen5Chat>
     super.initState();
     _online = widget.isOnline;
     if (_isGroup) _loadNames();
-    if (!_isGroup) _ctrl.addListener(_onTypingChanged);
     WidgetsBinding.instance.addObserver(this);
     _load();
-    _timer = Timer.periodic(const Duration(seconds: 3), (_) => _load());
-  }
-
-  // يرسل اشارة "اكتب" للخادم بحد اقصى كل 3 ثوانٍ اثناء الكتابة الفعلية
-  void _onTypingChanged() {
-    if (_isGroup) return;
-    if (_ctrl.text.trim().isEmpty) return;
-    final now = DateTime.now();
-    if (now.difference(_lastTypingPing).inSeconds < 3) return;
-    _lastTypingPing = now;
-    ApiClient.rpc('iq_set_typing', {'p_to': widget.friendNumber})
-        .catchError((_) => null);
+    Push.inbox.addListener(_onPush);
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) => _load());
   }
 
   // لا نوقف الجلب في الخلفية: توقفه كان سبب تاخر وصول الرسائل
@@ -4540,16 +4678,21 @@ class _Screen5ChatState extends State<Screen5Chat>
     if (state == AppLifecycleState.resumed) {
       if (_timer == null || !_timer!.isActive) {
         _load();
-        _timer = Timer.periodic(const Duration(seconds: 3), (_) => _load());
+        _timer = Timer.periodic(const Duration(seconds: 2), (_) => _load());
       }
     }
+  }
+
+  // وصل اشعار والتطبيق مفتوح: اجلب الجديد فوراً
+  void _onPush() {
+    if (mounted && !_busy) _load();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    Push.inbox.removeListener(_onPush);
     _timer?.cancel();
-    _ctrl.removeListener(_onTypingChanged);
     _ctrl.dispose();
     _scroll.dispose();
     super.dispose();
@@ -4621,29 +4764,57 @@ class _Screen5ChatState extends State<Screen5Chat>
     final me = LocalStore.personalNumber;
     final peer = widget.friendNumber;
     try {
-      final List res;
-      if (_isGroup) {
-        res = await ApiClient.getRows('messages', {
-          'select': '*',
-          'group_id': 'eq.${widget.groupId}',
-          'order': 'created_at.asc',
-        });
-      } else {
-        res = await ApiClient.getRows('messages', {
-          'select': '*',
+      _tick++;
+      final full = _raw.isEmpty || _tick % 5 == 0;
+      final convFilter = <String, String>{
+        if (_isGroup)
+          'group_id': 'eq.${widget.groupId}'
+        else
           'or':
               '(and(sender_number.eq.$me,receiver_number.eq.$peer),and(sender_number.eq.$peer,receiver_number.eq.$me))',
-          'order': 'created_at.asc',
+      };
+      final List res;
+      if (!full) {
+        // دورة خفيفة: طلب صغير واحد فيه الرسائل الاحدث من آخر رسالة معروفة فقط
+        var last = 0;
+        for (final m in _raw) {
+          final id = int.tryParse('${m['id']}') ?? 0;
+          if (id > last) last = id;
+        }
+        final nu = await ApiClient.getRows('messages', {
+          'select': '*',
+          ...convFilter,
+          'id': 'gt.$last',
+          'order': 'id.asc',
         });
-        // حالة الصديق: متصل/غير متصل + هل يكتب الان، بطلب واحد
-        try {
-          final r = await ApiClient.rpc('iq_peer_state', {'p_peer': peer});
-          if (r is Map) {
-            _online = presenceOnline(r);
-            _typing = r['typing'] == true;
-          }
-        } catch (_) {}
+        if (nu.isEmpty) {
+          _busy = false;
+          return;
+        }
+        final all = [..._raw, ...nu];
+        res = all.length > 150 ? all.sublist(all.length - 150) : all;
+      } else {
+        res = (await ApiClient.getRows('messages', {
+          'select': '*',
+          ...convFilter,
+          'order': 'created_at.desc',
+          'limit': '150',
+        }))
+            .reversed
+            .toList();
+        if (!_isGroup) {
+          // حالة الصديق (متصل / غير متصل): تُحدَّث مع الدورة الكاملة فقط
+          try {
+            final p = await ApiClient.getRows('profiles', {
+              'select': 'is_online,last_seen',
+              'personal_number': 'eq.$peer',
+              'limit': '1',
+            });
+            if (p.isNotEmpty) _online = presenceOnline(p[0] as Map);
+          } catch (_) {}
+        }
       }
+      _raw = res;
 
       // الرسائل التي حذفتها انت (عندك فقط) لا تظهر لك
       final vis = res
@@ -4651,9 +4822,19 @@ class _Screen5ChatState extends State<Screen5Chat>
               !(m['sender_number'] == me && m['hidden_for_sender'] == true))
           .toList();
 
-      final incoming = vis.where((m) => m['sender_number'] != me).length;
+      // اكبر رقم لرسالة واردة (العدّ لا ينفع مع نافذة محدودة من الرسائل)
+      var incoming = 0;
+      for (final m in vis) {
+        if (m['sender_number'] != me) {
+          final mid = int.tryParse('${m['id']}') ?? 0;
+          if (mid > incoming) incoming = mid;
+        }
+      }
       final hasNew = _prevIncoming >= 0 && incoming > _prevIncoming;
-      final changed = vis.length != _msgs.length;
+      final changed = vis.length != _msgs.length ||
+          (vis.isNotEmpty &&
+              _msgs.isNotEmpty &&
+              '${vis.last['id']}' != '${_msgs.last['id']}');
       _prevIncoming = incoming;
       _msgs = vis;
 
@@ -4672,7 +4853,13 @@ class _Screen5ChatState extends State<Screen5Chat>
         final hasUnread = res.any(
           (m) => m['sender_number'] == peer && m['is_read'] != true,
         );
-        if (hasUnread) _markRead();
+        if (hasUnread) {
+          _markRead();
+          // نعتبرها مقروءة محلياً حتى لا نكرر الطلب في كل دورة خفيفة
+          for (final m in res) {
+            if (m['sender_number'] == peer) m['is_read'] = true;
+          }
+        }
       }
 
       if (hasNew) Alerts.ping();
@@ -5023,16 +5210,15 @@ class _Screen5ChatState extends State<Screen5Chat>
     );
   }
 
-  // عين مغمضة = وصلت الرسالة، عين مفتوحة = قرأها الصديق
   Widget _readIcon(Map m) {
     if (_isGroup) return const SizedBox();
     final isMine = m['sender_number'] == LocalStore.personalNumber;
     if (!isMine) return const SizedBox();
     final read = m['is_read'] == true;
     return Icon(
-      read ? Icons.visibility : Icons.visibility_off,
+      read ? Icons.done_all : Icons.done,
       size: 15,
-      color: read ? kRoyal : Colors.black38,
+      color: read ? Colors.blue : Colors.black45,
     );
   }
 
@@ -5171,28 +5357,9 @@ class _Screen5ChatState extends State<Screen5Chat>
           child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Flexible(
-                child: Text(
-                  widget.friendName,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 19, fontWeight: FontWeight.bold),
-                ),
-              ),
-              if (_typing) ...[
-                const SizedBox(width: 6),
-                const Text(
-                  'يكتب...',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: kGoldLight,
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-              ],
-            ],
+          Text(
+            widget.friendName,
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
           ),
           Row(
             children: [
@@ -5202,7 +5369,6 @@ class _Screen5ChatState extends State<Screen5Chat>
                 textDirection: TextDirection.ltr,
               ),
               const SizedBox(width: 6),
-              // النقطة الملونة فقط تبيّن الحالة (بدون نص متصل/غير متصل)
               Container(
                 width: 9,
                 height: 9,
@@ -5210,6 +5376,11 @@ class _Screen5ChatState extends State<Screen5Chat>
                   color: _online ? Colors.greenAccent : Colors.redAccent,
                   shape: BoxShape.circle,
                 ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                _online ? 'متصل' : 'غير متصل',
+                style: const TextStyle(fontSize: 12, color: Colors.white70),
               ),
             ],
           ),
@@ -5294,16 +5465,40 @@ class _Screen5ChatState extends State<Screen5Chat>
                                 : CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Builder(builder: (_) {
-                                // الملصقات بلا خلفية ولا فقاعة محادثة حولها
-                                final isSticker =
-                                    (m['message_type'] ?? 'text')
-                                            .toString() ==
-                                        'sticker';
-                                final nameTag = (_isGroup && !isMine)
-                                    ? Padding(
-                                        padding: const EdgeInsets.only(
-                                            bottom: 4, right: 12, left: 12),
+                              Container(
+                                constraints: BoxConstraints(maxWidth: maxW),
+                                margin:
+                                    const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  gradient: isMine ? kMineGradient : null,
+                                  color: isMine ? null : Colors.white,
+                                  borderRadius: BorderRadius.only(
+                                    topLeft: const Radius.circular(18),
+                                    topRight: const Radius.circular(18),
+                                    bottomLeft:
+                                        Radius.circular(isMine ? 18 : 4),
+                                    bottomRight:
+                                        Radius.circular(isMine ? 4 : 18),
+                                  ),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Color(0x14000000),
+                                      blurRadius: 4,
+                                      offset: Offset(0, 1),
+                                    ),
+                                  ],
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    if (_isGroup && !isMine)
+                                      Padding(
+                                        padding:
+                                            const EdgeInsets.only(bottom: 4),
                                         child: Text(
                                           _names[sender] ?? sender,
                                           style: const TextStyle(
@@ -5312,71 +5507,11 @@ class _Screen5ChatState extends State<Screen5Chat>
                                             color: kRoyal,
                                           ),
                                         ),
-                                      )
-                                    : const SizedBox.shrink();
-                                if (isSticker) {
-                                  return Column(
-                                    crossAxisAlignment: isMine
-                                        ? CrossAxisAlignment.end
-                                        : CrossAxisAlignment.start,
-                                    children: [
-                                      nameTag,
-                                      Padding(
-                                        padding: const EdgeInsets.fromLTRB(
-                                            12, 4, 12, 0),
-                                        child: _bubbleBody(m, isMine),
                                       ),
-                                    ],
-                                  );
-                                }
-                                return Container(
-                                  constraints: BoxConstraints(maxWidth: maxW),
-                                  margin:
-                                      const EdgeInsets.fromLTRB(12, 4, 12, 0),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 10,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    gradient: isMine ? kMineGradient : null,
-                                    color: isMine ? null : Colors.white,
-                                    borderRadius: BorderRadius.only(
-                                      topLeft: const Radius.circular(18),
-                                      topRight: const Radius.circular(18),
-                                      bottomLeft:
-                                          Radius.circular(isMine ? 18 : 4),
-                                      bottomRight:
-                                          Radius.circular(isMine ? 4 : 18),
-                                    ),
-                                    boxShadow: const [
-                                      BoxShadow(
-                                        color: Color(0x14000000),
-                                        blurRadius: 4,
-                                        offset: Offset(0, 1),
-                                      ),
-                                    ],
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      if (_isGroup && !isMine)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                              bottom: 4),
-                                          child: Text(
-                                            _names[sender] ?? sender,
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.bold,
-                                              color: kRoyal,
-                                            ),
-                                          ),
-                                        ),
-                                      _bubbleBody(m, isMine),
-                                    ],
-                                  ),
-                                );
-                              }),
+                                    _bubbleBody(m, isMine),
+                                  ],
+                                ),
+                              ),
                               _metaRow(m),
                             ],
                           ),

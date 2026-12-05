@@ -28,8 +28,7 @@ class _BubbleShooterScreenState extends State<BubbleShooterScreen>
   static const int startRows = 5;
   static final double _h3 = sqrt(3);
 
-  late final AnimationController _ticker;
-  final Stopwatch _sw = Stopwatch();
+  late final Ticker _ticker;
   final ValueNotifier<int> _tick = ValueNotifier(0);
   Duration _last = Duration.zero;
 
@@ -50,13 +49,7 @@ class _BubbleShooterScreenState extends State<BubbleShooterScreen>
   @override
   void initState() {
     super.initState();
-    _sw.start();
-    _ticker = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 1),
-    )
-      ..addListener(() => _onTick(_sw.elapsed))
-      ..repeat();
+    _ticker = createTicker(_onTick)..start();
     GameStore.getInt('bubble_best').then((v) {
       if (mounted) setState(() => _best = v);
     });
@@ -318,8 +311,8 @@ class _BubbleShooterScreenState extends State<BubbleShooterScreen>
   @override
   Widget build(BuildContext context) {
     return GameScaffold(
-      title: 'قاذفة الكرات',
       actions: const [SfxToggle()],
+      title: 'قاذفة الكرات',
       child: Column(children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
@@ -338,7 +331,7 @@ class _BubbleShooterScreenState extends State<BubbleShooterScreen>
               _w = c.maxWidth;
               _h = c.maxHeight;
               _r = _w / (2 * cols + 1);
-              _maxRows = max(6, ((_h - _r * 5) / (_r * _h3)).floor());
+              _maxRows = min(15, max(6, ((_h - _r * 5) / (_r * _h3)).floor()));
               return ClipRRect(
                 borderRadius: BorderRadius.circular(24),
                 child: GestureDetector(

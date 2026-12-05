@@ -81,12 +81,14 @@ class _MemoryScreenState extends State<MemoryScreen> {
     _first = -1;
     _moves++;
     if (_cards[a] == _cards[i]) {
+      _lock = true;
       await Future.delayed(const Duration(milliseconds: 350));
       if (!mounted) return;
       Sfx.play(SfxKind.good);
       setState(() {
         _done[a] = true;
         _done[i] = true;
+        _lock = false;
       });
       if (_done.every((e) => e)) _finish();
     } else {
@@ -211,8 +213,8 @@ class _MemoryScreenState extends State<MemoryScreen> {
   Widget build(BuildContext context) {
     final cols = _levels[_lv]['cols'] as int;
     return GameScaffold(
-      title: 'البطاقات المتشابهة',
       actions: const [SfxToggle()],
+      title: 'البطاقات المتشابهة',
       child: Stack(children: [
         Column(children: [
           Padding(
@@ -260,17 +262,24 @@ class _MemoryScreenState extends State<MemoryScreen> {
           Expanded(
             child: Padding(
               padding: const EdgeInsets.all(14),
-              child: GridView.builder(
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: _cards.length,
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: cols,
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: 0.85,
-                ),
-                itemBuilder: (_, i) => _card(i),
-              ),
+              child: LayoutBuilder(builder: (ctx, c) {
+                // نحسب نسبة البطاقة من المساحة المتاحة حتى لا تتقطع في المستوى الصعب
+                final rows = (_cards.length / cols).ceil();
+                final cw = (c.maxWidth - 10 * (cols - 1)) / cols;
+                final ch = (c.maxHeight - 10 * (rows - 1)) / rows;
+                final ratio = (cw / ch).clamp(0.5, 1.2).toDouble();
+                return GridView.builder(
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: _cards.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: cols,
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: ratio,
+                  ),
+                  itemBuilder: (_, i) => _card(i),
+                );
+              }),
             ),
           ),
           Padding(
