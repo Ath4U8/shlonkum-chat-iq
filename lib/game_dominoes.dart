@@ -129,6 +129,15 @@ class DominoTileW extends StatelessWidget {
       );
 }
 
+class _DPlaced {
+  final int idx;
+  final Rect rect;
+  final int near, far;
+  final Offset dir;
+  final bool dbl;
+  _DPlaced(this.idx, this.rect, this.near, this.far, this.dir, this.dbl);
+}
+
 class DominoScreen extends StatefulWidget {
   final Map? challenge;
   final bool iAmChallenger;
@@ -147,6 +156,7 @@ class DominoScreen extends StatefulWidget {
 
 class _DominoScreenState extends State<DominoScreen> {
   List<List<int>> _chain = [];
+  int _center = 0; // موقع اول قطعة لُعبت داخل السلسلة
   List<List<int>> _yard = [];
   Map<String, List<List<int>>> _hands = {};
   int _passes = 0;
@@ -186,6 +196,8 @@ class _DominoScreenState extends State<DominoScreen> {
 
   void _load(Map d) {
     _chain = _dTiles(d['chain']);
+    _center = int.tryParse('${d['c']}') ?? ((_chain.length - 1) ~/ 2);
+    if (_center < 0 || _center >= _chain.length) _center = 0;
     _yard = _dTiles(d['yard']);
     _passes = int.tryParse('${d['passes']}') ?? 0;
     final h = d['hands'];
@@ -197,6 +209,7 @@ class _DominoScreenState extends State<DominoScreen> {
 
   Map<String, dynamic> _toMap() => {
         'chain': _chain,
+        'c': _center,
         'hands': _hands,
         'yard': _yard,
         'passes': _passes,
@@ -296,12 +309,14 @@ class _DominoScreenState extends State<DominoScreen> {
     final a = t[0], b = t[1];
     if (_chain.isEmpty) {
       _chain.add([a, b]);
+      _center = 0;
     } else if (side == 'R') {
       final end = _chain.last[1];
       _chain.add(a == end ? [a, b] : [b, a]);
     } else {
       final st = _chain.first[0];
       _chain.insert(0, b == st ? [a, b] : [b, a]);
+      _center++;
     }
     _passes = 0;
     _sel = -1;
@@ -466,7 +481,7 @@ class _DominoScreenState extends State<DominoScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         radius: 16,
         child: Row(children: [
-          Text(widget.oppName,
+          Text('${widget.oppName} (${_theirs.length})',
               style: const TextStyle(
                   color: Colors.white, fontWeight: FontWeight.bold)),
           const SizedBox(width: 10),
@@ -492,6 +507,162 @@ class _DominoScreenState extends State<DominoScreen> {
         ]),
       );
 
+  static const Color _kEndL = Color(0xFFFFD25A); // طرف البداية (يسار)
+  static const Color _kEndR = Color(0xFF6EC8FF); // طرف النهاية (يمين)
+
+  // ---- تخطيط السلسلة: تبدأ من وسط الطاولة وتمتد للجهتين وتنعطف عند الحافة ----
+  List<_DPlaced>? _layoutChain(double s, double w, double h,
+      {bool strict = true}) {
+    final n = _chain.length;
+    if (n == 0) return [];
+    final bounds = Rect.fromLTWH(2, 2, w - 4, h - 4);
+    bool fits(Rect r) =>
+        !strict ||
+        (r.left >= bounds.left - 0.5 &&
+            r.top >= bounds.top - 0.5 &&
+            r.right <= bounds.right + 0.5 &&
+            r.bottom <= bounds.bottom + 0.5);
+    final c = _center.clamp(0, n - 1);
+    final ct = _chain[c];
+    final cd = ct[0] == ct[1];
+    final centerRect = Rect.fromCenter(
+        center: Offset(w / 2, h / 2),
+        width: cd ? s : s * 2,
+        height: cd ? s * 2 : s);
+    final out = <_DPlaced>[
+      _DPlaced(c, centerRect, ct[0], ct[1], const Offset(1, 0), cd)
+    ];
+    if (!fits(centerRect)) return null;
+
+    bool arm(bool right) {
+      final order = right
+          ? [for (var i = c + 1; i < n; i++) i]
+          : [for (var i = c - 1; i >= 0; i--) i];
+      var d = right ? const Offset(1, 0) : const Offset(-1, 0);
+      final turns = right
+          ? const [Offset(0, 1), Offset(-1, 0)]
+          : const [Offset(0, -1), Offset(1, 0)];
+      var turnN = 0;
+      var p = right ? centerRect.centerRight : centerRect.centerLeft;
+      var last = centerRect;
+      for (final i in order) {
+        final t = _chain[i];
+        final dbl = t[0] == t[1];
+        final len = dbl ? s : s * 2;
+        final thick = dbl ? s * 2 : s;
+        Rect rectFor(Offset start, Offset dir) {
+          final ctr = start + dir * (len / 2);
+          return dir.dx != 0
+              ? Rect.fromCenter(center: ctr, width: len, height: thick)
+              : Rect.fromCenter(center: ctr, width: thick, height: len);
+        }
+
+        var start = p;
+        var r = rectFor(start, d);
+        if (!fits(r)) {
+          if (turnN >= 2) return false;
+          final d2 = turns[turnN];
+          final along = d2.dx != 0 ? last.width : last.height;
+          start = last.center + d2 * (along / 2);
+          r = rectFor(start, d2);
+          if (!fits(r)) return false;
+          turnN++;
+          d = d2;
+        }
+        out.add(_DPlaced(i, r, right ? t[0] : t[1], right ? t[1] : t[0], d, dbl));
+        p = start + d * len;
+        last = r;
+      }
+      return true;
+    }
+
+    if (!arm(true) || !arm(false)) return null;
+    if (strict) {
+      for (var i = 0; i < out.length; i++) {
+        for (var j = i + 1; j < out.length; j++) {
+          if (out[i].rect.deflate(1.5).overlaps(out[j].rect.deflate(1.5))) {
+            return null;
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  Widget _placedTile(_DPlaced p, double s) {
+    final d = p.dir;
+    int a, b;
+    bool vert;
+    if (p.dbl) {
+      a = p.near;
+      b = p.far;
+      vert = d.dx != 0; // القطعة المزدوجة عمودية على اتجاه السلسلة
+    } else if (d.dx > 0) {
+      a = p.near; b = p.far; vert = false;
+    } else if (d.dx < 0) {
+      a = p.far; b = p.near; vert = false;
+    } else if (d.dy > 0) {
+      a = p.near; b = p.far; vert = true;
+    } else {
+      a = p.far; b = p.near; vert = true;
+    }
+    Color? glow;
+    if (_chain.length == 1 || p.idx == 0) {
+      glow = _kEndL;
+    } else if (p.idx == _chain.length - 1) {
+      glow = _kEndR;
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        boxShadow: glow == null
+            ? null
+            : [BoxShadow(color: glow.withOpacity(0.9), blurRadius: 12)],
+      ),
+      child: DominoTileW(a, b, s: s, vertical: vert),
+    );
+  }
+
+  Widget _pile() => GestureDetector(
+        onTap: _drawTap,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          SizedBox(
+            width: 46,
+            height: 60,
+            child: Stack(children: [
+              for (var k = 2; k >= 0; k--)
+                Positioned(
+                  left: k * 3.0,
+                  top: k * 3.0,
+                  child: Opacity(
+                    opacity: _yard.isEmpty ? 0.25 : 1,
+                    child: Container(
+                      width: 36,
+                      height: 50,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE9DDBB),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFF8A7440)),
+                        boxShadow: const [
+                          BoxShadow(color: Colors.black45, blurRadius: 4)
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ]),
+          ),
+          const SizedBox(height: 4),
+          Text('${_yard.length}',
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15)),
+          const Text('السحب',
+              style: TextStyle(color: Colors.white60, fontSize: 11)),
+        ]),
+      );
+
   Widget _board() => Container(
         decoration: BoxDecoration(
           gradient: const RadialGradient(
@@ -504,64 +675,113 @@ class _DominoScreenState extends State<DominoScreen> {
             BoxShadow(color: Colors.black45, blurRadius: 16, offset: Offset(0, 8))
           ],
         ),
-        child: _chain.isEmpty
-            ? const Center(
-                child: Text('ابدأ بأي قطعة',
-                    style: TextStyle(color: Colors.white60, fontSize: 16)))
-            : SingleChildScrollView(
-                padding: const EdgeInsets.all(12),
-                // الاتجاه ثابت من اليسار لليمين حتى تتطابق نقاط القطع المتجاورة
-                // (التطبيق عربي RTL وبدونه تنعكس السلسلة)
-                child: Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: Center(
-                    child: Wrap(
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 3,
-                      runSpacing: 8,
-                      children: [
-                        for (final t in _chain)
-                          DominoTileW(t[0], t[1],
-                              s: 30, vertical: t[0] == t[1]),
-                      ],
-                    ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(22),
+          child: LayoutBuilder(builder: (ctx, c) {
+            const pileW = 66.0;
+            final w = c.maxWidth - pileW;
+            final h = c.maxHeight;
+            var s = 8.0;
+            List<_DPlaced>? placed;
+            for (var cand = 44.0; cand >= 8; cand -= 2) {
+              final r = _layoutChain(cand, w, h);
+              if (r != null) {
+                s = cand;
+                placed = r;
+                break;
+              }
+            }
+            placed ??= _layoutChain(8, w, h, strict: false) ?? [];
+            return Stack(children: [
+              if (_chain.isEmpty)
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  width: w,
+                  height: h,
+                  child: const Center(
+                    child: Text('ابدأ بأي قطعة',
+                        style: TextStyle(color: Colors.white60, fontSize: 18)),
                   ),
                 ),
+              for (final p in placed)
+                Positioned.fromRect(rect: p.rect, child: _placedTile(p, s)),
+              Positioned(
+                right: 4,
+                top: 0,
+                bottom: 0,
+                width: pileW - 8,
+                child: Center(child: _pile()),
               ),
+            ]);
+          }),
+        ),
+      );
+
+  Widget _endChip(String label, int v, Color c) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: c.withOpacity(0.16),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: c, width: 1.4),
+        ),
+        child: Text('$label: $v',
+            style: TextStyle(color: c, fontWeight: FontWeight.bold, fontSize: 14)),
+      );
+
+  Widget _endsBar() => Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          _endChip('اليسار', _chain.first[0], _kEndL),
+          const SizedBox(width: 10),
+          _endChip('اليمين', _chain.last[1], _kEndR),
+        ]),
       );
 
   Widget _hand() => SizedBox(
-        height: 104,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          itemCount: _mine.length,
-          separatorBuilder: (_, __) => const SizedBox(width: 8),
-          itemBuilder: (_, i) {
-            final t = _mine[i];
-            final ok = _myTurn && _fits(t);
-            final sel = i == _sel;
-            return GestureDetector(
-              onTap: () => _tapTile(i),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                margin: EdgeInsets.only(top: sel ? 0 : 10, bottom: sel ? 10 : 0),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(10),
-                  boxShadow: ok
-                      ? [BoxShadow(color: kGold.withOpacity(0.8), blurRadius: 14)]
-                      : null,
-                ),
-                child: Opacity(
-                  opacity: _myTurn && !ok ? 0.5 : 1,
-                  child: DominoTileW(t[0], t[1], s: 40, vertical: true),
-                ),
+        height: 122,
+        child: LayoutBuilder(
+          builder: (ctx, c) => SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: c.maxWidth - 28),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (var i = 0; i < _mine.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: _handTile(i),
+                    ),
+                ],
               ),
-            );
-          },
+            ),
+          ),
         ),
       );
+
+  Widget _handTile(int i) {
+    final t = _mine[i];
+    final ok = _myTurn && _fits(t);
+    final sel = i == _sel;
+    return GestureDetector(
+      onTap: () => _tapTile(i),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        margin: EdgeInsets.only(top: sel ? 0 : 14, bottom: sel ? 14 : 0),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(10),
+          boxShadow:
+              ok ? [BoxShadow(color: kGold.withOpacity(0.9), blurRadius: 16)] : null,
+        ),
+        child: Opacity(
+          opacity: _myTurn && !ok ? 0.45 : 1,
+          child: DominoTileW(t[0], t[1], s: 46, vertical: true),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -585,6 +805,7 @@ class _DominoScreenState extends State<DominoScreen> {
                 child: _board(),
               ),
             ),
+            if (_chain.isNotEmpty) _endsBar(),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Text(_status,
@@ -597,10 +818,10 @@ class _DominoScreenState extends State<DominoScreen> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  goldButton('من اليسار', () => _chooseSide('L'),
+                  goldButton('من اليسار (${_chain.first[0]})', () => _chooseSide('L'),
                       icon: Icons.west),
                   const SizedBox(width: 10),
-                  goldButton('من اليمين', () => _chooseSide('R'),
+                  goldButton('من اليمين (${_chain.last[1]})', () => _chooseSide('R'),
                       icon: Icons.east),
                 ]),
               ),
