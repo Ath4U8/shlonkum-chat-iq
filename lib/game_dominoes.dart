@@ -525,50 +525,58 @@ class _DominoScreenState extends State<DominoScreen> {
   // مسار متصل كالثعبان: كل قطعة تلتصق مباشرة بنهاية القطعة قبلها، وحين
   // تصل للحافة يلتف الصف للاسفل ويكمل من نفس نقطة الالتفاف بلا فجوة،
   // فلا يظهر كسطرين منفصلين بل كخط واحد متواصل.
+  // سلسلة واحدة متصلة بلا أي فجوة: الصفوف ملتصقة ببعضها تماماً (بلا مسافة
+  // رأسية)، وقطعة الالتفاف نفسها تُرسم عمودية بطول صفين، فتلامس القطعة
+  // التي فوقها والقطعة التي تحتها معاً، فتصير جسراً حقيقياً لا فراغاً.
   Widget _snake(double maxW) {
     const s = 30.0;
-    const gap = 2.0;
-    const vgap = 6.0;
-    final rowH = s * 2 + vgap; // يكفي لارتفاع القطعة المزدوجة العمودية
-    double x = 0, y = 0;
+    const flatW = s * 2;
+    const turnW = s;
+    double x = 0;
+    int row = 0;
     int dir = 1;
-    double maxX = 0, maxY = rowH;
+    double maxX = 0;
+    int maxRow = 0;
     final widgets = <Widget>[];
     for (final t in _chain) {
-      final dbl = t[0] == t[1];
-      final tw = dbl ? s : s * 2;
-      final th = dbl ? s * 2 : s;
-      if (dir == 1 && x > 0 && x + tw > maxW) {
-        dir = -1;
-        y += rowH;
-      } else if (dir == -1 && x < maxW && x - tw < 0) {
-        dir = 1;
-        y += rowH;
-      }
-      final left = dir == 1 ? x : x - tw;
-      final top = y + (rowH - vgap - th) / 2;
-      // عند الالتفاف نعكس عرض القطعة، حتى تبقى النقطة الملتصقة
-      // بالقطعة السابقة بنفس جهة التلامس الصحيحة.
-      final a = dir == 1 ? t[0] : t[1];
-      final b = dir == 1 ? t[1] : t[0];
-      widgets.add(Positioned(
-        left: left,
-        top: top,
-        width: tw,
-        height: th,
-        child: DominoTileW(a, b, s: s, vertical: dbl),
-      ));
-      if (dir == 1) {
-        x += tw + gap;
+      final top = row * s;
+      final turn = (dir == 1 && x > 0 && x + flatW > maxW) ||
+          (dir == -1 && x < maxW && x - flatW < 0);
+      if (turn) {
+        // قطعة الالتفاف: أعلاها القيمة القادمة من الصف السابق، وأسفلها
+        // القيمة الجديدة التي يكمل عليها الصف التالي، بصرف النظر عن
+        // اتجاه الحركة قبل الالتفاف.
+        final left = dir == 1 ? x : x - turnW;
+        widgets.add(Positioned(
+          left: left,
+          top: top,
+          width: turnW,
+          height: s * 2,
+          child: DominoTileW(t[0], t[1], s: s, vertical: true),
+        ));
+        maxX = max(maxX, left + turnW);
+        row += 1;
+        maxRow = max(maxRow, row);
+        dir = -dir;
       } else {
-        x -= tw + gap;
+        final left = dir == 1 ? x : x - flatW;
+        final a = dir == 1 ? t[0] : t[1];
+        final b = dir == 1 ? t[1] : t[0];
+        widgets.add(Positioned(
+          left: left,
+          top: top,
+          width: flatW,
+          height: s,
+          child: DominoTileW(a, b, s: s, vertical: false),
+        ));
+        x = dir == 1 ? left + flatW : left;
+        maxX = max(maxX, left + flatW);
+        maxRow = max(maxRow, row);
       }
-      maxX = max(maxX, left + tw);
-      maxY = max(maxY, y + rowH - vgap);
     }
     return SizedBox(
       width: maxW,
-      height: maxY,
+      height: (maxRow + 1) * s,
       child: Stack(children: widgets),
     );
   }
