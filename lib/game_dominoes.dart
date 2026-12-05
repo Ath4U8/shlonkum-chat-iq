@@ -511,24 +511,67 @@ class _DominoScreenState extends State<DominoScreen> {
             : SingleChildScrollView(
                 padding: const EdgeInsets.all(12),
                 child: Center(
-                  // اتجاه ثابت من اليسار لليمين: وإلا ينعكس ترتيب القطع في التطبيق العربي
+                  // اتجاه ثابت من اليسار لليمين، والسلسلة تلتف كالثعبان
                   child: Directionality(
                     textDirection: TextDirection.ltr,
-                    child: Wrap(
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 3,
-                      runSpacing: 8,
-                      children: [
-                        for (final t in _chain)
-                          DominoTileW(t[0], t[1],
-                              s: 30, vertical: t[0] == t[1]),
-                      ],
+                    child: LayoutBuilder(
+                      builder: (c, cons) => _snake(cons.maxWidth),
                     ),
                   ),
                 ),
               ),
       );
+
+  // مسار متصل كالثعبان: كل قطعة تلتصق مباشرة بنهاية القطعة قبلها، وحين
+  // تصل للحافة يلتف الصف للاسفل ويكمل من نفس نقطة الالتفاف بلا فجوة،
+  // فلا يظهر كسطرين منفصلين بل كخط واحد متواصل.
+  Widget _snake(double maxW) {
+    const s = 30.0;
+    const gap = 2.0;
+    const vgap = 6.0;
+    final rowH = s * 2 + vgap; // يكفي لارتفاع القطعة المزدوجة العمودية
+    double x = 0, y = 0;
+    int dir = 1;
+    double maxX = 0, maxY = rowH;
+    final widgets = <Widget>[];
+    for (final t in _chain) {
+      final dbl = t[0] == t[1];
+      final tw = dbl ? s : s * 2;
+      final th = dbl ? s * 2 : s;
+      if (dir == 1 && x > 0 && x + tw > maxW) {
+        dir = -1;
+        y += rowH;
+      } else if (dir == -1 && x < maxW && x - tw < 0) {
+        dir = 1;
+        y += rowH;
+      }
+      final left = dir == 1 ? x : x - tw;
+      final top = y + (rowH - vgap - th) / 2;
+      // عند الالتفاف نعكس عرض القطعة، حتى تبقى النقطة الملتصقة
+      // بالقطعة السابقة بنفس جهة التلامس الصحيحة.
+      final a = dir == 1 ? t[0] : t[1];
+      final b = dir == 1 ? t[1] : t[0];
+      widgets.add(Positioned(
+        left: left,
+        top: top,
+        width: tw,
+        height: th,
+        child: DominoTileW(a, b, s: s, vertical: dbl),
+      ));
+      if (dir == 1) {
+        x += tw + gap;
+      } else {
+        x -= tw + gap;
+      }
+      maxX = max(maxX, left + tw);
+      maxY = max(maxY, y + rowH - vgap);
+    }
+    return SizedBox(
+      width: maxW,
+      height: maxY,
+      child: Stack(children: widgets),
+    );
+  }
 
   Widget _hand() => SizedBox(
         height: 104,

@@ -1525,114 +1525,89 @@ IqSticker? findSticker(String text) {
   return null;
 }
 
-// ملصق عراقي فاخر: تدرج لوني + زخارف + اطار ذهبي مزدوج + اشراقة خلف الرمز
+// ملصق عراقي بلا خلفية ولا فقاعة: رمز كبير + نص بتدرج لوني خاص بكل ملصق،
+// بحد داكن رفيع وظل ناعم، وزخرفة ماسية صغيرة حوله ليظهر واضحاً فوق أي خلفية.
 Widget stickerCard(IqSticker s) {
-  final light = shadeColor(s.color, 0.14);
-  final dark = shadeColor(s.color, -0.16);
-  return Container(
-    decoration: BoxDecoration(
-      gradient: LinearGradient(
-        begin: Alignment.topRight,
-        end: Alignment.bottomLeft,
-        colors: [light, s.color, dark],
-      ),
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: kGoldLight, width: 2),
-      boxShadow: [
-        BoxShadow(
-          color: s.color.withOpacity(0.45),
-          blurRadius: 10,
-          offset: const Offset(0, 5),
+  final light = shadeColor(s.color, 0.22);
+  final dark = shadeColor(s.color, -0.22);
+  Widget diamond() => Transform.rotate(
+        angle: pi / 4,
+        child: Container(
+          width: 5,
+          height: 5,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(colors: [kGoldLight, s.color]),
+          ),
         ),
-      ],
-    ),
-    child: ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          const GeoPattern(color: Color(0x2AFFFFFF), cell: 30),
-          Positioned(
-            top: -18,
-            left: 0,
-            right: 0,
-            child: Center(
-              child: Container(
-                width: 90,
-                height: 90,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [
-                      Colors.white.withOpacity(0.34),
-                      Colors.white.withOpacity(0.0),
-                    ],
+      );
+  return SizedBox(
+    width: 140,
+    height: 120,
+    child: Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          s.emoji,
+          style: const TextStyle(
+            fontSize: 44,
+            shadows: [
+              Shadow(color: Color(0x55000000), blurRadius: 8, offset: Offset(0, 4)),
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        diamond(),
+        const SizedBox(height: 4),
+        Stack(
+          alignment: Alignment.center,
+          children: [
+            // حد داكن رفيع حول النص (نسخ مزاحة بالاتجاهات الاربعة)، خارج
+            // التدرج اللوني حتى يبقى الحد غامقاً ولا يتلون بالتدرج
+            for (final o in const [
+              Offset(-1, 0), Offset(1, 0), Offset(0, -1), Offset(0, 1),
+            ])
+              Transform.translate(
+                offset: o,
+                child: Text(
+                  s.text,
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.elMessiri(
+                    color: Colors.black.withOpacity(0.55),
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w900,
+                    height: 1.15,
                   ),
                 ),
               ),
-            ),
-          ),
-          Positioned(
-            top: 5,
-            right: 5,
-            child: Transform.rotate(
-              angle: pi / 4,
-              child: Container(width: 6, height: 6, color: kGoldLight),
-            ),
-          ),
-          Positioned(
-            bottom: 5,
-            left: 5,
-            child: Transform.rotate(
-              angle: pi / 4,
-              child: Container(width: 6, height: 6, color: kGoldLight),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(6),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  s.emoji,
-                  style: const TextStyle(
-                    fontSize: 34,
-                    shadows: [
-                      Shadow(
-                        color: Color(0x66000000),
-                        blurRadius: 6,
-                        offset: Offset(0, 3),
-                      ),
-                    ],
-                  ),
+            ShaderMask(
+              blendMode: BlendMode.srcIn,
+              shaderCallback: (r) => LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [light, s.color, dark],
+              ).createShader(r),
+              child: Text(
+                s.text,
+                maxLines: 2,
+                textAlign: TextAlign.center,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.elMessiri(
+                  color: Colors.white,
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w900,
+                  height: 1.15,
+                  shadows: const [
+                    Shadow(color: Color(0x44000000), blurRadius: 3, offset: Offset(0, 1)),
+                  ],
                 ),
-                const SizedBox(height: 3),
-                Flexible(
-                  child: Text(
-                    s.text,
-                    maxLines: 2,
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.elMessiri(
-                      color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                      height: 1.15,
-                      shadows: const [
-                        Shadow(
-                          color: Color(0x88000000),
-                          blurRadius: 4,
-                          offset: Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
+      ],
     ),
   );
 }
@@ -3493,19 +3468,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 color: kNight,
               ),
             ),
-            subtitle: Row(
-              children: [
-                Text(num, textDirection: TextDirection.ltr),
-                const SizedBox(width: 8),
-                Text(
-                  online ? 'متصل' : 'غير متصل',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: online ? Colors.green : Colors.red,
-                  ),
-                ),
-              ],
-            ),
+            // النقطة الملونة على الصورة تكفي لبيان الحالة، بدون نص
+            subtitle: Text(num, textDirection: TextDirection.ltr),
             trailing: _unreadBadge(unread),
             onTap: () async {
               _inChat = true;
@@ -3853,7 +3817,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                   const Text('🇮🇶', style: TextStyle(fontSize: 22)),
                   const SizedBox(width: 8),
                   Text(
-                    _tab.index == 1 ? 'المجموعات' : 'شلونكم چات',
+                    _tab.index == 1 ? 'المجموعات' : 'جهات الاتصال',
                     style: const TextStyle(
                       color: kNight,
                       fontWeight: FontWeight.w900,
@@ -4540,6 +4504,8 @@ class _Screen5ChatState extends State<Screen5Chat>
   bool _showPanel = false;
   bool _busy = false;
   bool _online = false;
+  bool _typing = false;
+  DateTime _lastTypingPing = DateTime.fromMillisecondsSinceEpoch(0);
   int _prevIncoming = -1;
   int _namesTried = 0;
   Timer? _timer;
@@ -4551,9 +4517,21 @@ class _Screen5ChatState extends State<Screen5Chat>
     super.initState();
     _online = widget.isOnline;
     if (_isGroup) _loadNames();
+    if (!_isGroup) _ctrl.addListener(_onTypingChanged);
     WidgetsBinding.instance.addObserver(this);
     _load();
     _timer = Timer.periodic(const Duration(seconds: 3), (_) => _load());
+  }
+
+  // يرسل اشارة "اكتب" للخادم بحد اقصى كل 3 ثوانٍ اثناء الكتابة الفعلية
+  void _onTypingChanged() {
+    if (_isGroup) return;
+    if (_ctrl.text.trim().isEmpty) return;
+    final now = DateTime.now();
+    if (now.difference(_lastTypingPing).inSeconds < 3) return;
+    _lastTypingPing = now;
+    ApiClient.rpc('iq_set_typing', {'p_to': widget.friendNumber})
+        .catchError((_) => null);
   }
 
   // لا نوقف الجلب في الخلفية: توقفه كان سبب تاخر وصول الرسائل
@@ -4571,6 +4549,7 @@ class _Screen5ChatState extends State<Screen5Chat>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _ctrl.removeListener(_onTypingChanged);
     _ctrl.dispose();
     _scroll.dispose();
     super.dispose();
@@ -4656,14 +4635,13 @@ class _Screen5ChatState extends State<Screen5Chat>
               '(and(sender_number.eq.$me,receiver_number.eq.$peer),and(sender_number.eq.$peer,receiver_number.eq.$me))',
           'order': 'created_at.asc',
         });
-        // حالة الصديق (متصل / غير متصل)
+        // حالة الصديق: متصل/غير متصل + هل يكتب الان، بطلب واحد
         try {
-          final p = await ApiClient.getRows('profiles', {
-            'select': 'is_online,last_seen',
-            'personal_number': 'eq.$peer',
-            'limit': '1',
-          });
-          if (p.isNotEmpty) _online = presenceOnline(p[0] as Map);
+          final r = await ApiClient.rpc('iq_peer_state', {'p_peer': peer});
+          if (r is Map) {
+            _online = presenceOnline(r);
+            _typing = r['typing'] == true;
+          }
         } catch (_) {}
       }
 
@@ -5045,15 +5023,16 @@ class _Screen5ChatState extends State<Screen5Chat>
     );
   }
 
+  // عين مغمضة = وصلت الرسالة، عين مفتوحة = قرأها الصديق
   Widget _readIcon(Map m) {
     if (_isGroup) return const SizedBox();
     final isMine = m['sender_number'] == LocalStore.personalNumber;
     if (!isMine) return const SizedBox();
     final read = m['is_read'] == true;
     return Icon(
-      read ? Icons.done_all : Icons.done,
+      read ? Icons.visibility : Icons.visibility_off,
       size: 15,
-      color: read ? Colors.blue : Colors.black45,
+      color: read ? kRoyal : Colors.black38,
     );
   }
 
@@ -5192,9 +5171,28 @@ class _Screen5ChatState extends State<Screen5Chat>
           child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            widget.friendName,
-            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+          Row(
+            children: [
+              Flexible(
+                child: Text(
+                  widget.friendName,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 19, fontWeight: FontWeight.bold),
+                ),
+              ),
+              if (_typing) ...[
+                const SizedBox(width: 6),
+                const Text(
+                  'يكتب...',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: kGoldLight,
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
+              ],
+            ],
           ),
           Row(
             children: [
@@ -5204,6 +5202,7 @@ class _Screen5ChatState extends State<Screen5Chat>
                 textDirection: TextDirection.ltr,
               ),
               const SizedBox(width: 6),
+              // النقطة الملونة فقط تبيّن الحالة (بدون نص متصل/غير متصل)
               Container(
                 width: 9,
                 height: 9,
@@ -5211,11 +5210,6 @@ class _Screen5ChatState extends State<Screen5Chat>
                   color: _online ? Colors.greenAccent : Colors.redAccent,
                   shape: BoxShape.circle,
                 ),
-              ),
-              const SizedBox(width: 4),
-              Text(
-                _online ? 'متصل' : 'غير متصل',
-                style: const TextStyle(fontSize: 12, color: Colors.white70),
               ),
             ],
           ),
@@ -5300,40 +5294,16 @@ class _Screen5ChatState extends State<Screen5Chat>
                                 : CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Container(
-                                constraints: BoxConstraints(maxWidth: maxW),
-                                margin:
-                                    const EdgeInsets.fromLTRB(12, 4, 12, 0),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  gradient: isMine ? kMineGradient : null,
-                                  color: isMine ? null : Colors.white,
-                                  borderRadius: BorderRadius.only(
-                                    topLeft: const Radius.circular(18),
-                                    topRight: const Radius.circular(18),
-                                    bottomLeft:
-                                        Radius.circular(isMine ? 18 : 4),
-                                    bottomRight:
-                                        Radius.circular(isMine ? 4 : 18),
-                                  ),
-                                  boxShadow: const [
-                                    BoxShadow(
-                                      color: Color(0x14000000),
-                                      blurRadius: 4,
-                                      offset: Offset(0, 1),
-                                    ),
-                                  ],
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    if (_isGroup && !isMine)
-                                      Padding(
-                                        padding:
-                                            const EdgeInsets.only(bottom: 4),
+                              Builder(builder: (_) {
+                                // الملصقات بلا خلفية ولا فقاعة محادثة حولها
+                                final isSticker =
+                                    (m['message_type'] ?? 'text')
+                                            .toString() ==
+                                        'sticker';
+                                final nameTag = (_isGroup && !isMine)
+                                    ? Padding(
+                                        padding: const EdgeInsets.only(
+                                            bottom: 4, right: 12, left: 12),
                                         child: Text(
                                           _names[sender] ?? sender,
                                           style: const TextStyle(
@@ -5342,11 +5312,71 @@ class _Screen5ChatState extends State<Screen5Chat>
                                             color: kRoyal,
                                           ),
                                         ),
+                                      )
+                                    : const SizedBox.shrink();
+                                if (isSticker) {
+                                  return Column(
+                                    crossAxisAlignment: isMine
+                                        ? CrossAxisAlignment.end
+                                        : CrossAxisAlignment.start,
+                                    children: [
+                                      nameTag,
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(
+                                            12, 4, 12, 0),
+                                        child: _bubbleBody(m, isMine),
                                       ),
-                                    _bubbleBody(m, isMine),
-                                  ],
-                                ),
-                              ),
+                                    ],
+                                  );
+                                }
+                                return Container(
+                                  constraints: BoxConstraints(maxWidth: maxW),
+                                  margin:
+                                      const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    gradient: isMine ? kMineGradient : null,
+                                    color: isMine ? null : Colors.white,
+                                    borderRadius: BorderRadius.only(
+                                      topLeft: const Radius.circular(18),
+                                      topRight: const Radius.circular(18),
+                                      bottomLeft:
+                                          Radius.circular(isMine ? 18 : 4),
+                                      bottomRight:
+                                          Radius.circular(isMine ? 4 : 18),
+                                    ),
+                                    boxShadow: const [
+                                      BoxShadow(
+                                        color: Color(0x14000000),
+                                        blurRadius: 4,
+                                        offset: Offset(0, 1),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      if (_isGroup && !isMine)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                              bottom: 4),
+                                          child: Text(
+                                            _names[sender] ?? sender,
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: kRoyal,
+                                            ),
+                                          ),
+                                        ),
+                                      _bubbleBody(m, isMine),
+                                    ],
+                                  ),
+                                );
+                              }),
                               _metaRow(m),
                             ],
                           ),
