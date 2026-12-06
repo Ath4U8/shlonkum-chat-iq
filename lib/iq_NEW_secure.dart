@@ -5454,15 +5454,8 @@ class _Screen5ChatState extends State<Screen5Chat>
                 ),
               ),
               if (_typing) ...[
-                const SizedBox(width: 6),
-                const Text(
-                  'يكتب...',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: kGoldLight,
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
+                const SizedBox(width: 8),
+                const TypingPen(),
               ],
             ],
           ),
@@ -9965,4 +9958,170 @@ class _TriviaVsScreenState extends State<TriviaVsScreen> {
       ),
     );
   }
+}
+
+// ---------------------- رمز "صديقي يكتب الان" ----------------------
+// ورقة بسطورها وفوقها يد تمسك قلماً أزرق وتكتب (يظهر فقط اثناء كتابة الصديق)
+class TypingPen extends StatefulWidget {
+  const TypingPen({super.key});
+  @override
+  State<TypingPen> createState() => _TypingPenState();
+}
+
+class _TypingPenState extends State<TypingPen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1200),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 38,
+        height: 38,
+        child: AnimatedBuilder(
+          animation: _c,
+          builder: (_, __) =>
+              CustomPaint(painter: _TypingPenPainter(_c.value)),
+        ),
+      );
+}
+
+class _TypingPenPainter extends CustomPainter {
+  final double t; // 0..1
+  _TypingPenPainter(this.t);
+
+  static const _navy = Color(0xFF1B2F5E);
+  static const _skin = Color(0xFFFBB98A);
+
+  Paint _fill(Color c) => Paint()..color = c;
+  Paint _line(Color c, double w) => Paint()
+    ..color = c
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = w
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // الرسم بإحداثيات الصورة الاصلية (حوالي 660 x 660) ثم يُصغَّر
+    canvas.save();
+    canvas.scale(size.width / 660);
+    canvas.translate(-180, -190);
+
+    // ---- الورقة ----
+    final paper = Path()
+      ..moveTo(190, 295)
+      ..lineTo(495, 212)
+      ..lineTo(598, 275)
+      ..lineTo(700, 712)
+      ..lineTo(318, 805)
+      ..close();
+    canvas.drawPath(paper, _fill(const Color(0xFFEAF2F8)));
+    // طيّة الزاوية
+    final fold = Path()
+      ..moveTo(495, 212)
+      ..lineTo(598, 275)
+      ..lineTo(515, 296)
+      ..close();
+    canvas.drawPath(fold, _fill(const Color(0xFFC6D7E2)));
+    canvas.drawPath(paper, _line(_navy, 14));
+
+    // ---- السطور ----
+    final txt = _line(const Color(0xFF8DB8C8), 13);
+    for (final l in const [
+      [262, 360, 408, 328],
+      [280, 435, 558, 368],
+      [288, 468, 566, 404],
+      [298, 505, 575, 440],
+      [308, 543, 525, 492],
+      [318, 580, 490, 538],
+      [326, 616, 437, 590],
+    ]) {
+      canvas.drawLine(Offset(l[0].toDouble(), l[1].toDouble()),
+          Offset(l[2].toDouble(), l[3].toDouble()), txt);
+    }
+
+    // ---- الخط الذي يُكتب الان (يطول ويقصر مع حركة القلم) ----
+    final wave = sin(2 * pi * t);
+    final squiggle = Path()
+      ..moveTo(350, 716)
+      ..cubicTo(380, 690, 410, 702, 440, 690);
+    final m = squiggle.computeMetrics().first;
+    final prog = 0.55 + 0.45 * ((wave + 1) / 2);
+    canvas.drawPath(m.extractPath(0, m.length * prog), _line(_navy, 12));
+
+    // ---- القلم واليد (يتحركان قليلاً) ----
+    canvas.translate(30 * wave, 8 * sin(4 * pi * t));
+
+    const tip = Offset(452, 688);
+    const top = Offset(742, 356);
+    Offset at(double k) => Offset.lerp(tip, top, k)!;
+    // جسم القلم
+    final butt = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.butt;
+    canvas.drawLine(at(0.12), top, butt..color = _navy..strokeWidth = 66);
+    canvas.drawCircle(top, 33, _fill(_navy));
+    canvas.drawLine(
+        at(0.12), top, butt..color = const Color(0xFF3F76C8)..strokeWidth = 50);
+    canvas.drawCircle(top, 25, _fill(const Color(0xFF3F76C8)));
+    // حلقتان ذهبية وبرتقالية
+    canvas.drawLine(at(0.58), at(0.64), butt..color = const Color(0xFFE6A02A)..strokeWidth = 52);
+    canvas.drawLine(at(0.9), at(0.94), butt..color = const Color(0xFFF5A623)..strokeWidth = 50);
+    // رأس القلم
+    final nib = Path()
+      ..moveTo(452, 688)
+      ..lineTo(466, 636)
+      ..lineTo(506, 664)
+      ..close();
+    canvas.drawPath(nib, _fill(const Color(0xFFF6B14A)));
+    canvas.drawPath(nib, _line(_navy, 12));
+
+    // ---- اليد ----
+    final hand = Path()
+      ..moveTo(478, 590)
+      ..cubicTo(480, 540, 520, 478, 570, 468)
+      ..lineTo(615, 462)
+      ..cubicTo(640, 462, 665, 464, 690, 468)
+      ..cubicTo(740, 490, 800, 550, 838, 586)
+      ..lineTo(806, 706)
+      ..cubicTo(770, 700, 720, 695, 690, 688)
+      ..cubicTo(650, 690, 630, 682, 612, 672)
+      ..cubicTo(590, 684, 560, 682, 548, 655)
+      ..cubicTo(530, 665, 510, 640, 520, 620)
+      ..cubicTo(495, 625, 470, 610, 478, 590)
+      ..close();
+    canvas.drawPath(hand, _fill(_skin));
+    canvas.drawPath(hand, _line(_navy, 12));
+    // الابهام
+    final thumb = Path()
+      ..moveTo(528, 598)
+      ..cubicTo(570, 594, 620, 592, 668, 580);
+    canvas.drawPath(thumb, _line(_navy, 52));
+    canvas.drawPath(thumb, _line(_skin, 40));
+    // خطوط الاصابع
+    final f = _line(_navy, 9);
+    canvas.drawPath(
+        Path()
+          ..moveTo(556, 622)
+          ..quadraticBezierTo(566, 645, 560, 662),
+        f);
+    canvas.drawPath(
+        Path()
+          ..moveTo(592, 625)
+          ..quadraticBezierTo(604, 646, 598, 666),
+        f);
+
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _TypingPenPainter o) => o.t != t;
 }
