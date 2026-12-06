@@ -72,7 +72,9 @@ class Sfx {
     } catch (_) {}
     // تجهيز ملفات الأصوات بعد انتهاء فتح التطبيق حتى لا يتأخر
     // ابكر من قبل: صوت اول رسالة كان يضيع لأن التجهيز لم يكتمل
-    Future.delayed(const Duration(milliseconds: 700), _warm);
+    // 3 ثوانٍ: حتى لا يتزاحم فك الاصوات وانشاء المشغلات مع فتح التطبيق
+    // (صوت الارسال يُجهَّز ايضا عند فتح اي محادثة عبر Sfx.prepare)
+    Future.delayed(const Duration(seconds: 3), _warm);
   }
 
   static Future<void> setEnabled(bool v) async {

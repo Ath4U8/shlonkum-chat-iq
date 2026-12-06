@@ -955,6 +955,10 @@ class ApiClient {
   // اضافة صف او اكثر وارجاع الصفوف المضافة
   static Future<List> insertReturning(String table, Object body) async {
     final res = await _request('POST', table, null, body: body);
+    // 409 = المعرّف client_id موجود: الرسالة وصلت من محاولة سابقة، لا نكررها
+    if (res.statusCode == 409 && body is Map && body['client_id'] != null) {
+      return [];
+    }
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw Exception('HTTP ${res.statusCode}: ${res.body}');
     }
@@ -2066,21 +2070,24 @@ class _SplashGateState extends State<SplashGate>
 
   Future<void> _check() async {
     await Future.delayed(const Duration(milliseconds: 500));
-    var has = await LocalStore.load();
-    if (has) {
-      final ok = await ApiClient.renewSession();
-      if (!ok) {
-        LocalStore.token = '';
-        await LocalStore.save();
-        has = false;
-      }
-    }
+    final has = await LocalStore.load();
     if (!mounted) return;
     if (has) {
-      Navigator.pushReplacement(
-        context,
+      // نفتح التطبيق فورا ونجدد الجلسة بالخلفية: الانتظار هنا كان يؤخر الفتح
+      // عدة ثوانٍ عند بطء الشبكة. اذا رفض الخادم الجلسة صراحة نرجع لشاشة الدخول.
+      final nav = Navigator.of(context);
+      nav.pushReplacement(
         MaterialPageRoute(builder: (_) => const Screen4Contacts()),
       );
+      ApiClient.renewSession().then((ok) async {
+        if (ok) return;
+        LocalStore.token = '';
+        await LocalStore.save();
+        nav.pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const Screen1Register()),
+          (route) => false,
+        );
+      }).catchError((_) {});
     } else {
       Navigator.pushReplacement(
         context,
@@ -2963,7 +2970,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     });
     Presence.start();
     ProfilePhoto.sync();
-    Push.init();
+    // تأخير تهيئة الاشعارات (Firebase) حتى تستقر الشاشة الاولى ولا تتزاحم مع الطلبات
+    Future.delayed(const Duration(seconds: 3), Push.init);
     WidgetsBinding.instance.addObserver(this);
     _load();
     Push.inbox.addListener(_onPush);
@@ -4911,6 +4919,10 @@ class _Screen5ChatState extends State<Screen5Chat>
         'content': content,
         'message_type': type,
         'is_read': false,
+        // معرّف فريد لكل رسالة: إذا أعاد التطبيق الارسال بعد تأخر الشبكة
+        // يرفضه الخادم (409) فلا تتكرر الرسالة
+        'client_id':
+            '${LocalStore.personalNumber}-${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 30)}',
       };
 
   int _maxKnownId() {
@@ -4961,13 +4973,14 @@ class _Screen5ChatState extends State<Screen5Chat>
 
   Future<void> _send(String type, String content) async {
     final msg = _base(type, content);
-    Sfx.play(SfxKind.send);
     _pbase[msg] = _maxKnownId();
     setState(() {
       _showPanel = false;
       _pending.add(msg);
     });
     _scrollToEnd();
+    // الصوت بعد رسم الرسالة مباشرة: تشغيله اثناء بناء الشاشة كان يقطع بدايته
+    WidgetsBinding.instance.addPostFrameCallback((_) => Sfx.play(SfxKind.send));
     try {
       _mergeSent(await ApiClient.insertReturning('messages', msg));
     } catch (e) {
