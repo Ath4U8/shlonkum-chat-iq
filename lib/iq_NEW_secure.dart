@@ -4625,6 +4625,9 @@ class _Screen5ChatState extends State<Screen5Chat>
   final _scroll = ScrollController();
   List _msgs = [];
   final List _pending = [];
+  final Map<Object, int> _pbase = {}; // اكبر رقم رسالة كان معروفا وقت ارسال كل رسالة معلّقة
+  bool _forceFull = false;
+  String _lastSig = '';
   final Map<String, String> _names = {};
   bool _showPanel = false;
   bool _busy = false;
@@ -4646,6 +4649,7 @@ class _Screen5ChatState extends State<Screen5Chat>
     if (_isGroup) _loadNames();
     if (!_isGroup) _ctrl.addListener(_onTypingChanged);
     WidgetsBinding.instance.addObserver(this);
+    Sfx.prepare(); // تجهيز صوت الارسال قبل اول رسالة
     _load();
     Push.inbox.addListener(_onPush);
     _timer = Timer.periodic(const Duration(seconds: 2), (_) => _load());
@@ -4779,8 +4783,11 @@ class _Screen5ChatState extends State<Screen5Chat>
       // رسالة ارسلتها ولم تُقرأ بعد: نحدّث حالتها اسرع (كل دورتين) ليتحول رمز العين
       final pendingRead = !_isGroup &&
           _raw.any((m) => m['sender_number'] == me && m['is_read'] != true);
-      final full =
-          _raw.isEmpty || _tick % 5 == 0 || (pendingRead && _tick % 2 == 0);
+      final full = _forceFull ||
+          _raw.isEmpty ||
+          _tick % 5 == 0 ||
+          (pendingRead && _tick % 2 == 0);
+      _forceFull = false;
       final convFilter = <String, String>{
         if (_isGroup)
           'group_id': 'eq.${widget.groupId}'
@@ -4851,6 +4858,14 @@ class _Screen5ChatState extends State<Screen5Chat>
           (vis.isNotEmpty &&
               _msgs.isNotEmpty &&
               '${vis.last['id']}' != '${_msgs.last['id']}');
+      // بصمة بسيطة: اذا لم يتغير شيء ظاهر لا نعيد بناء القائمة (يخفف الثقل)
+      var readCount = 0;
+      for (final m in vis) {
+        if (m['is_read'] == true) readCount++;
+      }
+      final sig = '${vis.length}:${vis.isEmpty ? 0 : vis.last['id']}:$readCount:$_online:$_typing';
+      final same = sig == _lastSig;
+      _lastSig = sig;
       _prevIncoming = incoming;
       _msgs = vis;
 
@@ -4880,7 +4895,7 @@ class _Screen5ChatState extends State<Screen5Chat>
 
       if (hasNew) Alerts.ping();
       if (mounted) {
-        setState(() {});
+        if (!same || changed) setState(() {});
         if (changed) _scrollToEnd();
       }
     } catch (_) {}
@@ -4898,22 +4913,72 @@ class _Screen5ChatState extends State<Screen5Chat>
         'is_read': false,
       };
 
+  int _maxKnownId() {
+    var mx = 0;
+    for (final m in _raw) {
+      final id = int.tryParse('${m['id']}') ?? 0;
+      if (id > mx) mx = id;
+    }
+    return mx;
+  }
+
+  // الرسائل المعلّقة التي وصلت نسختها من الخادم لا تُعرض مرتين
+  List _visiblePending() {
+    if (_pending.isEmpty) return const [];
+    final me = LocalStore.personalNumber;
+    final used = <int>{};
+    final out = [];
+    for (final p in _pending) {
+      final base = _pbase[p] ?? 0;
+      var matched = false;
+      if (p['local_path'] == null) {
+        for (final m in _msgs) {
+          final id = int.tryParse('${m['id']}') ?? 0;
+          if (id <= base || used.contains(id)) continue;
+          if (m['sender_number'] == me &&
+              m['content'] == p['content'] &&
+              m['message_type'] == p['message_type']) {
+            used.add(id);
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (!matched) out.add(p);
+    }
+    return out;
+  }
+
+  // يضيف الصف الراجع من الخادم فورا بدون انتظار دورة الجلب التالية
+  void _mergeSent(List rows) {
+    if (rows.isEmpty || rows.first is! Map) return;
+    final row = Map<String, dynamic>.from(rows.first as Map);
+    final id = '${row['id']}';
+    if (!_raw.any((m) => '${m['id']}' == id)) _raw = [..._raw, row];
+    if (!_msgs.any((m) => '${m['id']}' == id)) _msgs = [..._msgs, row];
+    _forceFull = true; // دورة كاملة قادمة تتأكد من عدم ضياع رسالة وصلت قبلها
+  }
+
   Future<void> _send(String type, String content) async {
     final msg = _base(type, content);
     Sfx.play(SfxKind.send);
+    _pbase[msg] = _maxKnownId();
     setState(() {
       _showPanel = false;
       _pending.add(msg);
     });
     _scrollToEnd();
     try {
-      await ApiClient.insertRow('messages', msg);
+      _mergeSent(await ApiClient.insertReturning('messages', msg));
     } catch (e) {
       _snack('تعذر ارسال الرسالة\n$e', seconds: 6);
     }
     _pending.remove(msg);
-    _busy = false;
-    await _load();
+    _pbase.remove(msg);
+    if (mounted) {
+      setState(() {});
+      _scrollToEnd();
+    }
   }
 
   Future<void> _sendText(String text) async {
@@ -4949,13 +5014,15 @@ class _Screen5ChatState extends State<Screen5Chat>
       final name = await ApiClient.uploadImage(File(f.path));
       final toSend = _base('image', '[صورة]');
       toSend['image_path'] = name;
-      await ApiClient.insertRow('messages', toSend);
+      _mergeSent(await ApiClient.insertReturning('messages', toSend));
     } catch (e) {
       _snack('تعذر ارسال الصورة\n$e', seconds: 8);
     }
     _pending.remove(msg);
-    _busy = false;
-    await _load();
+    if (mounted) {
+      setState(() {});
+      _scrollToEnd();
+    }
   }
 
   void _attachMenu() {
@@ -5033,13 +5100,15 @@ class _Screen5ChatState extends State<Screen5Chat>
       final stored = await ApiClient.uploadFile(File(path), f.name);
       final toSend = _base(kind, content);
       toSend['image_path'] = stored;
-      await ApiClient.insertRow('messages', toSend);
+      _mergeSent(await ApiClient.insertReturning('messages', toSend));
     } catch (e) {
       _snack('تعذر ارسال الملف\n$e', seconds: 8);
     }
     _pending.remove(msg);
-    _busy = false;
-    await _load();
+    if (mounted) {
+      setState(() {});
+      _scrollToEnd();
+    }
   }
 
   // حذف الرسالة من جهة المرسل فقط
@@ -5425,7 +5494,7 @@ class _Screen5ChatState extends State<Screen5Chat>
 
   @override
   Widget build(BuildContext context) {
-    final shown = [..._msgs, ..._pending];
+    final shown = [..._msgs, ..._visiblePending()];
     final maxW = MediaQuery.of(context).size.width * 0.78;
     OutlineInputBorder ob(Color c, double w) => OutlineInputBorder(
           borderRadius: BorderRadius.circular(24),

@@ -71,7 +71,8 @@ class Sfx {
       enabled = p.getBool('sfx_on') ?? true;
     } catch (_) {}
     // تجهيز ملفات الأصوات بعد انتهاء فتح التطبيق حتى لا يتأخر
-    Future.delayed(const Duration(seconds: 3), _warm);
+    // ابكر من قبل: صوت اول رسالة كان يضيع لأن التجهيز لم يكتمل
+    Future.delayed(const Duration(milliseconds: 700), _warm);
   }
 
   static Future<void> setEnabled(bool v) async {
@@ -83,10 +84,54 @@ class Sfx {
     } catch (_) {}
   }
 
-  // يكتب الصوت كملف مؤقت (ويعيد كتابته اذا حذفه النظام)
-  static Future<String?> _file(String n) async {
+  // مشغّلات جاهزة ومحمّلة مسبقاً لأكثر الاصوات استعمالاً (بدون تأخر تهيئة)
+  static final Map<String, AudioPlayer> _hot = {};
+  static final Map<String, Future<void>> _hotBusy = {};
+  static Future<void> prepare() async {
+    await _prepHot('send');
+    await _prepHot('click');
+  }
+
+  static Future<void> _prepHot(String n) {
+    if (_hot.containsKey(n)) return Future.value();
+    final running = _hotBusy[n];
+    if (running != null) return running;
+    final f = _doPrepHot(n);
+    _hotBusy[n] = f;
+    f.whenComplete(() => _hotBusy.remove(n));
+    return f;
+  }
+
+  static Future<void> _doPrepHot(String n) async {
+    final path = await _file(n);
+    if (path == null) return;
+    final p = AudioPlayer();
+    try {
+      await p.setReleaseMode(ReleaseMode.stop);
+      await p.setSource(DeviceFileSource(path));
+      _hot[n] = p;
+    } catch (_) {
+      try {
+        await p.dispose();
+      } catch (_) {}
+    }
+  }
+
+  // كتابة الملف مرة واحدة فقط حتى لو طلبه اكثر من موضع بنفس اللحظة
+  static final Map<String, Future<String?>> _fileBusy = {};
+  static Future<String?> _file(String n) {
     final have = _paths[n];
-    if (have != null && File(have).existsSync()) return have;
+    if (have != null && File(have).existsSync()) return Future.value(have);
+    final running = _fileBusy[n];
+    if (running != null) return running;
+    final f = _writeFile(n);
+    _fileBusy[n] = f;
+    f.whenComplete(() => _fileBusy.remove(n));
+    return f;
+  }
+
+  // يكتب الصوت كملف مؤقت (ويعيد كتابته اذا حذفه النظام)
+  static Future<String?> _writeFile(String n) async {
     try {
       final bytes = base64Decode(_data[n]!);
       final f = File('${Directory.systemTemp.path}/iqsfx5_$n.${_ext[n]}');
@@ -101,6 +146,7 @@ class Sfx {
   }
 
   static Future<void> _warm() async {
+    await prepare();
     for (final n in _data.keys) {
       await _file(n);
       await Future.delayed(const Duration(milliseconds: 40));
@@ -150,8 +196,20 @@ class Sfx {
 
   // تشغيل صوت: مشغّل جديد لكل مرة، يُغلق عند الانتهاء
   static Future<void> play(SfxKind k) async {
-    if (!enabled || _active >= 8) return;
+    if (!enabled) return;
     final n = _name[k]!;
+    final hot = _hot[n];
+    if (hot != null) {
+      try {
+        await hot.seek(Duration.zero);
+        await hot.resume();
+        return;
+      } catch (_) {
+        _hot.remove(n);
+      }
+    }
+    if (n == 'send' || n == 'click') _prepHot(n);
+    if (_active >= 8) return;
     final path = await _file(n);
     if (path == null) return;
     final player = AudioPlayer();
