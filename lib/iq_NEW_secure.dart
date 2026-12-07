@@ -17,6 +17,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:vibration/vibration.dart';
+import 'package:video_player/video_player.dart';
 
 part 'sfx.dart';
 part 'game_memory.dart';
@@ -4150,6 +4151,25 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
     if (mounted) setState(() => _loading = false);
   }
 
+  // الفيديو يُشغَّل داخل التطبيق (وليس في المتصفح)
+  Future<void> _openVideo() async {
+    if (_remote.isEmpty) return;
+    setState(() => _loading = true);
+    try {
+      final url = await ApiClient.resolveFileUrl(_remote);
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => VideoViewerScreen(url: url, title: _name),
+        ),
+      );
+    } catch (e) {
+      _snack('تعذر فتح الفيديو');
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
   Future<void> _toggleAudio() async {
     if (_remote.isEmpty) return;
     try {
@@ -4264,7 +4284,7 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
           Text(
             uploading
                 ? 'جاري الرفع...'
-                : '${widget.type == 'video' ? 'فيديو' : 'مستند'} - ${fmtSize(_size)} - اضغط للفتح',
+                : '${widget.type == 'video' ? 'فيديو' : 'مستند'} - ${fmtSize(_size)} - ${widget.type == 'video' ? 'اضغط للتشغيل' : 'اضغط للفتح'}',
             style: TextStyle(color: sub, fontSize: 11),
           ),
         ],
@@ -4272,7 +4292,11 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
     }
 
     return GestureDetector(
-      onTap: uploading ? null : (isAudio ? _toggleAudio : _openExternal),
+      onTap: uploading
+          ? null
+          : (isAudio
+              ? _toggleAudio
+              : (widget.type == 'video' ? _openVideo : _openExternal)),
       child: SizedBox(
         width: 230,
         child: Row(
@@ -4282,6 +4306,394 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
             Expanded(child: info),
           ],
         ),
+      ),
+    );
+  }
+}
+
+// ===================== مشغل الفيديو داخل التطبيق =====================
+class VideoViewerScreen extends StatefulWidget {
+  final String url;
+  final String title;
+  const VideoViewerScreen({super.key, required this.url, required this.title});
+
+  @override
+  State<VideoViewerScreen> createState() => _VideoViewerScreenState();
+}
+
+class _VideoViewerScreenState extends State<VideoViewerScreen> {
+  VideoPlayerController? _c;
+  bool _failed = false;
+  bool _landscape = false;
+  bool _controls = true;
+  Timer? _hideTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  Future<void> _init() async {
+    try {
+      final c = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+      _c = c;
+      c.addListener(() {
+        if (mounted) setState(() {});
+      });
+      await c.initialize();
+      if (!mounted) return;
+      await c.play();
+      _scheduleHide();
+      if (mounted) setState(() {});
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  void _retry() {
+    _c?.dispose();
+    _c = null;
+    setState(() => _failed = false);
+    _init();
+  }
+
+  void _scheduleHide() {
+    _hideTimer?.cancel();
+    _hideTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && (_c?.value.isPlaying ?? false)) {
+        setState(() => _controls = false);
+      }
+    });
+  }
+
+  void _toggleControls() {
+    setState(() => _controls = !_controls);
+    if (_controls) _scheduleHide();
+  }
+
+  void _togglePlay() {
+    final c = _c;
+    if (c == null || !c.value.isInitialized) return;
+    if (c.value.isPlaying) {
+      c.pause();
+      _hideTimer?.cancel();
+    } else {
+      if (c.value.position >= c.value.duration) c.seekTo(Duration.zero);
+      c.play();
+      _scheduleHide();
+    }
+  }
+
+  void _skip(int seconds) {
+    final c = _c;
+    if (c == null || !c.value.isInitialized) return;
+    var t = c.value.position + Duration(seconds: seconds);
+    if (t < Duration.zero) t = Duration.zero;
+    if (t > c.value.duration) t = c.value.duration;
+    c.seekTo(t);
+    _scheduleHide();
+  }
+
+  Future<void> _toggleLandscape() async {
+    _landscape = !_landscape;
+    if (_landscape) {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else {
+      await _restoreScreen();
+    }
+    if (mounted) setState(() {});
+    _scheduleHide();
+  }
+
+  Future<void> _restoreScreen() async {
+    await SystemChrome.setPreferredOrientations([]);
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+
+  Future<void> _openInBrowser() async {
+    try {
+      await launchUrl(
+        Uri.parse(widget.url),
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    _c?.dispose();
+    if (_landscape) _restoreScreen();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _c;
+    final v = c?.value;
+    final failed = _failed || (v?.hasError ?? false);
+    final ready = v != null && v.isInitialized && !failed;
+
+    Widget body;
+    if (failed) {
+      body = Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.error_outline, color: Colors.white70, size: 48),
+            const SizedBox(height: 12),
+            const Text(
+              'تعذر تشغيل الفيديو',
+              style: TextStyle(color: Colors.white, fontSize: 16),
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 12,
+              children: [
+                ElevatedButton(
+                  onPressed: _retry,
+                  child: const Text('اعادة المحاولة'),
+                ),
+                OutlinedButton(
+                  onPressed: _openInBrowser,
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
+                  child: const Text('فتح في المتصفح'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    } else if (!ready) {
+      body = const Center(child: CircularProgressIndicator(color: Colors.white));
+    } else {
+      final vv = v!;
+      final cc = c!;
+      final pos = vv.position;
+      final dur = vv.duration;
+      body = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _toggleControls,
+        child: Stack(
+          children: [
+            Center(
+              child: AspectRatio(
+                aspectRatio: vv.aspectRatio == 0 ? 16 / 9 : vv.aspectRatio,
+                child: VideoPlayer(cc),
+              ),
+            ),
+            if (vv.isBuffering)
+              const Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              ),
+            if (_controls)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(12, 24, 12, 12),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Colors.black87],
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: VideoProgressIndicator(
+                          cc,
+                          allowScrubbing: true,
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          colors: const VideoProgressColors(
+                            playedColor: kGold,
+                            bufferedColor: Colors.white30,
+                            backgroundColor: Colors.white12,
+                          ),
+                        ),
+                      ),
+                      Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: Row(
+                          children: [
+                            Text(
+                              '${fmtDur(pos)} / ${fmtDur(dur)}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                              ),
+                            ),
+                            const Spacer(),
+                            IconButton(
+                              icon: const Icon(Icons.replay_10),
+                              color: Colors.white,
+                              onPressed: () => _skip(-10),
+                            ),
+                            IconButton(
+                              iconSize: 40,
+                              icon: Icon(
+                                vv.isPlaying
+                                    ? Icons.pause_circle_filled
+                                    : Icons.play_circle_fill,
+                              ),
+                              color: Colors.white,
+                              onPressed: _togglePlay,
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.forward_10),
+                              color: Colors.white,
+                              onPressed: () => _skip(10),
+                            ),
+                            const Spacer(),
+                            IconButton(
+                              icon: Icon(
+                                _landscape
+                                    ? Icons.fullscreen_exit
+                                    : Icons.fullscreen,
+                              ),
+                              color: Colors.white,
+                              onPressed: _toggleLandscape,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: _landscape
+          ? null
+          : AppBar(
+              title: Text(widget.title, overflow: TextOverflow.ellipsis),
+              backgroundColor: kRoyal,
+              foregroundColor: Colors.white,
+            ),
+      body: SafeArea(top: false, child: body),
+    );
+  }
+}
+
+// ===================== مستعرض الصور داخل التطبيق =====================
+class ImageGalleryScreen extends StatefulWidget {
+  final List<Map> items;
+  final int initial;
+  final Widget Function(Map m) builder;
+  const ImageGalleryScreen({
+    super.key,
+    required this.items,
+    required this.initial,
+    required this.builder,
+  });
+
+  @override
+  State<ImageGalleryScreen> createState() => _ImageGalleryScreenState();
+}
+
+class _ImageGalleryScreenState extends State<ImageGalleryScreen> {
+  late final PageController _pc = PageController(initialPage: widget.initial);
+  late int _i = widget.initial;
+  bool _zoomed = false;
+
+  @override
+  void dispose() {
+    _pc.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final n = widget.items.length;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        title: Text(n > 1 ? '${_i + 1} / $n' : 'الصورة'),
+        backgroundColor: kRoyal,
+        foregroundColor: Colors.white,
+      ),
+      body: PageView.builder(
+        controller: _pc,
+        itemCount: n,
+        physics: _zoomed
+            ? const NeverScrollableScrollPhysics()
+            : const PageScrollPhysics(),
+        onPageChanged: (i) => setState(() {
+          _i = i;
+          _zoomed = false;
+        }),
+        itemBuilder: (_, i) => _ZoomablePage(
+          key: ValueKey(i),
+          onZoom: (z) {
+            if (z != _zoomed && mounted) setState(() => _zoomed = z);
+          },
+          child: widget.builder(widget.items[i]),
+        ),
+      ),
+    );
+  }
+}
+
+class _ZoomablePage extends StatefulWidget {
+  final Widget child;
+  final ValueChanged<bool> onZoom;
+  const _ZoomablePage({super.key, required this.child, required this.onZoom});
+
+  @override
+  State<_ZoomablePage> createState() => _ZoomablePageState();
+}
+
+class _ZoomablePageState extends State<_ZoomablePage> {
+  final TransformationController _tc = TransformationController();
+  Offset _tapAt = Offset.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _tc.addListener(() => widget.onZoom(_tc.value.getMaxScaleOnAxis() > 1.02));
+  }
+
+  @override
+  void dispose() {
+    _tc.dispose();
+    super.dispose();
+  }
+
+  void _doubleTap() {
+    if (_tc.value.getMaxScaleOnAxis() > 1.02) {
+      _tc.value = Matrix4.identity();
+    } else {
+      const s = 2.5;
+      final m = Matrix4.diagonal3Values(s, s, 1.0);
+      m.setTranslationRaw(-_tapAt.dx * (s - 1), -_tapAt.dy * (s - 1), 0.0);
+      _tc.value = m;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onDoubleTapDown: (d) => _tapAt = d.localPosition,
+      onDoubleTap: _doubleTap,
+      child: InteractiveViewer(
+        transformationController: _tc,
+        minScale: 1.0,
+        maxScale: 5.0,
+        child: SizedBox.expand(child: Center(child: widget.child)),
       ),
     );
   }
@@ -5291,22 +5703,30 @@ class _Screen5ChatState extends State<Screen5Chat>
     );
   }
 
+  // مستعرض الصور: كل صور المحادثة بالترتيب، مع تمرير يمينا ويسارا وتكبير
   void _openImage(Map m) {
+    final all = <Map>[];
+    for (final e in [..._msgs, ..._visiblePending()]) {
+      if (e is! Map) continue;
+      if ((e['message_type'] ?? '').toString() != 'image') continue;
+      final has = (e['image_path'] ?? '').toString().isNotEmpty ||
+          (e['local_path'] ?? '').toString().isNotEmpty;
+      if (has) all.add(e);
+    }
+    var idx = all.indexWhere(
+      (e) => identical(e, m) || (e['id'] != null && e['id'] == m['id']),
+    );
+    if (idx < 0) {
+      all.add(m);
+      idx = all.length - 1;
+    }
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => Scaffold(
-          backgroundColor: Colors.black,
-          appBar: AppBar(
-            title: const Text('الصورة'),
-            backgroundColor: kRoyal,
-            foregroundColor: Colors.white,
-          ),
-          body: Center(
-            child: InteractiveViewer(
-              child: _imageOf(m, fit: BoxFit.contain),
-            ),
-          ),
+        builder: (_) => ImageGalleryScreen(
+          items: all,
+          initial: idx,
+          builder: (mm) => _imageOf(mm, fit: BoxFit.contain),
         ),
       ),
     );
