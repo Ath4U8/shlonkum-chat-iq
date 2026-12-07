@@ -4823,7 +4823,11 @@ class _Screen5ChatState extends State<Screen5Chat>
           _busy = false;
           return;
         }
-        final all = [..._raw, ...nu];
+        // رسالة ارسلتها الان قد تكون اضيفت للقائمة من رد الارسال (_mergeSent)
+        // قبل وصول هذا الرد: لا نضيفها مرة ثانية (كانت تظهر مرتين ثانيتين)
+        final seen = <String>{for (final m in _raw) '${m['id']}'};
+        final fresh = nu.where((m) => m['id'] == null || seen.add('${m['id']}'));
+        final all = [..._raw, ...fresh];
         res = all.length > 150 ? all.sublist(all.length - 150) : all;
       } else {
         res = (await ApiClient.getRows('messages', {
