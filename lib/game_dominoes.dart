@@ -511,6 +511,10 @@ class _DominoScreenState extends State<DominoScreen> {
   static const Color _kEndR = Color(0xFF6EC8FF); // طرف النهاية (يمين)
 
   // ---- تخطيط السلسلة: تبدأ من وسط الطاولة وتمتد للجهتين وتنعطف عند الحافة ----
+  // مسار واحد متصل من أول حجر (idx 0) حتى آخر حجر، بلا تقسيم لذراعين.
+  // هذا يمنع تصادم أي جزء من السلسلة بجزء آخر منها عند الالتفاف، ولا يضع
+  // سقفاً لعدد الالتفافات: تلتف كلما احتاجت، فتبقى مضغوطة داخل عرض اللوحة
+  // مهما طال عدد الأحجار.
   List<_DPlaced>? _layoutChain(double s, double w, double h,
       {bool strict = true}) {
     final n = _chain.length;
@@ -522,61 +526,51 @@ class _DominoScreenState extends State<DominoScreen> {
             r.top >= bounds.top - 0.5 &&
             r.right <= bounds.right + 0.5 &&
             r.bottom <= bounds.bottom + 0.5);
-    final c = _center.clamp(0, n - 1);
-    final ct = _chain[c];
-    final cd = ct[0] == ct[1];
-    final centerRect = Rect.fromCenter(
-        center: Offset(w / 2, h / 2),
-        width: cd ? s : s * 2,
-        height: cd ? s * 2 : s);
-    final out = <_DPlaced>[
-      _DPlaced(c, centerRect, ct[0], ct[1], const Offset(1, 0), cd)
-    ];
-    if (!fits(centerRect)) return null;
 
-    bool arm(bool right) {
-      final order = right
-          ? [for (var i = c + 1; i < n; i++) i]
-          : [for (var i = c - 1; i >= 0; i--) i];
-      var d = right ? const Offset(1, 0) : const Offset(-1, 0);
-      final turns = right
-          ? const [Offset(0, 1), Offset(-1, 0)]
-          : const [Offset(0, -1), Offset(1, 0)];
-      var turnN = 0;
-      var p = right ? centerRect.centerRight : centerRect.centerLeft;
-      var last = centerRect;
-      for (final i in order) {
-        final t = _chain[i];
-        final dbl = t[0] == t[1];
-        final len = dbl ? s : s * 2;
-        final thick = dbl ? s * 2 : s;
-        Rect rectFor(Offset start, Offset dir) {
-          final ctr = start + dir * (len / 2);
-          return dir.dx != 0
-              ? Rect.fromCenter(center: ctr, width: len, height: thick)
-              : Rect.fromCenter(center: ctr, width: thick, height: len);
-        }
-
-        var start = p;
-        var r = rectFor(start, d);
-        if (!fits(r)) {
-          if (turnN >= 2) return false;
-          final d2 = turns[turnN];
-          final along = d2.dx != 0 ? last.width : last.height;
-          start = last.center + d2 * (along / 2);
-          r = rectFor(start, d2);
-          if (!fits(r)) return false;
-          turnN++;
-          d = d2;
-        }
-        out.add(_DPlaced(i, r, right ? t[0] : t[1], right ? t[1] : t[0], d, dbl));
-        p = start + d * len;
-        last = r;
-      }
-      return true;
+    Rect rectFor(Offset start, Offset dir, double len, double thick) {
+      final ctr = start + dir * (len / 2);
+      return dir.dx != 0
+          ? Rect.fromCenter(center: ctr, width: len, height: thick)
+          : Rect.fromCenter(center: ctr, width: thick, height: len);
     }
 
-    if (!arm(true) || !arm(false)) return null;
+    final out = <_DPlaced>[];
+    var d = const Offset(1, 0);
+    var curH = const Offset(1, 0);
+    var lastWasHorizontal = true;
+    // زاوية البداية (أعلى يسار اللوحة)، بهامش علوي نصف ارتفاع أقصى حجر (مزدوج)
+    var p = Offset(bounds.left, bounds.top + s);
+    Rect? last;
+
+    for (var i = 0; i < n; i++) {
+      final t = _chain[i];
+      final dbl = t[0] == t[1];
+      final len = dbl ? s : s * 2;
+      final thick = dbl ? s * 2 : s;
+
+      var start = p;
+      var r = rectFor(start, d, len, thick);
+      if (!fits(r)) {
+        if (last == null) return null; // لا مكان حتى لأول حجر بهذا الحجم
+        final Offset d2;
+        if (lastWasHorizontal) {
+          d2 = const Offset(0, 1); // التفاف للأسفل دوماً
+        } else {
+          curH = Offset(-curH.dx, 0); // عكس الاتجاه الأفقي بعد كل صف
+          d2 = curH;
+        }
+        final along = d2.dx != 0 ? last.width : last.height;
+        start = last.center + d2 * (along / 2);
+        r = rectFor(start, d2, len, thick);
+        if (!fits(r)) return null;
+        d = d2;
+        lastWasHorizontal = d.dx != 0;
+      }
+      out.add(_DPlaced(i, r, t[0], t[1], d, dbl));
+      p = start + d * len;
+      last = r;
+    }
+
     if (strict) {
       for (var i = 0; i < out.length; i++) {
         for (var j = i + 1; j < out.length; j++) {
