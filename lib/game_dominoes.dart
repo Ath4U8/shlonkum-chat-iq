@@ -507,19 +507,20 @@ class _DominoScreenState extends State<DominoScreen> {
         ]),
       );
 
-  static const Color _kEndL = Color(0xFFFFD25A); // طرف البداية (يسار)
-  static const Color _kEndR = Color(0xFF6EC8FF); // طرف النهاية (يمين)
+  static const Color _kEndL = Color(0xFFFFD25A); // الطرف الذهبي (بداية السلسلة)
+  static const Color _kEndR = Color(0xFF6EC8FF); // الطرف الازرق (نهاية السلسلة)
 
-  // ---- تخطيط السلسلة: تبدأ من وسط الطاولة وتمتد للجهتين وتنعطف عند الحافة ----
-  // مسار واحد متصل من أول حجر (idx 0) حتى آخر حجر، بلا تقسيم لذراعين.
-  // هذا يمنع تصادم أي جزء من السلسلة بجزء آخر منها عند الالتفاف، ولا يضع
-  // سقفاً لعدد الالتفافات: تلتف كلما احتاجت، فتبقى مضغوطة داخل عرض اللوحة
-  // مهما طال عدد الأحجار.
+  // ---- تخطيط السلسلة (مطابق للعبة الحقيقية في الفيديو) ----
+  // اول قطعة لُعبت (_center) تُوضع في وسط الطاولة. تمتد السلسلة منها بذراعين:
+  // ذراع نحو الأعلى (القطع التي قبلها) وذراع نحو الأسفل (القطع التي بعدها).
+  // كل ذراع يمشي بخط مستقيم حتى يقترب من حافة الطاولة ثم ينعطف 90 درجة،
+  // وتتبدل الجهة في كل انعطاف. المزدوجات عرضية دائماً. اذا خرج شيء عن الحافة
+  // او تصادم ذراعان نجرّب اتجاه انعطاف آخر (variant) ثم نصغّر القطع.
   List<_DPlaced>? _layoutChain(double s, double w, double h,
-      {bool strict = true}) {
+      {bool strict = true, int variant = 0}) {
     final n = _chain.length;
     if (n == 0) return [];
-    final bounds = Rect.fromLTWH(2, 2, w - 4, h - 4);
+    final bounds = Rect.fromLTWH(8, 8, w - 16, h - 16);
     bool fits(Rect r) =>
         !strict ||
         (r.left >= bounds.left - 0.5 &&
@@ -534,42 +535,69 @@ class _DominoScreenState extends State<DominoScreen> {
           : Rect.fromCenter(center: ctr, width: thick, height: len);
     }
 
-    final out = <_DPlaced>[];
-    var d = const Offset(1, 0);
-    var curH = const Offset(1, 0);
-    var lastWasHorizontal = true;
-    // زاوية البداية (أعلى يسار اللوحة)، بهامش علوي نصف ارتفاع أقصى حجر (مزدوج)
-    var p = Offset(bounds.left, bounds.top + s);
-    Rect? last;
+    final c = _center.clamp(0, n - 1).toInt();
+    final ct = _chain[c];
+    final cDbl = ct[0] == ct[1];
+    // القطعة الاولى: مزدوجة = افقية (عرضية على الذراعين)، وغير مزدوجة = عمودية
+    final cr = Rect.fromCenter(
+      center: bounds.center,
+      width: cDbl ? s * 2 : s,
+      height: cDbl ? s : s * 2,
+    );
+    if (!fits(cr)) return null;
+    final out = <_DPlaced>[_DPlaced(c, cr, ct[0], ct[1], const Offset(0, 1), cDbl)];
 
-    for (var i = 0; i < n; i++) {
-      final t = _chain[i];
-      final dbl = t[0] == t[1];
-      final len = dbl ? s : s * 2;
-      final thick = dbl ? s * 2 : s;
+    const sideTable = <List<double>>[
+      [-1, -1],
+      [1, 1],
+      [-1, 1],
+      [1, -1],
+    ];
+    final sv = sideTable[variant % 4];
 
-      var start = p;
-      var r = rectFor(start, d, len, thick);
-      if (!fits(r)) {
-        if (last == null) return null; // لا مكان حتى لأول حجر بهذا الحجم
-        final Offset d2;
-        if (lastWasHorizontal) {
-          d2 = const Offset(0, 1); // التفاف للأسفل دوماً
-        } else {
-          curH = Offset(-curH.dx, 0); // عكس الاتجاه الأفقي بعد كل صف
-          d2 = curH;
+    // step = -1: الذراع العلوي (indices c-1 .. 0)، step = 1: السفلي
+    bool arm(int step, double side) {
+      var vdir = step.toDouble();
+      var hdir = side;
+      var d = Offset(0, vdir);
+      var p = Offset(cr.center.dx, step < 0 ? cr.top : cr.bottom);
+      var last = cr;
+      for (var i = c + step; i >= 0 && i < n; i += step) {
+        final t = _chain[i];
+        final dbl = t[0] == t[1];
+        final len = dbl ? s : s * 2;
+        final thick = dbl ? s * 2 : s;
+        var start = p;
+        var r = rectFor(start, d, len, thick);
+        if (!fits(r)) {
+          final Offset d2;
+          if (d.dx == 0) {
+            d2 = Offset(hdir, 0);
+            hdir = -hdir;
+          } else {
+            vdir = -vdir;
+            d2 = Offset(0, vdir);
+          }
+          final along = d2.dx != 0 ? last.width : last.height;
+          start = last.center + d2 * (along / 2);
+          r = rectFor(start, d2, len, thick);
+          if (!fits(r)) return false;
+          d = d2;
         }
-        final along = d2.dx != 0 ? last.width : last.height;
-        start = last.center + d2 * (along / 2);
-        r = rectFor(start, d2, len, thick);
-        if (!fits(r)) return null;
-        d = d2;
-        lastWasHorizontal = d.dx != 0;
+        // الطرف القريب من القطعة السابقة (باتجاه المركز) هو near
+        if (step < 0) {
+          out.add(_DPlaced(i, r, t[1], t[0], d, dbl));
+        } else {
+          out.add(_DPlaced(i, r, t[0], t[1], d, dbl));
+        }
+        p = start + d * len;
+        last = r;
       }
-      out.add(_DPlaced(i, r, t[0], t[1], d, dbl));
-      p = start + d * len;
-      last = r;
+      return true;
     }
+
+    if (!arm(-1, sv[0])) return null;
+    if (!arm(1, sv[1])) return null;
 
     if (strict) {
       for (var i = 0; i < out.length; i++) {
@@ -675,17 +703,19 @@ class _DominoScreenState extends State<DominoScreen> {
             const pileW = 66.0;
             final w = c.maxWidth - pileW;
             final h = c.maxHeight;
-            var s = 8.0;
+            var s = 10.0;
             List<_DPlaced>? placed;
-            for (var cand = 44.0; cand >= 8; cand -= 2) {
-              final r = _layoutChain(cand, w, h);
-              if (r != null) {
-                s = cand;
-                placed = r;
-                break;
+            for (var cand = 30.0; cand >= 10 && placed == null; cand -= 2) {
+              for (var v = 0; v < 4; v++) {
+                final r = _layoutChain(cand, w, h, variant: v);
+                if (r != null) {
+                  s = cand;
+                  placed = r;
+                  break;
+                }
               }
             }
-            placed ??= _layoutChain(8, w, h, strict: false) ?? [];
+            placed ??= _layoutChain(10, w, h, strict: false) ?? [];
             return Stack(children: [
               if (_chain.isEmpty)
                 Positioned(
@@ -726,9 +756,9 @@ class _DominoScreenState extends State<DominoScreen> {
   Widget _endsBar() => Padding(
         padding: const EdgeInsets.only(top: 8),
         child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          _endChip('اليسار', _chain.first[0], _kEndL),
+          _endChip('الطرف الذهبي', _chain.first[0], _kEndL),
           const SizedBox(width: 10),
-          _endChip('اليمين', _chain.last[1], _kEndR),
+          _endChip('الطرف الأزرق', _chain.last[1], _kEndR),
         ]),
       );
 
@@ -812,11 +842,11 @@ class _DominoScreenState extends State<DominoScreen> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  goldButton('من اليسار (${_chain.first[0]})', () => _chooseSide('L'),
-                      icon: Icons.west),
+                  goldButton('الطرف الذهبي (${_chain.first[0]})', () => _chooseSide('L'),
+                      icon: Icons.touch_app),
                   const SizedBox(width: 10),
-                  goldButton('من اليمين (${_chain.last[1]})', () => _chooseSide('R'),
-                      icon: Icons.east),
+                  goldButton('الطرف الأزرق (${_chain.last[1]})', () => _chooseSide('R'),
+                      icon: Icons.touch_app),
                 ]),
               ),
             if (_myTurn && !_hasMove && !_over)
