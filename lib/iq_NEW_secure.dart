@@ -32,6 +32,9 @@ const List<String> kApiBaseUrls = [
 // جداول هذا التطبيق منفصلة عن جداول التطبيقات الاخرى بنفس مشروع Supabase
 const String kTablePrefix = 'iq_';
 const String kAdminNumber = '278311971';
+// حساب الإدارة الرسمي: تصل منه التنبيهات والإعلانات بدل رقم المدير
+const String kSystemNumber = '000000001';
+const String kSystemName = 'إدارة شلونكم چات-IQ';
 const String kApiAnonKey = 'sb_publishable_nbqpxqvicOkjDlrtQmbrug_J0r557Sv';
 
 const Color kRoyal = Color(0xFF2146C7);
@@ -2261,7 +2264,9 @@ class _Screen1RegisterState extends State<Screen1Register> {
                 ? 'محاولات خاطئة كثيرة، انتظر 10 دقائق ثم حاول مرة اخرى'
                 : e.message == 'account_banned'
                     ? 'هذا الحساب محظور، تواصل مع الدعم'
-                    : 'تعذر التسجيل: ${e.message}';
+                    : e.message == 'reserved_name'
+                        ? 'هذا الاسم محجوز للإدارة، اختر اسما اخر'
+                        : 'تعذر التسجيل: ${e.message}';
       });
     } catch (e) {
       if (!mounted) return;
@@ -2628,20 +2633,26 @@ class _Screen3ProfileState extends State<Screen3Profile> {
     final body = <String, dynamic>{'status': status};
     if (widget.edit) body['name'] = newName;
     bool ok = true;
+    var reserved = false;
     try {
       await ApiClient.updateRows(
         'profiles',
         {'personal_number': 'eq.${LocalStore.personalNumber}'},
         body,
       );
-    } catch (_) {
+    } catch (e) {
       ok = false;
+      reserved = '$e'.contains('reserved_name');
     }
     if (widget.edit && !ok) {
       if (!mounted) return;
       setState(() => _loading = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تعذر الحفظ، تحقق من الاتصال بالانترنت')),
+        SnackBar(
+          content: Text(reserved
+              ? 'هذا الاسم محجوز للإدارة، اختر اسما اخر'
+              : 'تعذر الحفظ، تحقق من الاتصال بالانترنت'),
+        ),
       );
       return;
     }
@@ -3462,7 +3473,9 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 Flexible(
                   child: ListView(
                     shrinkWrap: true,
-                    children: _contacts.map<Widget>((f) {
+                    children: _contacts
+                        .where((f) => '${f['friend_number']}' != kSystemNumber)
+                        .map<Widget>((f) {
                       final n = (f['friend_number'] ?? '').toString();
                       final nm = (f['name'] ?? 'صديق').toString();
                       return CheckboxListTile(
@@ -3584,7 +3597,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                   ),
                   child: UserAvatar(photo: (f['photo'] ?? '').toString()),
                 ),
-                Positioned(bottom: 0, left: 0, child: _presenceDot(online)),
+                if (num != kSystemNumber)
+                  Positioned(bottom: 0, left: 0, child: _presenceDot(online)),
               ],
             ),
             title: Text(
@@ -3595,7 +3609,9 @@ class _Screen4ContactsState extends State<Screen4Contacts>
               ),
             ),
             // النقطة الملونة على الصورة تكفي لبيان الحالة، بدون نص
-            subtitle: Text(num, textDirection: TextDirection.ltr),
+            subtitle: num == kSystemNumber
+                ? const Text('الحساب الرسمي ✔')
+                : Text(num, textDirection: TextDirection.ltr),
             trailing: _unreadBadge(unread),
             onTap: () async {
               _inChat = true;
@@ -5039,7 +5055,8 @@ class _BlockedScreenState extends State<BlockedScreen> {
 }
 
 // شاشة لوحة الإدارة: تعرض البلاغات المخزّنة في iq_reports وتسمح
-// بتجاهل البلاغ أو حظر/رفع حظر عن المُبلَّغ عنه (برقمه الشخصي).
+// بتجاهل البلاغ أو حظر/رفع حظر عن المُبلَّغ عنه (برقمه الشخصي)، وحذف الرسالة
+// المسيئة وتنبيه صاحبها، وإرسال رسائل باسم الإدارة لشخص أو مجموعة أو للكل.
 // تظهر فقط لحساب kAdminNumber من قائمة الإعدادات.
 class AdminReportsScreen extends StatefulWidget {
   const AdminReportsScreen({super.key});
@@ -5094,13 +5111,215 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
       ? _items
       : _items.where((r) => '${r['status']}' == _filter).toList();
 
-  Future<void> _act(Map r, String action, String label) async {
+  void _say(String t) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
+  }
+
+  Future<bool> _confirm(String title, String body, String yes) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title),
+        content: SingleChildScrollView(child: Text(body)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(yes),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  // مربع كتابة رسالة. يرجع null عند الالغاء او اذا كان النص فارغا
+  Future<String?> _askText(String title, {String initial = ''}) async {
+    var text = initial;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title),
+        content: TextFormField(
+          initialValue: initial,
+          onChanged: (v) => text = v,
+          minLines: 3,
+          maxLines: 6,
+          maxLength: 1000,
+          decoration: const InputDecoration(
+            hintText: 'اكتب نص الرسالة',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('إرسال'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || text.trim().isEmpty) return null;
+    return text.trim();
+  }
+
+  Future<void> _deleteMessage(Map r) async {
+    final ok = await _confirm('حذف الرسالة',
+        'ستحذف الرسالة المبلَّغ عنها من المحادثة نهائيا.', 'حذف');
+    if (ok) await _act(r, 'delete_message', 'تم حذف الرسالة');
+  }
+
+  Future<void> _warn(Map r) async {
+    final text = await _askText(
+      'تنبيه للمشترك',
+      initial:
+          'وصلنا بلاغ بخصوص سلوكك في التطبيق. نرجو الالتزام بالقواعد، وتكرار ذلك يعرّض حسابك للحظر.',
+    );
+    if (text == null) return;
+    await _act(r, 'warn', 'تم إرسال التنبيه', text: text);
+  }
+
+  Future<void> _sendToAll() async {
+    final text = await _askText('رسالة لكل المشتركين');
+    if (text == null) return;
+    final ok = await _confirm(
+        'تأكيد الإرسال للجميع', text, 'إرسال للجميع');
+    if (!ok) return;
+    try {
+      final n = await ApiClient.rpc('iq_admin_broadcast', {'p_text': text});
+      _say('تم الإرسال إلى $n مشترك');
+    } catch (_) {
+      // قد تكون وصلت رغم انقطاع الرد: لا نشجع على الاعادة العمياء
+      _say('لم يصل تأكيد الإرسال، تحقق من محادثة الإدارة قبل الإعادة');
+    }
+  }
+
+  Future<void> _sendToPerson() async {
+    var number = '';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('رسالة لمشترك'),
+        content: TextField(
+          onChanged: (v) => number = v.trim(),
+          keyboardType: TextInputType.number,
+          maxLength: 9,
+          textDirection: TextDirection.ltr,
+          decoration: const InputDecoration(
+            hintText: 'الرقم الشخصي - 9 ارقام',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('التالي'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (number.length != 9) {
+      _say('اكتب رقم شخصي صحيح - 9 ارقام');
+      return;
+    }
+    final text = await _askText('رسالة إلى $number');
+    if (text == null) return;
+    try {
+      await ApiClient.rpc('iq_admin_send', {'p_text': text, 'p_number': number});
+      _say('تم الإرسال');
+    } on FormatException catch (e) {
+      _say(e.message == 'user_not_found'
+          ? 'لا يوجد مشترك بهذا الرقم'
+          : 'تعذر الإرسال: ${e.message}');
+    } catch (_) {
+      _say('تعذر الاتصال بالخادم');
+    }
+  }
+
+  Future<void> _sendToGroup() async {
+    List groups;
+    try {
+      final r = await ApiClient.rpc('iq_admin_list_groups', {});
+      groups = r is List ? r : [];
+    } catch (_) {
+      _say('تعذر تحميل المجموعات');
+      return;
+    }
+    if (!mounted) return;
+    if (groups.isEmpty) {
+      _say('لا توجد مجموعات');
+      return;
+    }
+    final g = await showDialog<Map>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: const Text('اختر المجموعة'),
+        children: [
+          for (final x in groups)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, x as Map),
+              child: Text('${x['name']}  (${x['members']} عضو)'),
+            ),
+        ],
+      ),
+    );
+    if (g == null || !mounted) return;
+    final text = await _askText('رسالة إلى مجموعة ${g['name']}');
+    if (text == null) return;
+    try {
+      await ApiClient.rpc('iq_admin_send', {'p_text': text, 'p_group': g['id']});
+      _say('تم الإرسال إلى المجموعة');
+    } catch (_) {
+      _say('تعذر الإرسال، حاول مرة اخرى');
+    }
+  }
+
+  Widget _sendBar() => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Wrap(
+          spacing: 8,
+          alignment: WrapAlignment.center,
+          children: [
+            ElevatedButton.icon(
+              onPressed: _sendToAll,
+              icon: const Icon(Icons.campaign, size: 18),
+              label: const Text('رسالة للكل'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _sendToPerson,
+              icon: const Icon(Icons.person, size: 18),
+              label: const Text('لمشترك'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _sendToGroup,
+              icon: const Icon(Icons.groups, size: 18),
+              label: const Text('لمجموعة'),
+            ),
+          ],
+        ),
+      );
+
+  Future<void> _act(Map r, String action, String label, {String? text}) async {
     final id = '${r['id']}';
     setState(() => _busyId = id);
     try {
       await ApiClient.rpc('iq_report_action', {
         'p_report_id': r['id'],
         'p_action': action,
+        if (text != null) 'p_text': text,
       });
       await _load();
       if (!mounted) return;
@@ -5228,6 +5447,12 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
                           style: const TextStyle(fontSize: 11, color: Colors.grey),
                           textDirection: TextDirection.rtl,
                         ),
+                        if (r['message_deleted'] == true)
+                          const Text('✔ تم حذف الرسالة',
+                              style: TextStyle(fontSize: 12, color: Colors.green)),
+                        if (r['warned_at'] != null)
+                          const Text('✔ تم إرسال التنبيه',
+                              style: TextStyle(fontSize: 12, color: Colors.green)),
                         const SizedBox(height: 10),
                         if (busy)
                           const Center(
@@ -5241,7 +5466,21 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
                             spacing: 8,
                             runSpacing: 6,
                             children: [
-                              if (status != 'ignored')
+                              if (r['message_id'] != null &&
+                                  r['message_deleted'] != true)
+                                OutlinedButton.icon(
+                                  onPressed: () => _deleteMessage(r),
+                                  icon: const Icon(Icons.delete, size: 18, color: Colors.red),
+                                  label: const Text('حذف الرسالة'),
+                                ),
+                              OutlinedButton.icon(
+                                onPressed: () => _warn(r),
+                                icon: const Icon(Icons.warning_amber, size: 18, color: Colors.orange),
+                                label: Text(r['warned_at'] == null
+                                    ? 'إرسال تنبيه'
+                                    : 'تنبيه مرة اخرى'),
+                              ),
+                              if (status != 'ignored' && status != 'banned')
                                 OutlinedButton(
                                   onPressed: () => _act(r, 'ignore', 'تم تجاهل البلاغ'),
                                   child: const Text('تجاهل'),
@@ -5269,10 +5508,12 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
     }
     return Scaffold(
       backgroundColor: kBeige,
-      appBar: iqAppBar(title: const Text('لوحة الإدارة - البلاغات')),
+      appBar: iqAppBar(title: const Text('لوحة الإدارة')),
       body: Column(
         children: [
           const SizedBox(height: 8),
+          _sendBar(),
+          const SizedBox(height: 6),
           _filterBar(),
           const SizedBox(height: 4),
           Expanded(child: body),
@@ -5324,13 +5565,17 @@ class _Screen5ChatState extends State<Screen5Chat>
   Timer? _timer;
 
   bool get _isGroup => widget.groupId != null;
+  bool get _isSystem => !_isGroup && widget.friendNumber == kSystemNumber;
+
+  String _senderName(String n) =>
+      n == kSystemNumber ? kSystemName : (_names[n] ?? n);
 
   @override
   void initState() {
     super.initState();
     _online = widget.isOnline;
     if (_isGroup) _loadNames();
-    if (!_isGroup) _ctrl.addListener(_onTypingChanged);
+    if (!_isGroup && !_isSystem) _ctrl.addListener(_onTypingChanged);
     WidgetsBinding.instance.addObserver(this);
     Sfx.prepare(); // تجهيز صوت الارسال قبل اول رسالة
     _load();
@@ -5564,7 +5809,9 @@ class _Screen5ChatState extends State<Screen5Chat>
         }
         await GroupSeen.set(widget.groupId!, maxId);
         if (_namesTried < 3 &&
-            vis.any((m) => !_names.containsKey('${m['sender_number']}'))) {
+            vis.any((m) =>
+                '${m['sender_number']}' != kSystemNumber &&
+                !_names.containsKey('${m['sender_number']}'))) {
           _loadNames();
         }
       } else {
@@ -5822,7 +6069,7 @@ class _Screen5ChatState extends State<Screen5Chat>
   void _otherMsgMenu(Map m) {
     final isText = (m['message_type'] ?? 'text') == 'text';
     final sender = (m['sender_number'] ?? '').toString();
-    final name = _isGroup ? (_names[sender] ?? sender) : widget.friendName;
+    final name = _isGroup ? _senderName(sender) : widget.friendName;
     showModalBottomSheet(
       context: context,
       builder: (c) => SafeArea(
@@ -5840,6 +6087,7 @@ class _Screen5ChatState extends State<Screen5Chat>
                   Navigator.pop(c);
                 },
               ),
+            if (sender != kSystemNumber) ...[
             ListTile(
               leading: const Icon(Icons.flag, color: Colors.orange),
               title: const Text('إبلاغ عن الرسالة'),
@@ -5869,6 +6117,7 @@ class _Screen5ChatState extends State<Screen5Chat>
                 }
               },
             ),
+            ],
           ],
         ),
       ),
@@ -6093,6 +6342,22 @@ class _Screen5ChatState extends State<Screen5Chat>
         ],
       );
     }
+    if (_isSystem) {
+      return iqAppBar(
+        center: false,
+        title: const Row(children: [
+          Icon(Icons.verified, color: kGoldLight),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              kSystemName,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ]),
+      );
+    }
     return iqAppBar(
       center: false,
       actions: [
@@ -6203,7 +6468,7 @@ class _Screen5ChatState extends State<Screen5Chat>
           ),
           Column(
             children: [
-              if (!_isGroup)
+              if (!_isGroup && !_isSystem)
                 Container(
                   width: double.infinity,
                   margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
@@ -6270,7 +6535,7 @@ class _Screen5ChatState extends State<Screen5Chat>
                                         padding: const EdgeInsets.only(
                                             bottom: 4, right: 12, left: 12),
                                         child: Text(
-                                          _names[sender] ?? sender,
+                                          _senderName(sender),
                                           style: const TextStyle(
                                             fontSize: 12,
                                             fontWeight: FontWeight.bold,
@@ -6329,7 +6594,7 @@ class _Screen5ChatState extends State<Screen5Chat>
                                           padding: const EdgeInsets.only(
                                               bottom: 4),
                                           child: Text(
-                                            _names[sender] ?? sender,
+                                            _senderName(sender),
                                             style: const TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.bold,
@@ -6355,6 +6620,18 @@ class _Screen5ChatState extends State<Screen5Chat>
                   onEmoji: _insertEmoji,
                   onSticker: (s) => _send('sticker', s.text),
                 ),
+              if (_isSystem)
+                const SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: EdgeInsets.all(14),
+                    child: Text(
+                      'رسائل رسمية من الإدارة، ولا يمكن الرد عليها',
+                      style: TextStyle(color: Colors.black54),
+                    ),
+                  ),
+                )
+              else
               Container(
                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
                 decoration: const BoxDecoration(
@@ -9624,7 +9901,9 @@ class ChallengePickerScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final friends = LocalStore.contacts;
+    final friends = LocalStore.contacts
+        .where((f) => '${f['friend_number']}' != kSystemNumber)
+        .toList();
     return GameScaffold(
       title: 'العب مع صديق',
       child: friends.isEmpty
