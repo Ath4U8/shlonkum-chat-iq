@@ -31,6 +31,7 @@ const List<String> kApiBaseUrls = [
 ];
 // جداول هذا التطبيق منفصلة عن جداول التطبيقات الاخرى بنفس مشروع Supabase
 const String kTablePrefix = 'iq_';
+const String kAdminNumber = '278311971';
 const String kApiAnonKey = 'sb_publishable_nbqpxqvicOkjDlrtQmbrug_J0r557Sv';
 
 const Color kRoyal = Color(0xFF2146C7);
@@ -2258,7 +2259,9 @@ class _Screen1RegisterState extends State<Screen1Register> {
             ? 'كلمة المرور غير صحيحة لهذا الاسم'
             : e.message == 'too_many_attempts'
                 ? 'محاولات خاطئة كثيرة، انتظر 10 دقائق ثم حاول مرة اخرى'
-                : 'تعذر التسجيل: ${e.message}';
+                : e.message == 'account_banned'
+                    ? 'هذا الحساب محظور، تواصل مع الدعم'
+                    : 'تعذر التسجيل: ${e.message}';
       });
     } catch (e) {
       if (!mounted) return;
@@ -3669,6 +3672,11 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             );
           } else if (v == 4) {
             _deleteAccount();
+          } else if (v == 5) {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const AdminReportsScreen()),
+            );
           } else {
             Navigator.push(
               context,
@@ -3676,8 +3684,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             );
           }
         },
-        itemBuilder: (c) => const [
-          PopupMenuItem<int>(
+        itemBuilder: (c) => [
+          const PopupMenuItem<int>(
             value: 1,
             child: Row(
               children: [
@@ -3687,7 +3695,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
               ],
             ),
           ),
-          PopupMenuItem<int>(
+          const PopupMenuItem<int>(
             value: 2,
             child: Row(
               children: [
@@ -3697,7 +3705,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
               ],
             ),
           ),
-          PopupMenuItem<int>(
+          const PopupMenuItem<int>(
             value: 3,
             child: Row(
               children: [
@@ -3707,7 +3715,18 @@ class _Screen4ContactsState extends State<Screen4Contacts>
               ],
             ),
           ),
-          PopupMenuItem<int>(
+          if (LocalStore.personalNumber == kAdminNumber)
+            const PopupMenuItem<int>(
+              value: 5,
+              child: Row(
+                children: [
+                  Icon(Icons.shield, color: kTurquoise, size: 22),
+                  SizedBox(width: 10),
+                  Text('لوحة الإدارة', style: TextStyle(fontWeight: FontWeight.bold)),
+                ],
+              ),
+            ),
+          const PopupMenuItem<int>(
             value: 4,
             child: Row(
               children: [
@@ -5015,6 +5034,250 @@ class _BlockedScreenState extends State<BlockedScreen> {
       backgroundColor: kBeige,
       appBar: iqAppBar(title: const Text('المحظورون')),
       body: body,
+    );
+  }
+}
+
+// شاشة لوحة الإدارة: تعرض البلاغات المخزّنة في iq_reports وتسمح
+// بتجاهل البلاغ أو حظر/رفع حظر عن المُبلَّغ عنه (برقمه الشخصي).
+// تظهر فقط لحساب kAdminNumber من قائمة الإعدادات.
+class AdminReportsScreen extends StatefulWidget {
+  const AdminReportsScreen({super.key});
+
+  @override
+  State<AdminReportsScreen> createState() => _AdminReportsScreenState();
+}
+
+class _AdminReportsScreenState extends State<AdminReportsScreen> {
+  List<Map> _items = [];
+  bool _loading = true;
+  String _err = '';
+  String _busyId = '';
+  String _filter = 'new'; // new | banned | ignored | resolved | all
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _err = '';
+    });
+    try {
+      final r = await ApiClient.rpc('iq_list_reports', {'p_limit': 200});
+      if (!mounted) return;
+      setState(() {
+        _items = r is List ? r.cast<Map>() : [];
+        _loading = false;
+      });
+    } on FormatException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _err = e.message == 'not_admin'
+            ? 'هذا الحساب ليس حساب إدارة'
+            : 'تعذر التحميل: ${e.message}';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _err = 'تعذر الاتصال بالخادم';
+      });
+    }
+  }
+
+  List<Map> get _visible => _filter == 'all'
+      ? _items
+      : _items.where((r) => '${r['status']}' == _filter).toList();
+
+  Future<void> _act(Map r, String action, String label) async {
+    final id = '${r['id']}';
+    setState(() => _busyId = id);
+    try {
+      await ApiClient.rpc('iq_report_action', {
+        'p_report_id': r['id'],
+        'p_action': action,
+      });
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(label)));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تعذر تنفيذ الإجراء، حاول مرة اخرى')),
+      );
+    } finally {
+      if (mounted) setState(() => _busyId = '');
+    }
+  }
+
+  Widget _statusChip(String s) {
+    final map = {
+      'new': ['جديد', kRoyal],
+      'banned': ['محظور', Colors.red],
+      'ignored': ['متجاهل', Colors.grey],
+      'resolved': ['تم الحل', Colors.green],
+    };
+    final v = map[s] ?? [s, Colors.grey];
+    return Chip(
+      label: Text('${v[0]}', style: const TextStyle(color: Colors.white, fontSize: 11)),
+      backgroundColor: v[1] as Color,
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+  }
+
+  Widget _filterBar() {
+    final tabs = const [
+      ['new', 'جديدة'],
+      ['banned', 'محظورون'],
+      ['ignored', 'متجاهلة'],
+      ['resolved', 'محلولة'],
+      ['all', 'الكل'],
+    ];
+    return SizedBox(
+      height: 44,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        children: [
+          for (final t in tabs)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: ChoiceChip(
+                label: Text(t[1]),
+                selected: _filter == t[0],
+                onSelected: (_) => setState(() => _filter = t[0]),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget body;
+    if (_loading) {
+      body = const Center(child: CircularProgressIndicator());
+    } else if (_err.isNotEmpty) {
+      body = Center(child: Text(_err));
+    } else {
+      final list = _visible;
+      body = list.isEmpty
+          ? const Center(child: Text('لا توجد بلاغات في هذا التصنيف'))
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: ListView.builder(
+                padding: const EdgeInsets.only(bottom: 24),
+                itemCount: list.length,
+                itemBuilder: (c, i) {
+                  final r = list[i];
+                  final id = '${r['id']}';
+                  final busy = _busyId == id;
+                  final status = '${r['status']}';
+                  final reportedName = '${r['reported_name'] ?? ''}'.trim();
+                  final reportedNum = '${r['reported']}';
+                  final reporterName = '${r['reporter_name'] ?? ''}'.trim();
+                  final reporterNum = '${r['reporter']}';
+                  final content = '${r['message_content'] ?? ''}';
+                  final reason = '${r['reason'] ?? ''}';
+                  return GoldCard(
+                    margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'عن: ${reportedName.isEmpty ? reportedNum : reportedName}',
+                                style: const TextStyle(fontWeight: FontWeight.bold, color: kNight),
+                              ),
+                            ),
+                            _statusChip(status),
+                          ],
+                        ),
+                        Text(reportedNum,
+                            textDirection: TextDirection.ltr,
+                            style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                        const SizedBox(height: 6),
+                        Text('السبب: $reason',
+                            style: const TextStyle(fontWeight: FontWeight.w600)),
+                        if (content.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: kBeige,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(content, maxLines: 4, overflow: TextOverflow.ellipsis),
+                          ),
+                        ],
+                        const SizedBox(height: 6),
+                        Text(
+                          'من: ${reporterName.isEmpty ? reporterNum : reporterName} ($reporterNum)',
+                          style: const TextStyle(fontSize: 11, color: Colors.grey),
+                          textDirection: TextDirection.rtl,
+                        ),
+                        const SizedBox(height: 10),
+                        if (busy)
+                          const Center(
+                              child: Padding(
+                            padding: EdgeInsets.all(6),
+                            child: SizedBox(
+                                width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                          ))
+                        else
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              if (status != 'ignored')
+                                OutlinedButton(
+                                  onPressed: () => _act(r, 'ignore', 'تم تجاهل البلاغ'),
+                                  child: const Text('تجاهل'),
+                                ),
+                              if (status != 'banned')
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                                  onPressed: () => _act(r, 'ban', 'تم حظر المستخدم'),
+                                  child: const Text('حظر', style: TextStyle(color: Colors.white)),
+                                ),
+                              if (status == 'banned')
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(backgroundColor: Colors.green),
+                                  onPressed: () => _act(r, 'unban', 'تم رفع الحظر'),
+                                  child: const Text('رفع الحظر', style: TextStyle(color: Colors.white)),
+                                ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            );
+    }
+    return Scaffold(
+      backgroundColor: kBeige,
+      appBar: iqAppBar(title: const Text('لوحة الإدارة - البلاغات')),
+      body: Column(
+        children: [
+          const SizedBox(height: 8),
+          _filterBar(),
+          const SizedBox(height: 4),
+          Expanded(child: body),
+        ],
+      ),
     );
   }
 }
