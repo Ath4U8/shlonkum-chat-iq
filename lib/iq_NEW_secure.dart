@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:android_id/android_id.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -690,7 +691,7 @@ Widget iqLabel(String t) => Align(
     );
 
 // المدة التي يعتبر بعدها الصديق غير متصل
-const int kOfflineAfterSeconds = 20;
+const int kOfflineAfterSeconds = 10;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -921,7 +922,13 @@ class ApiClient {
         } else if (method == 'POST') {
           req = http.post(uri, headers: _headers, body: jsonEncode(body));
         } else {
-          req = http.patch(uri, headers: _headers, body: jsonEncode(body));
+          // return=minimal: التعديل لا يطلب ارجاع الصف كاملا (الاعمدة الحساسة
+          // مثل is_admin غير مسموحة للقراءة، وطلب الصف كاملا كان يرفض النبضة)
+          req = http.patch(
+            uri,
+            headers: {..._headers, 'Prefer': 'return=minimal'},
+            body: jsonEncode(body),
+          );
         }
         final res = await req.timeout(const Duration(seconds: 10));
         _preferred = i;
@@ -1133,7 +1140,7 @@ class ApiClient {
   }
 }
 
-// هل الصديق متصل الان: متصل فقط اذا آخر ظهور له خلال 20 ثانية
+// هل الصديق متصل الان: متصل فقط اذا آخر ظهور له خلال 10 ثوان
 bool presenceOnline(Map? p) {
   if (p == null) return false;
   if (p['is_online'] != true) return false;
@@ -2227,7 +2234,17 @@ class _Screen1RegisterState extends State<Screen1Register> {
     try {
       // بدون رمز قديم: الدخول لا يحتاج جلسة سابقة
       LocalStore.token = '';
-      final r = await ApiClient.rpc('iq_enter', {'p_name': name, 'p_pass': pass});
+      String? devId;
+      try {
+        devId = await const AndroidId().getId();
+      } catch (_) {
+        devId = null;
+      }
+      final r = await ApiClient.rpc('iq_enter', {
+        'p_name': name,
+        'p_pass': pass,
+        if (devId != null && devId.isNotEmpty) 'p_device': devId,
+      });
       final m = r as Map;
       if (m['error'] != null) {
         throw FormatException('${m['error']}');
@@ -2262,7 +2279,9 @@ class _Screen1RegisterState extends State<Screen1Register> {
             ? 'كلمة المرور غير صحيحة لهذا الاسم'
             : e.message == 'too_many_attempts'
                 ? 'محاولات خاطئة كثيرة، انتظر 10 دقائق ثم حاول مرة اخرى'
-                : e.message == 'account_banned'
+                : e.message == 'device_limit'
+                    ? 'وصل هذا الهاتف الى الحد الاقصى من الحسابات الجديدة (3)'
+                    : e.message == 'account_banned'
                     ? 'هذا الحساب محظور، تواصل مع الدعم'
                     : e.message == 'reserved_name'
                         ? 'هذا الاسم محجوز للإدارة، اختر اسما اخر'
