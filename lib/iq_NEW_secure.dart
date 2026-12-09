@@ -5090,6 +5090,11 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
   String _err = '';
   String _busyId = '';
   String _filter = 'new'; // new | banned | ignored | resolved | all
+  String _view = 'reports'; // reports | signups
+  List<Map> _signups = [];
+  bool _signupsLoading = false;
+  bool _signupsLoaded = false;
+  String _signupsErr = '';
 
   @override
   void initState() {
@@ -5370,6 +5375,148 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
     );
   }
 
+  Future<void> _loadSignups() async {
+    setState(() {
+      _signupsLoading = true;
+      _signupsErr = '';
+    });
+    try {
+      final r = await ApiClient.rpc('iq_admin_list_signups', {'p_limit': 200});
+      if (!mounted) return;
+      setState(() {
+        _signups = r is List ? r.cast<Map>() : [];
+        _signupsLoading = false;
+        _signupsLoaded = true;
+      });
+    } on FormatException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _signupsLoading = false;
+        _signupsErr = e.message == 'not_admin'
+            ? 'هذا الحساب ليس حساب إدارة'
+            : 'تعذر التحميل: ${e.message}';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _signupsLoading = false;
+        _signupsErr = 'تعذر الاتصال بالخادم';
+      });
+    }
+  }
+
+  String _fmtDate(dynamic v) {
+    final d = DateTime.tryParse('$v')?.toLocal();
+    if (d == null) return '';
+    String t(int n) => n.toString().padLeft(2, '0');
+    return '${d.year}/${t(d.month)}/${t(d.day)}  ${t(d.hour)}:${t(d.minute)}';
+  }
+
+  Widget _viewSwitch() => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            ChoiceChip(
+              label: const Text('البلاغات'),
+              selected: _view == 'reports',
+              onSelected: (_) => setState(() => _view = 'reports'),
+            ),
+            const SizedBox(width: 8),
+            ChoiceChip(
+              label: const Text('المسجلون حديثا'),
+              selected: _view == 'signups',
+              onSelected: (_) {
+                setState(() => _view = 'signups');
+                _loadSignups();
+              },
+            ),
+          ],
+        ),
+      );
+
+  Widget _signupsBody() {
+    if (_signupsLoading && !_signupsLoaded) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_signupsErr.isNotEmpty) return Center(child: Text(_signupsErr));
+    if (_signups.isEmpty) {
+      return const Center(child: Text('لا يوجد مشتركون بعد'));
+    }
+    final total = _signups.first['total_users'];
+    return RefreshIndicator(
+      onRefresh: _loadSignups,
+      child: ListView.builder(
+        padding: const EdgeInsets.only(bottom: 24),
+        itemCount: _signups.length + 1,
+        itemBuilder: (c, i) {
+          if (i == 0) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+              child: Text(
+                'إجمالي المشتركين: $total',
+                style: const TextStyle(
+                    fontWeight: FontWeight.bold, color: kNight),
+              ),
+            );
+          }
+          final u = _signups[i - 1];
+          final name = '${u['name'] ?? ''}'.trim();
+          final num = '${u['personal_number'] ?? ''}';
+          final online = u['online'] == true;
+          final banned = u['is_banned'] == true;
+          final devN = int.tryParse('${u['device_accounts'] ?? 0}') ?? 0;
+          return GoldCard(
+            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: online ? Colors.green : Colors.red,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        name.isEmpty ? num : name,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold, color: kNight),
+                      ),
+                    ),
+                    if (banned) _statusChip('banned'),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                SelectableText(
+                  num,
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(fontSize: 13, color: Colors.grey),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'تاريخ التسجيل: ${_fmtDate(u['created_at'])}',
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+                if (devN >= 2)
+                  Text(
+                    'حسابات من نفس الهاتف: $devN',
+                    style: const TextStyle(fontSize: 11, color: Colors.orange),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _filterBar() {
     final tabs = const [
       ['new', 'جديدة'],
@@ -5531,11 +5678,15 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
       body: Column(
         children: [
           const SizedBox(height: 8),
-          _sendBar(),
-          const SizedBox(height: 6),
-          _filterBar(),
+          _viewSwitch(),
           const SizedBox(height: 4),
-          Expanded(child: body),
+          _sendBar(),
+          if (_view == 'reports') ...[
+            const SizedBox(height: 6),
+            _filterBar(),
+          ],
+          const SizedBox(height: 4),
+          Expanded(child: _view == 'signups' ? _signupsBody() : body),
         ],
       ),
     );
