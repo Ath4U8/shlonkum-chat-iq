@@ -74,6 +74,20 @@ jobs:
           sed -i 's/ndkVersion = .*/ndkVersion = "27.0.12077973"/' android/app/build.gradle.kts
           echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;27.0.12077973"
 
+      - name: Setup release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64"
+          test -n "$KEY_PASSWORD"
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/upload.jks
+          A=android/app/build.gradle.kts
+          sed -i '/buildTypes {/i\    signingConfigs {\n        create("release") {\n            storeFile = file("upload.jks")\n            storePassword = System.getenv("KEY_PASSWORD")\n            keyAlias = "shlonkum"\n            keyPassword = System.getenv("KEY_PASSWORD")\n        }\n    }\n' $A
+          sed -i 's/signingConfigs.getByName("debug")/signingConfigs.getByName("release")/' $A
+          grep -n "signingConfig" $A
+          grep -q 'getByName("release")' $A
+
       - name: Get packages
         run: flutter pub get
 
@@ -87,7 +101,14 @@ jobs:
           grep -n "icon" android/app/src/main/AndroidManifest.xml
 
       - name: Build APK
-        run: flutter build apk --release
+        env:
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: flutter build apk --release --build-number=${{ github.run_number }}
+
+      - name: Show signing fingerprint
+        run: |
+          AS=$(ls $ANDROID_HOME/build-tools/*/apksigner | tail -1)
+          $AS verify --print-certs build/app/outputs/flutter-apk/app-release.apk | grep -i "SHA-256"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
