@@ -845,6 +845,109 @@ class ApiClient {
   static String imageUrl(String name, int baseIndex) =>
       '${kApiBaseUrls[baseIndex]}/storage/v1/object/public/iq-images/$name';
 
+  // ---- الحاوية الخاصة iq-media: صور وفيديو المحادثات ----
+  // لا يقرأها الا المرسل والمستلم (او اعضاء المجموعة) والمدير، وعبر رابط مؤقت.
+  static const String mediaBucket = 'iq-media';
+  static bool isSecureMedia(String path) => path.startsWith('$mediaBucket/');
+
+  // رابط مؤقت من عنوان خادم محدد. null عند الفشل.
+  static Future<String?> _signAt(int i, String path, int seconds) async {
+    final base = kApiBaseUrls[i];
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$base/storage/v1/object/sign/$path'),
+            headers: {
+              'apikey': kApiAnonKey,
+              'Authorization': 'Bearer $kApiAnonKey',
+              'Content-Type': 'application/json',
+              if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
+            },
+            body: jsonEncode({'expiresIn': seconds}),
+          )
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode < 200 || res.statusCode >= 300) return null;
+      final j = jsonDecode(utf8.decode(res.bodyBytes));
+      var u = (j is Map ? (j['signedURL'] ?? j['signedUrl']) : null)
+              ?.toString() ??
+          '';
+      if (u.isEmpty) return null;
+      if (u.startsWith('http')) return u;
+      if (!u.startsWith('/')) u = '/$u';
+      if (!u.startsWith('/storage/v1')) u = '/storage/v1$u';
+      return '$base$u';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String> signedUrl(String path, {int seconds = 600}) async {
+    for (final i in _order) {
+      final u = await _signAt(i, path, seconds);
+      if (u != null) {
+        _preferred = i;
+        return u;
+      }
+    }
+    throw Exception('تعذر الحصول على رابط الملف (لا تملك صلاحية او لا يوجد اتصال)');
+  }
+
+  // تنزيل ملف خاص كبايتات (للصور)
+  static Future<Uint8List> secureBytes(String path) async {
+    for (final i in _order) {
+      final u = await _signAt(i, path, 120);
+      if (u == null) continue;
+      try {
+        final r = await http.get(Uri.parse(u)).timeout(const Duration(seconds: 30));
+        if (r.statusCode == 200 && r.bodyBytes.isNotEmpty) {
+          _preferred = i;
+          return r.bodyBytes;
+        }
+      } catch (_) {}
+    }
+    throw Exception('تعذر تنزيل الصورة');
+  }
+
+  // رفع الى الحاوية الخاصة وارجاع "iq-media/الاسم"
+  static Future<String> _uploadMedia(
+      Uint8List bytes, String name, String mime, int timeoutSec) async {
+    final errors = <String>[];
+    for (final i in _order) {
+      final base = kApiBaseUrls[i];
+      try {
+        final res = await http
+            .post(
+              Uri.parse('$base/storage/v1/object/$mediaBucket/$name'),
+              headers: {
+                'apikey': kApiAnonKey,
+                'Authorization': 'Bearer $kApiAnonKey',
+                'Content-Type': mime,
+                if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
+              },
+              body: bytes,
+            )
+            .timeout(Duration(seconds: timeoutSec));
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          _preferred = i;
+          return '$mediaBucket/$name';
+        }
+        errors.add('[$base] HTTP ${res.statusCode}: ${res.body}');
+      } catch (e) {
+        errors.add('[$base] $e');
+      }
+    }
+    throw Exception(errors.join('\n'));
+  }
+
+  // صورة محادثة (خاصة). صور الملف الشخصي تبقى بـ uploadImage.
+  static Future<String> uploadChatImage(File file) async {
+    final bytes = await file.readAsBytes();
+    final isPng = file.path.toLowerCase().endsWith('.png');
+    final name =
+        '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(99999)}.${isPng ? 'png' : 'jpg'}';
+    return _uploadMedia(bytes, name, isPng ? 'image/png' : 'image/jpeg', 60);
+  }
+
   // قراءة (GET) بسرعة: نبدأ بالعنوان المفضل، فاذا لم يرد خلال 2.5 ثانية نجرب
   // الثاني بالتوازي ونأخذ اول رد ناجح. (القراءة آمنة التكرار، اما الارسال فلا)
   static Future<http.Response> _hedgedGet(
@@ -1048,6 +1151,9 @@ class ApiClient {
       'ogg': 'audio/ogg',
       'opus': 'audio/opus',
       'amr': 'audio/amr',
+      'jpg': 'image/jpeg',
+      'jpeg': 'image/jpeg',
+      'png': 'image/png',
       'mp4': 'video/mp4',
       'mov': 'video/quicktime',
       'mkv': 'video/x-matroska',
@@ -1067,6 +1173,14 @@ class ApiClient {
     if (ext.isEmpty || ext.length > 8) ext = 'bin';
     final name =
         '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(99999)}.$ext';
+    // الصور والفيديو: حاوية خاصة فقط (بلا رجوع للحاوية العامة)
+    if (const {'jpg', 'jpeg', 'png', 'mp4', 'mov', '3gp', 'webm'}.contains(ext)) {
+      return _uploadMedia(bytes, name, _mime(ext), 180);
+    }
+    if (ext == 'mkv') {
+      throw Exception(
+          'صيغة mkv غير مدعومة للفيديو. استخدم mp4 او mov او 3gp او webm');
+    }
     final errors = <String>[];
     for (final bucket in ['iq-files', 'iq-images']) {
       var reached = false;
@@ -1103,7 +1217,9 @@ class ApiClient {
 
   // حذف ملف من Storage. path = "المخزن/الاسم" او اسم فقط (يعني iq-images)
   static Future<void> deleteStorageFile(String path) async {
-    final full = path.startsWith('iq-files/') || path.startsWith('iq-images/')
+    final full = path.startsWith('iq-files/') ||
+            path.startsWith('iq-images/') ||
+            path.startsWith('iq-media/')
         ? path
         : 'iq-images/$path';
     for (final i in _order) {
@@ -1125,6 +1241,7 @@ class ApiClient {
 
   // اول عنوان يعمل لتنزيل الملف
   static Future<String> resolveFileUrl(String path) async {
+    if (isSecureMedia(path)) return signedUrl(path, seconds: 3600);
     var first = '';
     for (final i in _order) {
       final url = '${kApiBaseUrls[i]}/storage/v1/object/public/$path';
@@ -2904,6 +3021,109 @@ class UserAvatar extends StatelessWidget {
         height: d,
         child: RemoteImage(name: photo, width: d, height: d),
       ),
+    );
+  }
+}
+
+// تخزين صور المحادثات الخاصة على الهاتف بعد اول عرض (ذاكرة + مجلد مؤقت)
+class MediaCache {
+  static final Map<String, Uint8List> _mem = {};
+  static Directory get _dir => Directory('${Directory.systemTemp.path}/iq_media');
+  static File _file(String path) =>
+      File('${_dir.path}/${path.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')}');
+
+  static void _remember(String path, Uint8List b) {
+    if (_mem.length >= 40) _mem.remove(_mem.keys.first);
+    _mem[path] = b;
+  }
+
+  static Future<Uint8List> bytes(String path) async {
+    final m = _mem[path];
+    if (m != null) return m;
+    try {
+      final f = _file(path);
+      if (await f.exists()) {
+        final b = await f.readAsBytes();
+        if (b.isNotEmpty) {
+          _remember(path, b);
+          return b;
+        }
+      }
+    } catch (_) {}
+    final b = await ApiClient.secureBytes(path);
+    await seed(path, b);
+    return b;
+  }
+
+  // حفظ نسخة (مثلا الصورة التي ارسلتها انت) حتى لا تُنزَّل ثانية
+  static Future<void> seed(String path, Uint8List b) async {
+    _remember(path, b);
+    try {
+      await _dir.create(recursive: true);
+      await _file(path).writeAsBytes(b, flush: true);
+    } catch (_) {}
+  }
+}
+
+class SecureImage extends StatefulWidget {
+  final String path;
+  final double? width;
+  final double? height;
+  final BoxFit fit;
+  const SecureImage({
+    super.key,
+    required this.path,
+    this.width,
+    this.height,
+    this.fit = BoxFit.cover,
+  });
+
+  @override
+  State<SecureImage> createState() => _SecureImageState();
+}
+
+class _SecureImageState extends State<SecureImage> {
+  late Future<Uint8List> _f = MediaCache.bytes(widget.path);
+
+  @override
+  void didUpdateWidget(covariant SecureImage old) {
+    super.didUpdateWidget(old);
+    if (old.path != widget.path) _f = MediaCache.bytes(widget.path);
+  }
+
+  Widget _box(Widget child) => SizedBox(
+        width: widget.width,
+        height: widget.height ?? 100,
+        child: Center(child: child),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Uint8List>(
+      future: _f,
+      builder: (c, snap) {
+        if (snap.hasData) {
+          return Image.memory(
+            snap.data!,
+            width: widget.width,
+            height: widget.height,
+            fit: widget.fit,
+            gaplessPlayback: true,
+          );
+        }
+        if (snap.hasError) {
+          return GestureDetector(
+            onTap: () => setState(() => _f = MediaCache.bytes(widget.path)),
+            child: Container(
+              width: widget.width,
+              height: widget.height ?? 100,
+              color: Colors.black12,
+              child: const Center(child: Icon(Icons.refresh)),
+            ),
+          );
+        }
+        return _box(const CircularProgressIndicator(strokeWidth: 2));
+      },
     );
   }
 }
@@ -6120,7 +6340,10 @@ class _Screen5ChatState extends State<Screen5Chat>
     setState(() => _pending.add(msg));
     _scrollToEnd();
     try {
-      final name = await ApiClient.uploadImage(File(f.path));
+      final name = await ApiClient.uploadChatImage(File(f.path));
+      try {
+        await MediaCache.seed(name, await File(f.path).readAsBytes());
+      } catch (_) {}
       final toSend = _base('image', '[صورة]');
       toSend['image_path'] = name;
       _mergeSent(await ApiClient.insertReturning('messages', toSend));
@@ -6368,6 +6591,9 @@ class _Screen5ChatState extends State<Screen5Chat>
     final remote = (m['image_path'] ?? '').toString();
     if (local.isNotEmpty && File(local).existsSync()) {
       return Image.file(File(local), width: w, height: h, fit: fit);
+    }
+    if (ApiClient.isSecureMedia(remote)) {
+      return SecureImage(path: remote, width: w, height: h, fit: fit);
     }
     if (remote.isNotEmpty && !remote.startsWith('/')) {
       return RemoteImage(name: remote, width: w, height: h, fit: fit);
