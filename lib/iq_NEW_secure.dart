@@ -1160,6 +1160,32 @@ bool presenceOnline(Map? p) {
 }
 
 // يرسل نبضة كل 5 ثوانٍ وانت داخل التطبيق، ويوقفها عند الخروج منه
+// نشاط المستخدم: اذا لم يلمس الشاشة دقيقتين (ولا توجد محادثة مفتوحة) يُعتبر "خاملا":
+// تتوقف الطلبات الدورية ويظهر غير متصل للاخرين حتى يلمس الشاشة من جديد.
+// الاشعارات لا تتأثر لأنها تصل من الخادم مباشرة.
+class Activity {
+  static DateTime _last = DateTime.now();
+  static final ValueNotifier<bool> idle = ValueNotifier<bool>(false);
+  static int chatOpen = 0; // عدد شاشات المحادثة المفتوحة
+  static const Duration idleAfter = Duration(seconds: 120);
+  static Timer? _t;
+
+  static void start() {
+    _t ??= Timer.periodic(const Duration(seconds: 10), (_) {
+      if (!idle.value &&
+          chatOpen == 0 &&
+          DateTime.now().difference(_last) > idleAfter) {
+        idle.value = true;
+      }
+    });
+  }
+
+  static void touch() {
+    _last = DateTime.now();
+    if (idle.value) idle.value = false;
+  }
+}
+
 class Presence with WidgetsBindingObserver {
   static final Presence _i = Presence._();
   Presence._();
@@ -1171,8 +1197,21 @@ class Presence with WidgetsBindingObserver {
     if (_i._started) return;
     _i._started = true;
     WidgetsBinding.instance.addObserver(_i);
+    Activity.start();
+    Activity.idle.addListener(_i._onIdle);
     _i._beat();
     _i._run();
+  }
+
+  // خمول: نعلن "غير متصل" مرة واحدة ونوقف النبضات، وعند اللمس نعود فورا
+  void _onIdle() {
+    if (Activity.idle.value) {
+      _t?.cancel();
+      _beat(online: false);
+    } else {
+      _beat();
+      _run();
+    }
   }
 
   void _run() {
@@ -1198,8 +1237,12 @@ class Presence with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _beat();
-      _run();
+      final wasIdle = Activity.idle.value;
+      Activity.touch(); // العودة للتطبيق تُعدّ نشاطا
+      if (!wasIdle) {
+        _beat();
+        _run();
+      }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
@@ -2010,9 +2053,13 @@ class ShlonkumApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      builder: (context, child) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: child!,
+      builder: (context, child) => Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => Activity.touch(),
+        child: Directionality(
+          textDirection: TextDirection.rtl,
+          child: child!,
+        ),
       ),
       home: const SplashGate(),
     );
@@ -3025,23 +3072,39 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     }
     _load(silent: cached);
     Push.inbox.addListener(_onPush);
+    Activity.idle.addListener(_onIdleChanged);
     _startTimers();
   }
 
-  // تحديث القائمة كل 4 ثوانٍ، والتحديات كل 4 ثوانٍ ايضاً، بلا توقف في الخلفية
-  // (التوقف في الخلفية كان سبب عدم وصول الرسائل الا بفتح التطبيق يدوياً)
+  // لا نسأل الخادم والتطبيق في الخلفية او والمستخدم خامل (الاشعارات تغطي ذلك)
+  bool get _quiet => _bg || Activity.idle.value;
+
+  // عاد المستخدم بعد خمول: حدّث فورا
+  void _onIdleChanged() {
+    if (!Activity.idle.value && mounted && !_inChat && !_busy) {
+      _load(silent: true);
+      _checkInvites();
+    }
+  }
+
+  // مراقبة الرسائل كل 4 ثوانٍ، وتحديث القائمة كل 20 ثانية، والتحديات كل 6 ثوانٍ،
+  // وتتوقف كلها في الخلفية وعند الخمول (الاشعارات تصل من الخادم مباشرة)
   void _startTimers() {
     _timer?.cancel();
     _inviteTimer?.cancel();
     _watchTimer?.cancel();
-    _watchTimer = Timer.periodic(const Duration(seconds: 3), (_) => _watchNew());
+    _watchTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!_quiet) _watchNew();
+    });
     _watchNew();
-    _timer = Timer.periodic(const Duration(seconds: 12), (_) {
+    _timer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (_quiet) return;
       if (!_inChat && !_busy) _load(silent: true);
     });
-    _inviteTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+    _inviteTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (_quiet) return;
       _inviteTick++;
-      if (_tab.index == 2 || _inviteTick % 4 == 0) _checkInvites();
+      if (_tab.index == 2 || _inviteTick % 3 == 0) _checkInvites();
     });
   }
 
@@ -3064,6 +3127,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     Push.inbox.removeListener(_onPush);
+    Activity.idle.removeListener(_onIdleChanged);
     _timer?.cancel();
     _inviteTimer?.cancel();
     _watchTimer?.cancel();
@@ -5765,6 +5829,7 @@ class _Screen5ChatState extends State<Screen5Chat>
   int _tick = 0;
   int _namesTried = 0;
   Timer? _timer;
+  bool _bgChat = false; // التطبيق في الخلفية: نوقف الجلب الدوري
 
   bool get _isGroup => widget.groupId != null;
   bool get _isSystem => !_isGroup && widget.friendNumber == kSystemNumber;
@@ -5782,7 +5847,11 @@ class _Screen5ChatState extends State<Screen5Chat>
     Sfx.prepare(); // تجهيز صوت الارسال قبل اول رسالة
     _load();
     Push.inbox.addListener(_onPush);
-    _timer = Timer.periodic(const Duration(seconds: 2), (_) => _load());
+    Activity.chatOpen++;
+    Activity.touch();
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (!_bgChat) _load();
+    });
   }
 
   // يرسل اشارة "اكتب" للخادم بحد اقصى كل 3 ثوانٍ اثناء الكتابة الفعلية
@@ -5796,14 +5865,23 @@ class _Screen5ChatState extends State<Screen5Chat>
         .catchError((_) => null);
   }
 
-  // لا نوقف الجلب في الخلفية: توقفه كان سبب تاخر وصول الرسائل
+  // في الخلفية نوقف الجلب (الاشعارات تصل من الخادم)، وعند العودة نجلب فورا
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      final wasBg = _bgChat;
+      _bgChat = false;
+      if (wasBg && !_busy) _load();
       if (_timer == null || !_timer!.isActive) {
         _load();
-        _timer = Timer.periodic(const Duration(seconds: 2), (_) => _load());
+        _timer = Timer.periodic(const Duration(seconds: 2), (_) {
+          if (!_bgChat) _load();
+        });
       }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _bgChat = true;
     }
   }
 
@@ -5816,6 +5894,7 @@ class _Screen5ChatState extends State<Screen5Chat>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     Push.inbox.removeListener(_onPush);
+    Activity.chatOpen = max(0, Activity.chatOpen - 1);
     _timer?.cancel();
     _ctrl.removeListener(_onTypingChanged);
     _ctrl.dispose();
