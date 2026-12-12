@@ -34,7 +34,9 @@ jobs:
       - name: Backup root files
         run: |
           cp pubspec.yaml google-services.json /tmp/backup/
-          cp icon.png iraq_map.png ishtar_gate.jfif /tmp/backup/
+          mkdir -p /tmp/backup/img
+          cp ./*.png ./*.jfif /tmp/backup/img/
+          ls -la /tmp/backup/img
 
       - name: Create Flutter structure
         run: |
@@ -42,9 +44,10 @@ jobs:
           cp /tmp/backup/pubspec.yaml pubspec.yaml
           cp /tmp/backup/main.dart lib/main.dart
           mkdir -p assets
-          cp /tmp/backup/icon.png assets/icon.png
-          cp /tmp/backup/iraq_map.png assets/iraq_map.png
-          cp /tmp/backup/ishtar_gate.jfif assets/ishtar_gate.jfif
+          cp /tmp/backup/img/* assets/
+          test -f assets/icon.png
+          test -f assets/fist_a.png
+          test -f assets/hand_ring.png
 
       - name: Set Arabic app name
         run: |
