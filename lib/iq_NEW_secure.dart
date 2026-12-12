@@ -9425,181 +9425,6 @@ class RingIconPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter old) => false;
 }
 
-enum FistState { closed, open, ring }
-
-// ذراع بكم ملوّن تنتهي بقبضة مغلقة، او بكف مفتوحة (فاضية او فيها الخاتم)
-class FistPainter extends CustomPainter {
-  final FistState state;
-  final Color sleeve;
-  final Color? glow;
-  final bool faded;
-  final bool badge; // خاتمك مخبّى هنا
-  const FistPainter(
-    this.state,
-    this.sleeve, {
-    this.glow,
-    this.faded = false,
-    this.badge = false,
-  });
-
-  @override
-  void paint(Canvas canvas, Size s) {
-    final w = s.width;
-    final h = s.height;
-    final cx = w / 2;
-    if (faded) {
-      canvas.saveLayer(
-        Offset.zero & s,
-        Paint()..color = Colors.white.withOpacity(0.5),
-      );
-    }
-    if (glow != null) {
-      canvas.drawCircle(
-        Offset(cx, h * 0.66),
-        w * 0.5,
-        Paint()
-          ..color = glow!.withOpacity(0.6)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16),
-      );
-    }
-    final skin = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [Color(0xFFFFDDBF), Color(0xFFDE9A63)],
-      ).createShader(Offset.zero & s);
-    final skinLine = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5
-      ..color = const Color(0xFFB5703B);
-    final shade = Paint()
-      ..color = Colors.black.withOpacity(0.3)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
-    void rr(RRect r, {bool shadow = false}) {
-      if (shadow) canvas.drawRRect(r.shift(const Offset(0, 3)), shade);
-      canvas.drawRRect(r, skin);
-      canvas.drawRRect(r, skinLine);
-    }
-
-    // الكم
-    final dark = Color.lerp(sleeve, Colors.black, 0.4)!;
-    final sl = Path()
-      ..moveTo(cx - w * 0.29, 0)
-      ..lineTo(cx + w * 0.29, 0)
-      ..lineTo(cx + w * 0.35, h * 0.33)
-      ..lineTo(cx - w * 0.35, h * 0.33)
-      ..close();
-    canvas.drawPath(
-      sl,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-          colors: [dark, sleeve, dark],
-        ).createShader(Rect.fromLTWH(0, 0, w, h * 0.33)),
-    );
-    final fold = Paint()
-      ..color = Colors.black.withOpacity(0.18)
-      ..strokeWidth = 1.4;
-    canvas.drawLine(Offset(cx - w * 0.1, 0), Offset(cx - w * 0.12, h * 0.33), fold);
-    canvas.drawLine(Offset(cx + w * 0.1, 0), Offset(cx + w * 0.12, h * 0.33), fold);
-    // الحافة الذهبية للكم
-    final cuff = RRect.fromRectAndRadius(
-      Rect.fromLTWH(cx - w * 0.37, h * 0.31, w * 0.74, h * 0.07),
-      const Radius.circular(5),
-    );
-    canvas.drawRRect(
-      cuff,
-      Paint()
-        ..shader = const LinearGradient(
-          colors: [kGoldDeep, kGoldLight, kGoldDeep],
-        ).createShader(cuff.outerRect),
-    );
-    // المعصم
-    rr(RRect.fromRectAndRadius(
-      Rect.fromLTWH(cx - w * 0.2, h * 0.37, w * 0.4, h * 0.10),
-      const Radius.circular(5),
-    ));
-
-    if (state == FistState.closed) {
-      rr(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(w * 0.17, h * 0.45, w * 0.66, h * 0.40),
-          Radius.circular(w * 0.2),
-        ),
-        shadow: true,
-      );
-      final fw = w * 0.14;
-      final gap = w * 0.0133;
-      for (int i = 0; i < 4; i++) {
-        final x = w * 0.20 + i * (fw + gap);
-        rr(RRect.fromRectAndRadius(
-          Rect.fromLTWH(x, h * 0.45, fw, h * 0.24),
-          Radius.circular(fw * 0.5),
-        ));
-        canvas.drawOval(
-          Rect.fromLTWH(x + fw * 0.22, h * 0.47, fw * 0.32, h * 0.05),
-          Paint()..color = Colors.white.withOpacity(0.4),
-        );
-      }
-      canvas.save();
-      canvas.translate(cx, h * 0.76);
-      canvas.rotate(-0.12);
-      rr(RRect.fromRectAndRadius(
-        Rect.fromCenter(center: Offset.zero, width: w * 0.5, height: h * 0.12),
-        Radius.circular(h * 0.06),
-      ));
-      canvas.restore();
-    } else {
-      // كف مفتوحة، الاصابع نحو الاسفل (بعيدا عن الذراع)
-      final fw = w * 0.125;
-      final lens = [0.24, 0.28, 0.27, 0.22];
-      for (int i = 0; i < 4; i++) {
-        final x = w * 0.215 + i * (fw + w * 0.0125);
-        rr(RRect.fromRectAndRadius(
-          Rect.fromLTWH(x, h * 0.62, fw, h * lens[i]),
-          Radius.circular(fw * 0.5),
-        ));
-      }
-      canvas.save();
-      canvas.translate(w * 0.80, h * 0.60);
-      canvas.rotate(0.9);
-      rr(RRect.fromRectAndRadius(
-        Rect.fromCenter(center: Offset.zero, width: w * 0.13, height: h * 0.2),
-        Radius.circular(w * 0.065),
-      ));
-      canvas.restore();
-      rr(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(w * 0.20, h * 0.45, w * 0.60, h * 0.24),
-          Radius.circular(w * 0.14),
-        ),
-        shadow: true,
-      );
-      if (state == FistState.ring) {
-        paintGoldRing(canvas, Offset(cx, h * 0.585), w * 0.105);
-      } else {
-        final crease = Path()
-          ..moveTo(w * 0.3, h * 0.56)
-          ..quadraticBezierTo(cx, h * 0.62, w * 0.7, h * 0.56);
-        canvas.drawPath(crease, skinLine..strokeWidth = 1.1);
-      }
-    }
-    if (badge) {
-      paintGoldRing(canvas, Offset(w * 0.80, h * 0.83), w * 0.07);
-    }
-    if (faded) canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant FistPainter old) =>
-      old.state != state ||
-      old.sleeve != sleeve ||
-      old.glow != glow ||
-      old.faded != faded ||
-      old.badge != badge;
-}
-
 // فانوس رمضاني للزينة
 class LanternPainter extends CustomPainter {
   @override
@@ -9731,6 +9556,19 @@ class WoodTablePainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter old) => false;
 }
 
+class _MehibesLantern extends StatelessWidget {
+  const _MehibesLantern();
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+        child: SizedBox(
+          width: 38,
+          height: 62,
+          child: CustomPaint(painter: LanternPainter()),
+        ),
+      );
+}
+
 class MehibesScreen extends StatefulWidget {
   const MehibesScreen({super.key});
 
@@ -9769,6 +9607,14 @@ class _MehibesScreenState extends State<MehibesScreen>
       duration: const Duration(milliseconds: 450),
     )..repeat();
     _prepare();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    for (final n in ['fist_a', 'fist_b', 'hand_open', 'hand_ring']) {
+      precacheImage(AssetImage('assets/$n.png'), context);
+    }
   }
 
   @override
@@ -9948,11 +9794,16 @@ class _MehibesScreenState extends State<MehibesScreen>
 
   Widget _fist(int i) {
     final isRing = _revealed && i == _ring;
-    FistState st = FistState.closed;
-    Color? glow;
-    if (_out[i]) st = FistState.open;
+    final String img;
     if (isRing) {
-      st = FistState.ring;
+      img = 'assets/hand_ring.png';
+    } else if (_out[i]) {
+      img = 'assets/hand_open.png';
+    } else {
+      img = i.isEven ? 'assets/fist_a.png' : 'assets/fist_b.png';
+    }
+    Color? glow;
+    if (isRing) {
       glow = kTurquoise;
     } else if (_revealed && i == _sel) {
       glow = const Color(0xFFFF5252);
@@ -9961,8 +9812,12 @@ class _MehibesScreenState extends State<MehibesScreen>
     } else if (_sel == i && !_revealed) {
       glow = kGold;
     }
-    final sleeve = _youGuess ? const Color(0xFFB02A3C) : const Color(0xFF2146C7);
+    // هالة خفيفة تحت اليد: حمراء = ايدي الحاسوب، زرقاء = ايديك
+    final side = _youGuess ? const Color(0xFFB02A3C) : const Color(0xFF2A7DE1);
+    final aura = glow ?? side;
     final selected = _sel == i && !_revealed;
+    final faded = _out[i] && !isRing;
+    final showBadge = !_youGuess && !_revealed && i == _ring;
     return GestureDetector(
       onTap: () => _tap(i),
       child: AnimatedBuilder(
@@ -9972,21 +9827,53 @@ class _MehibesScreenState extends State<MehibesScreen>
           return Transform.rotate(angle: a, child: child);
         },
         child: AnimatedScale(
-          scale: selected ? 1.08 : 1.0,
+          scale: selected ? 1.1 : 1.0,
           duration: const Duration(milliseconds: 180),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              AspectRatio(
-                aspectRatio: 0.68,
-                child: CustomPaint(
-                  painter: FistPainter(
-                    st,
-                    sleeve,
-                    glow: glow,
-                    faded: _out[i] && !isRing,
-                    badge: !_youGuess && !_revealed && i == _ring,
-                  ),
+              SizedBox(
+                height: 118,
+                width: double.infinity,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Container(
+                      width: 104,
+                      height: 104,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: RadialGradient(
+                          colors: [
+                            aura.withOpacity(glow != null ? 0.65 : 0.32),
+                            aura.withOpacity(0),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Opacity(
+                        opacity: faded ? 0.5 : 1.0,
+                        child: Image.asset(
+                          img,
+                          fit: BoxFit.contain,
+                          gaplessPlayback: true,
+                          filterQuality: FilterQuality.medium,
+                        ),
+                      ),
+                    ),
+                    if (showBadge)
+                      Positioned(
+                        bottom: 0,
+                        right: 4,
+                        child: SizedBox(
+                          width: 30,
+                          height: 30,
+                          child: CustomPaint(painter: RingIconPainter()),
+                        ),
+                      ),
+                  ],
                 ),
               ),
               Text(
@@ -10151,22 +10038,32 @@ class _MehibesScreenState extends State<MehibesScreen>
           ),
           const SizedBox(height: 10),
           SizedBox(
-            height: 62,
-            child: Center(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 250),
-                child: Text(
-                  _info,
-                  key: ValueKey(_info),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                    shadows: [Shadow(color: Colors.black87, blurRadius: 6)],
+            height: 70,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                const Positioned(left: 0, top: 0, child: _MehibesLantern()),
+                const Positioned(right: 0, top: 0, child: _MehibesLantern()),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 50),
+                  child: Center(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 250),
+                      child: Text(
+                        _info,
+                        key: ValueKey(_info),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                          shadows: [Shadow(color: Colors.black87, blurRadius: 6)],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
           const SizedBox(height: 8),
@@ -10204,20 +10101,6 @@ class _MehibesScreenState extends State<MehibesScreen>
       body: Stack(
         children: [
           Positioned.fill(child: CustomPaint(painter: WoodTablePainter())),
-          Positioned(
-            top: 0,
-            left: 12,
-            child: IgnorePointer(
-              child: SizedBox(width: 38, height: 62, child: CustomPaint(painter: LanternPainter())),
-            ),
-          ),
-          Positioned(
-            top: 0,
-            right: 12,
-            child: IgnorePointer(
-              child: SizedBox(width: 38, height: 62, child: CustomPaint(painter: LanternPainter())),
-            ),
-          ),
           SafeArea(child: content),
         ],
       ),
