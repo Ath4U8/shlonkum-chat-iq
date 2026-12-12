@@ -29,7 +29,7 @@ part 'game_bubbles.dart';
 // عناوين الخادم بالترتيب: الوسيط (Cloudflare Worker) اولا ثم Supabase مباشرة
 const List<String> kApiBaseUrls = [
   'https://iq-api.a00072288.workers.dev',
-  'https://tfcpkoozqttdzligfizu.supabase.co',
+  'https://iavjvqdiuguexrimwptl.supabase.co',
 ];
 // جداول هذا التطبيق منفصلة عن جداول التطبيقات الاخرى بنفس مشروع Supabase
 const String kTablePrefix = 'iq_';
@@ -37,7 +37,7 @@ const String kAdminNumber = '278311971';
 // حساب الإدارة الرسمي: تصل منه التنبيهات والإعلانات بدل رقم المدير
 const String kSystemNumber = '000000001';
 const String kSystemName = 'إدارة شلونكم چات-IQ';
-const String kApiAnonKey = 'sb_publishable_nbqpxqvicOkjDlrtQmbrug_J0r557Sv';
+const String kApiAnonKey = 'sb_publishable_YR6CKxgZomq-bnH5bFRN4g_IC9Wecr8';
 
 const Color kRoyal = Color(0xFF2146C7);
 const Color kTurquoise = Color(0xFF00D4B8);
