@@ -14,6 +14,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -772,6 +773,14 @@ class ApiClient {
   static Duration _clockOffset = Duration.zero;
   static Duration get clockOffset => _clockOffset;
 
+  // اتصال مشترك يُعاد استعماله بين الطلبات (بدل فتح اتصال آمن جديد لكل طلب).
+  // idleTimeout قصير حتى لا يُعاد استعمال اتصال ميت بعد تبدّل الشبكة.
+  static final http.Client _http = IOClient(
+    HttpClient()
+      ..idleTimeout = const Duration(seconds: 4)
+      ..connectionTimeout = const Duration(seconds: 8),
+  );
+
   static List<int> get _order => [
         _preferred,
         ...List.generate(kApiBaseUrls.length, (i) => i)
@@ -792,7 +801,7 @@ class ApiClient {
     for (final i in _order) {
       final base = kApiBaseUrls[i];
       try {
-        final res = await http
+        final res = await _http
             .post(
               Uri.parse('$base/rest/v1/rpc/$fn'),
               headers: _headers,
@@ -845,109 +854,6 @@ class ApiClient {
   static String imageUrl(String name, int baseIndex) =>
       '${kApiBaseUrls[baseIndex]}/storage/v1/object/public/iq-images/$name';
 
-  // ---- الحاوية الخاصة iq-media: صور وفيديو المحادثات ----
-  // لا يقرأها الا المرسل والمستلم (او اعضاء المجموعة) والمدير، وعبر رابط مؤقت.
-  static const String mediaBucket = 'iq-media';
-  static bool isSecureMedia(String path) => path.startsWith('$mediaBucket/');
-
-  // رابط مؤقت من عنوان خادم محدد. null عند الفشل.
-  static Future<String?> _signAt(int i, String path, int seconds) async {
-    final base = kApiBaseUrls[i];
-    try {
-      final res = await http
-          .post(
-            Uri.parse('$base/storage/v1/object/sign/$path'),
-            headers: {
-              'apikey': kApiAnonKey,
-              'Authorization': 'Bearer $kApiAnonKey',
-              'Content-Type': 'application/json',
-              if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
-            },
-            body: jsonEncode({'expiresIn': seconds}),
-          )
-          .timeout(const Duration(seconds: 12));
-      if (res.statusCode < 200 || res.statusCode >= 300) return null;
-      final j = jsonDecode(utf8.decode(res.bodyBytes));
-      var u = (j is Map ? (j['signedURL'] ?? j['signedUrl']) : null)
-              ?.toString() ??
-          '';
-      if (u.isEmpty) return null;
-      if (u.startsWith('http')) return u;
-      if (!u.startsWith('/')) u = '/$u';
-      if (!u.startsWith('/storage/v1')) u = '/storage/v1$u';
-      return '$base$u';
-    } catch (_) {
-      return null;
-    }
-  }
-
-  static Future<String> signedUrl(String path, {int seconds = 600}) async {
-    for (final i in _order) {
-      final u = await _signAt(i, path, seconds);
-      if (u != null) {
-        _preferred = i;
-        return u;
-      }
-    }
-    throw Exception('تعذر الحصول على رابط الملف (لا تملك صلاحية او لا يوجد اتصال)');
-  }
-
-  // تنزيل ملف خاص كبايتات (للصور)
-  static Future<Uint8List> secureBytes(String path) async {
-    for (final i in _order) {
-      final u = await _signAt(i, path, 120);
-      if (u == null) continue;
-      try {
-        final r = await http.get(Uri.parse(u)).timeout(const Duration(seconds: 30));
-        if (r.statusCode == 200 && r.bodyBytes.isNotEmpty) {
-          _preferred = i;
-          return r.bodyBytes;
-        }
-      } catch (_) {}
-    }
-    throw Exception('تعذر تنزيل الصورة');
-  }
-
-  // رفع الى الحاوية الخاصة وارجاع "iq-media/الاسم"
-  static Future<String> _uploadMedia(
-      Uint8List bytes, String name, String mime, int timeoutSec) async {
-    final errors = <String>[];
-    for (final i in _order) {
-      final base = kApiBaseUrls[i];
-      try {
-        final res = await http
-            .post(
-              Uri.parse('$base/storage/v1/object/$mediaBucket/$name'),
-              headers: {
-                'apikey': kApiAnonKey,
-                'Authorization': 'Bearer $kApiAnonKey',
-                'Content-Type': mime,
-                if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
-              },
-              body: bytes,
-            )
-            .timeout(Duration(seconds: timeoutSec));
-        if (res.statusCode >= 200 && res.statusCode < 300) {
-          _preferred = i;
-          return '$mediaBucket/$name';
-        }
-        errors.add('[$base] HTTP ${res.statusCode}: ${res.body}');
-      } catch (e) {
-        errors.add('[$base] $e');
-      }
-    }
-    throw Exception(errors.join('\n'));
-  }
-
-  // صورة محادثة (خاصة). صور الملف الشخصي تبقى بـ uploadImage.
-  static Future<String> uploadChatImage(File file) async {
-    final bytes = await file.readAsBytes();
-    final isPng = file.path.toLowerCase().endsWith('.png');
-    final name =
-        '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(99999)}.${isPng ? 'png' : 'jpg'}';
-    return _uploadMedia(bytes, name, isPng ? 'image/png' : 'image/jpeg', 60);
-  }
-
   // قراءة (GET) بسرعة: نبدأ بالعنوان المفضل، فاذا لم يرد خلال 2.5 ثانية نجرب
   // الثاني بالتوازي ونأخذ اول رد ناجح. (القراءة آمنة التكرار، اما الارسال فلا)
   static Future<http.Response> _hedgedGet(
@@ -964,7 +870,7 @@ class ApiClient {
       pending++;
       () async {
         try {
-          final res = await http
+          final res = await _http
               .get(_uri(kApiBaseUrls[i], table, query), headers: _headers)
               .timeout(const Duration(seconds: 10));
           if (!c.isCompleted) {
@@ -1021,13 +927,13 @@ class ApiClient {
         final uri = _uri(base, table, query);
         final Future<http.Response> req;
         if (method == 'GET') {
-          req = http.get(uri, headers: _headers);
+          req = _http.get(uri, headers: _headers);
         } else if (method == 'POST') {
-          req = http.post(uri, headers: _headers, body: jsonEncode(body));
+          req = _http.post(uri, headers: _headers, body: jsonEncode(body));
         } else {
           // return=minimal: التعديل لا يطلب ارجاع الصف كاملا (الاعمدة الحساسة
           // مثل is_admin غير مسموحة للقراءة، وطلب الصف كاملا كان يرفض النبضة)
-          req = http.patch(
+          req = _http.patch(
             uri,
             headers: {..._headers, 'Prefer': 'return=minimal'},
             body: jsonEncode(body),
@@ -1151,9 +1057,6 @@ class ApiClient {
       'ogg': 'audio/ogg',
       'opus': 'audio/opus',
       'amr': 'audio/amr',
-      'jpg': 'image/jpeg',
-      'jpeg': 'image/jpeg',
-      'png': 'image/png',
       'mp4': 'video/mp4',
       'mov': 'video/quicktime',
       'mkv': 'video/x-matroska',
@@ -1173,14 +1076,6 @@ class ApiClient {
     if (ext.isEmpty || ext.length > 8) ext = 'bin';
     final name =
         '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(99999)}.$ext';
-    // الصور والفيديو: حاوية خاصة فقط (بلا رجوع للحاوية العامة)
-    if (const {'jpg', 'jpeg', 'png', 'mp4', 'mov', '3gp', 'webm'}.contains(ext)) {
-      return _uploadMedia(bytes, name, _mime(ext), 180);
-    }
-    if (ext == 'mkv') {
-      throw Exception(
-          'صيغة mkv غير مدعومة للفيديو. استخدم mp4 او mov او 3gp او webm');
-    }
     final errors = <String>[];
     for (final bucket in ['iq-files', 'iq-images']) {
       var reached = false;
@@ -1217,9 +1112,7 @@ class ApiClient {
 
   // حذف ملف من Storage. path = "المخزن/الاسم" او اسم فقط (يعني iq-images)
   static Future<void> deleteStorageFile(String path) async {
-    final full = path.startsWith('iq-files/') ||
-            path.startsWith('iq-images/') ||
-            path.startsWith('iq-media/')
+    final full = path.startsWith('iq-files/') || path.startsWith('iq-images/')
         ? path
         : 'iq-images/$path';
     for (final i in _order) {
@@ -1241,7 +1134,6 @@ class ApiClient {
 
   // اول عنوان يعمل لتنزيل الملف
   static Future<String> resolveFileUrl(String path) async {
-    if (isSecureMedia(path)) return signedUrl(path, seconds: 3600);
     var first = '';
     for (final i in _order) {
       final url = '${kApiBaseUrls[i]}/storage/v1/object/public/$path';
@@ -3025,109 +2917,6 @@ class UserAvatar extends StatelessWidget {
   }
 }
 
-// تخزين صور المحادثات الخاصة على الهاتف بعد اول عرض (ذاكرة + مجلد مؤقت)
-class MediaCache {
-  static final Map<String, Uint8List> _mem = {};
-  static Directory get _dir => Directory('${Directory.systemTemp.path}/iq_media');
-  static File _file(String path) =>
-      File('${_dir.path}/${path.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')}');
-
-  static void _remember(String path, Uint8List b) {
-    if (_mem.length >= 40) _mem.remove(_mem.keys.first);
-    _mem[path] = b;
-  }
-
-  static Future<Uint8List> bytes(String path) async {
-    final m = _mem[path];
-    if (m != null) return m;
-    try {
-      final f = _file(path);
-      if (await f.exists()) {
-        final b = await f.readAsBytes();
-        if (b.isNotEmpty) {
-          _remember(path, b);
-          return b;
-        }
-      }
-    } catch (_) {}
-    final b = await ApiClient.secureBytes(path);
-    await seed(path, b);
-    return b;
-  }
-
-  // حفظ نسخة (مثلا الصورة التي ارسلتها انت) حتى لا تُنزَّل ثانية
-  static Future<void> seed(String path, Uint8List b) async {
-    _remember(path, b);
-    try {
-      await _dir.create(recursive: true);
-      await _file(path).writeAsBytes(b, flush: true);
-    } catch (_) {}
-  }
-}
-
-class SecureImage extends StatefulWidget {
-  final String path;
-  final double? width;
-  final double? height;
-  final BoxFit fit;
-  const SecureImage({
-    super.key,
-    required this.path,
-    this.width,
-    this.height,
-    this.fit = BoxFit.cover,
-  });
-
-  @override
-  State<SecureImage> createState() => _SecureImageState();
-}
-
-class _SecureImageState extends State<SecureImage> {
-  late Future<Uint8List> _f = MediaCache.bytes(widget.path);
-
-  @override
-  void didUpdateWidget(covariant SecureImage old) {
-    super.didUpdateWidget(old);
-    if (old.path != widget.path) _f = MediaCache.bytes(widget.path);
-  }
-
-  Widget _box(Widget child) => SizedBox(
-        width: widget.width,
-        height: widget.height ?? 100,
-        child: Center(child: child),
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<Uint8List>(
-      future: _f,
-      builder: (c, snap) {
-        if (snap.hasData) {
-          return Image.memory(
-            snap.data!,
-            width: widget.width,
-            height: widget.height,
-            fit: widget.fit,
-            gaplessPlayback: true,
-          );
-        }
-        if (snap.hasError) {
-          return GestureDetector(
-            onTap: () => setState(() => _f = MediaCache.bytes(widget.path)),
-            child: Container(
-              width: widget.width,
-              height: widget.height ?? 100,
-              color: Colors.black12,
-              child: const Center(child: Icon(Icons.refresh)),
-            ),
-          );
-        }
-        return _box(const CircularProgressIndicator(strokeWidth: 2));
-      },
-    );
-  }
-}
-
 class RemoteImage extends StatefulWidget {
   final String name;
   final double? width;
@@ -3201,6 +2990,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   List _contacts = [];
   List _groups = [];
   bool _loading = true;
+  bool _groupsLoaded = false;
   bool _inChat = false;
   bool _busy = false;
   int _prevUnread = -1;
@@ -3227,7 +3017,13 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     // تأخير تهيئة الاشعارات (Firebase) حتى تستقر الشاشة الاولى ولا تتزاحم مع الطلبات
     Future.delayed(const Duration(seconds: 3), Push.init);
     WidgetsBinding.instance.addObserver(this);
-    _load();
+    // اذا توفرت نسخة محفوظة من القائمة نعرضها فورا ثم نحدّثها بصمت
+    final cached = LocalStore.contacts.isNotEmpty;
+    if (cached) {
+      _contacts = List.from(LocalStore.contacts);
+      _loading = false;
+    }
+    _load(silent: cached);
     Push.inbox.addListener(_onPush);
     _startTimers();
   }
@@ -3397,6 +3193,79 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     final me = LocalStore.personalNumber;
     int total = 0;
     var failed = false;
+    // المجموعات (منفصلة حتى لا تتعطل قائمة الاصدقاء اذا لم يُشغَّل كود SQL)
+    // تعمل بالتوازي مع طلبات الاصدقاء بدل ان تنتظرها، وتُرجع عدد غير المقروء
+    final Future<int> groupsFut = () async {
+      var gTotal = 0;
+      try {
+        final mem = await ApiClient.getRows('group_members', {
+          'select': 'group_id',
+          'member_number': 'eq.$me',
+        });
+        final ids = <int>[];
+        for (final e in mem) {
+          final g = int.tryParse('${e['group_id']}');
+          if (g != null && !ids.contains(g)) ids.add(g);
+        }
+        final groups = [];
+        if (ids.isNotEmpty) {
+          final seen = await GroupSeen.all();
+          int minSeen = seen['${ids.first}'] ?? 0;
+          for (final g in ids) {
+            final s = seen['$g'] ?? 0;
+            if (s < minSeen) minSeen = s;
+          }
+          // اسماء المجموعات ورسائلها غير المقروءة لا يعتمدان على بعضهما: بالتوازي
+          final results = await Future.wait<List>([
+            ApiClient.getRows('groups', {
+              'select': 'id,name,creator_number',
+              'id': 'in.(${ids.join(',')})',
+              'order': 'id.asc',
+            }),
+            ApiClient.getRows('messages', {
+              'select': 'id,group_id',
+              'group_id': 'in.(${ids.join(',')})',
+              'sender_number': 'neq.$me',
+              'id': 'gt.$minSeen',
+            }),
+          ]);
+          final gs = results[0];
+          final msgs = results[1];
+          final gcounts = <int, int>{};
+          final firstMax = <int, int>{};
+          for (final m in msgs) {
+            final gid = int.tryParse('${m['group_id']}');
+            final id = int.tryParse('${m['id']}');
+            if (gid == null || id == null) continue;
+            final last = seen['$gid'];
+            if (last == null) {
+              firstMax[gid] = max(firstMax[gid] ?? 0, id);
+            } else if (id > last) {
+              gcounts[gid] = (gcounts[gid] ?? 0) + 1;
+            }
+          }
+          // مجموعة جديدة بالنسبة لي: لا نعتبر رسائلها القديمة غير مقروءة
+          for (final g in ids) {
+            if (seen['$g'] == null) {
+              await GroupSeen.set(g, firstMax[g] ?? 0);
+            }
+          }
+          for (final g in gs) {
+            final gid = int.tryParse('${g['id']}') ?? 0;
+            groups.add({
+              'id': gid,
+              'name': (g['name'] ?? 'مجموعة').toString(),
+              'creator': (g['creator_number'] ?? '').toString(),
+              'unread': gcounts[gid] ?? 0,
+            });
+          }
+          gTotal += gcounts.values.fold<int>(0, (a, b) => a + b);
+        }
+        _groups = groups;
+      } catch (_) {}
+      _groupsLoaded = true;
+      return gTotal;
+    }();
     try {
       final unreadFut = ApiClient.getRows('messages', {
         'select': 'sender_number',
@@ -3500,68 +3369,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       if (_contacts.isEmpty) _contacts = List.from(LocalStore.contacts);
     }
 
-    // المجموعات (منفصلة حتى لا تتعطل قائمة الاصدقاء اذا لم يُشغَّل كود SQL)
-    try {
-      final mem = await ApiClient.getRows('group_members', {
-        'select': 'group_id',
-        'member_number': 'eq.$me',
-      });
-      final ids = <int>[];
-      for (final e in mem) {
-        final g = int.tryParse('${e['group_id']}');
-        if (g != null && !ids.contains(g)) ids.add(g);
-      }
-      final groups = [];
-      if (ids.isNotEmpty) {
-        final gs = await ApiClient.getRows('groups', {
-          'select': 'id,name,creator_number',
-          'id': 'in.(${ids.join(',')})',
-          'order': 'id.asc',
-        });
-        final seen = await GroupSeen.all();
-        int minSeen = seen['${ids.first}'] ?? 0;
-        for (final g in ids) {
-          final s = seen['$g'] ?? 0;
-          if (s < minSeen) minSeen = s;
-        }
-        final msgs = await ApiClient.getRows('messages', {
-          'select': 'id,group_id',
-          'group_id': 'in.(${ids.join(',')})',
-          'sender_number': 'neq.$me',
-          'id': 'gt.$minSeen',
-        });
-        final gcounts = <int, int>{};
-        final firstMax = <int, int>{};
-        for (final m in msgs) {
-          final gid = int.tryParse('${m['group_id']}');
-          final id = int.tryParse('${m['id']}');
-          if (gid == null || id == null) continue;
-          final last = seen['$gid'];
-          if (last == null) {
-            firstMax[gid] = max(firstMax[gid] ?? 0, id);
-          } else if (id > last) {
-            gcounts[gid] = (gcounts[gid] ?? 0) + 1;
-          }
-        }
-        // مجموعة جديدة بالنسبة لي: لا نعتبر رسائلها القديمة غير مقروءة
-        for (final g in ids) {
-          if (seen['$g'] == null) {
-            await GroupSeen.set(g, firstMax[g] ?? 0);
-          }
-        }
-        for (final g in gs) {
-          final gid = int.tryParse('${g['id']}') ?? 0;
-          groups.add({
-            'id': gid,
-            'name': (g['name'] ?? 'مجموعة').toString(),
-            'creator': (g['creator_number'] ?? '').toString(),
-            'unread': gcounts[gid] ?? 0,
-          });
-        }
-        total += gcounts.values.fold<int>(0, (a, b) => a + b);
-      }
-      _groups = groups;
-    } catch (_) {}
+    // المجموعات تعمل بالتوازي مع الاصدقاء (بدأت في اول الدالة) وننتظر نتيجتها هنا
+    total += await groupsFut;
 
     if (!failed) {
       if (_prevUnread >= 0 && total > _prevUnread && mounted) {
@@ -3995,6 +3804,9 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       );
 
   Widget _groupsList() {
+    if (!_groupsLoaded && _groups.isEmpty) {
+      return const Center(child: CircularProgressIndicator(color: kRoyal));
+    }
     if (_groups.isEmpty) {
       return _emptyNote('لا توجد مجموعات - اضغط + لانشاء مجموعة');
     }
@@ -6340,10 +6152,7 @@ class _Screen5ChatState extends State<Screen5Chat>
     setState(() => _pending.add(msg));
     _scrollToEnd();
     try {
-      final name = await ApiClient.uploadChatImage(File(f.path));
-      try {
-        await MediaCache.seed(name, await File(f.path).readAsBytes());
-      } catch (_) {}
+      final name = await ApiClient.uploadImage(File(f.path));
       final toSend = _base('image', '[صورة]');
       toSend['image_path'] = name;
       _mergeSent(await ApiClient.insertReturning('messages', toSend));
@@ -6591,9 +6400,6 @@ class _Screen5ChatState extends State<Screen5Chat>
     final remote = (m['image_path'] ?? '').toString();
     if (local.isNotEmpty && File(local).existsSync()) {
       return Image.file(File(local), width: w, height: h, fit: fit);
-    }
-    if (ApiClient.isSecureMedia(remote)) {
-      return SecureImage(path: remote, width: w, height: h, fit: fit);
     }
     if (remote.isNotEmpty && !remote.startsWith('/')) {
       return RemoteImage(name: remote, width: w, height: h, fit: fit);
@@ -9619,91 +9425,310 @@ class RingIconPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter old) => false;
 }
 
+enum FistState { closed, open, ring }
+
+// ذراع بكم ملوّن تنتهي بقبضة مغلقة، او بكف مفتوحة (فاضية او فيها الخاتم)
 class FistPainter extends CustomPainter {
-  final bool open;
-  final bool ring;
-  FistPainter(this.open, this.ring);
+  final FistState state;
+  final Color sleeve;
+  final Color? glow;
+  final bool faded;
+  final bool badge; // خاتمك مخبّى هنا
+  const FistPainter(
+    this.state,
+    this.sleeve, {
+    this.glow,
+    this.faded = false,
+    this.badge = false,
+  });
 
   @override
   void paint(Canvas canvas, Size s) {
     final w = s.width;
     final h = s.height;
+    final cx = w / 2;
+    if (faded) {
+      canvas.saveLayer(
+        Offset.zero & s,
+        Paint()..color = Colors.white.withOpacity(0.5),
+      );
+    }
+    if (glow != null) {
+      canvas.drawCircle(
+        Offset(cx, h * 0.66),
+        w * 0.5,
+        Paint()
+          ..color = glow!.withOpacity(0.6)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16),
+      );
+    }
     final skin = Paint()
       ..shader = const LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [Color(0xFFFFE0C2), Color(0xFFE9A56E)],
+        colors: [Color(0xFFFFDDBF), Color(0xFFDE9A63)],
       ).createShader(Offset.zero & s);
-    final line = Paint()
+    final skinLine = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8
-      ..color = const Color(0xFFB8733A);
-    final shadow = Paint()
+      ..strokeWidth = 1.5
+      ..color = const Color(0xFFB5703B);
+    final shade = Paint()
       ..color = Colors.black.withOpacity(0.3)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
-
-    void draw(RRect r) {
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+    void rr(RRect r, {bool shadow = false}) {
+      if (shadow) canvas.drawRRect(r.shift(const Offset(0, 3)), shade);
       canvas.drawRRect(r, skin);
-      canvas.drawRRect(r, line);
+      canvas.drawRRect(r, skinLine);
     }
 
-    if (!open) {
-      final body = RRect.fromRectAndRadius(
-        Rect.fromLTWH(w * 0.10, h * 0.32, w * 0.80, h * 0.62),
-        Radius.circular(w * 0.22),
+    // الكم
+    final dark = Color.lerp(sleeve, Colors.black, 0.4)!;
+    final sl = Path()
+      ..moveTo(cx - w * 0.29, 0)
+      ..lineTo(cx + w * 0.29, 0)
+      ..lineTo(cx + w * 0.35, h * 0.33)
+      ..lineTo(cx - w * 0.35, h * 0.33)
+      ..close();
+    canvas.drawPath(
+      sl,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [dark, sleeve, dark],
+        ).createShader(Rect.fromLTWH(0, 0, w, h * 0.33)),
+    );
+    final fold = Paint()
+      ..color = Colors.black.withOpacity(0.18)
+      ..strokeWidth = 1.4;
+    canvas.drawLine(Offset(cx - w * 0.1, 0), Offset(cx - w * 0.12, h * 0.33), fold);
+    canvas.drawLine(Offset(cx + w * 0.1, 0), Offset(cx + w * 0.12, h * 0.33), fold);
+    // الحافة الذهبية للكم
+    final cuff = RRect.fromRectAndRadius(
+      Rect.fromLTWH(cx - w * 0.37, h * 0.31, w * 0.74, h * 0.07),
+      const Radius.circular(5),
+    );
+    canvas.drawRRect(
+      cuff,
+      Paint()
+        ..shader = const LinearGradient(
+          colors: [kGoldDeep, kGoldLight, kGoldDeep],
+        ).createShader(cuff.outerRect),
+    );
+    // المعصم
+    rr(RRect.fromRectAndRadius(
+      Rect.fromLTWH(cx - w * 0.2, h * 0.37, w * 0.4, h * 0.10),
+      const Radius.circular(5),
+    ));
+
+    if (state == FistState.closed) {
+      rr(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.17, h * 0.45, w * 0.66, h * 0.40),
+          Radius.circular(w * 0.2),
+        ),
+        shadow: true,
       );
-      canvas.drawRRect(body.shift(const Offset(0, 4)), shadow);
-      draw(body);
-      final fw = w * 0.185;
+      final fw = w * 0.14;
+      final gap = w * 0.0133;
       for (int i = 0; i < 4; i++) {
-        final x = w * 0.115 + i * (fw + w * 0.02);
-        draw(RRect.fromRectAndRadius(
-          Rect.fromLTWH(x, h * 0.12, fw, h * 0.36),
+        final x = w * 0.20 + i * (fw + gap);
+        rr(RRect.fromRectAndRadius(
+          Rect.fromLTWH(x, h * 0.45, fw, h * 0.24),
           Radius.circular(fw * 0.5),
         ));
+        canvas.drawOval(
+          Rect.fromLTWH(x + fw * 0.22, h * 0.47, fw * 0.32, h * 0.05),
+          Paint()..color = Colors.white.withOpacity(0.4),
+        );
       }
       canvas.save();
-      canvas.translate(w * 0.5, h * 0.64);
-      canvas.rotate(-0.22);
-      draw(RRect.fromRectAndRadius(
-        Rect.fromCenter(center: Offset.zero, width: w * 0.64, height: h * 0.2),
-        Radius.circular(h * 0.1),
+      canvas.translate(cx, h * 0.76);
+      canvas.rotate(-0.12);
+      rr(RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset.zero, width: w * 0.5, height: h * 0.12),
+        Radius.circular(h * 0.06),
       ));
       canvas.restore();
     } else {
-      final heights = [0.34, 0.42, 0.40, 0.31];
-      final fw = w * 0.15;
+      // كف مفتوحة، الاصابع نحو الاسفل (بعيدا عن الذراع)
+      final fw = w * 0.125;
+      final lens = [0.24, 0.28, 0.27, 0.22];
       for (int i = 0; i < 4; i++) {
-        final x = w * 0.2 + i * (fw + w * 0.025);
-        final fh = h * heights[i];
-        draw(RRect.fromRectAndRadius(
-          Rect.fromLTWH(x, h * 0.5 - fh, fw, fh + h * 0.1),
+        final x = w * 0.215 + i * (fw + w * 0.0125);
+        rr(RRect.fromRectAndRadius(
+          Rect.fromLTWH(x, h * 0.62, fw, h * lens[i]),
           Radius.circular(fw * 0.5),
         ));
       }
-      final palm = RRect.fromRectAndRadius(
-        Rect.fromLTWH(w * 0.16, h * 0.5, w * 0.68, h * 0.44),
-        Radius.circular(w * 0.2),
-      );
-      canvas.drawRRect(palm.shift(const Offset(0, 4)), shadow);
-      draw(palm);
       canvas.save();
-      canvas.translate(w * 0.2, h * 0.68);
-      canvas.rotate(-0.7);
-      draw(RRect.fromRectAndRadius(
-        Rect.fromCenter(center: Offset.zero, width: w * 0.2, height: h * 0.3),
-        Radius.circular(w * 0.1),
+      canvas.translate(w * 0.80, h * 0.60);
+      canvas.rotate(0.9);
+      rr(RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset.zero, width: w * 0.13, height: h * 0.2),
+        Radius.circular(w * 0.065),
       ));
       canvas.restore();
-      if (ring) {
-        paintGoldRing(canvas, Offset(w * 0.5, h * 0.76), w * 0.15);
+      rr(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.20, h * 0.45, w * 0.60, h * 0.24),
+          Radius.circular(w * 0.14),
+        ),
+        shadow: true,
+      );
+      if (state == FistState.ring) {
+        paintGoldRing(canvas, Offset(cx, h * 0.585), w * 0.105);
+      } else {
+        final crease = Path()
+          ..moveTo(w * 0.3, h * 0.56)
+          ..quadraticBezierTo(cx, h * 0.62, w * 0.7, h * 0.56);
+        canvas.drawPath(crease, skinLine..strokeWidth = 1.1);
       }
     }
+    if (badge) {
+      paintGoldRing(canvas, Offset(w * 0.80, h * 0.83), w * 0.07);
+    }
+    if (faded) canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant FistPainter old) =>
-      old.open != open || old.ring != ring;
+      old.state != state ||
+      old.sleeve != sleeve ||
+      old.glow != glow ||
+      old.faded != faded ||
+      old.badge != badge;
+}
+
+// فانوس رمضاني للزينة
+class LanternPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size s) {
+    final w = s.width;
+    final h = s.height;
+    final cx = w / 2;
+    canvas.drawCircle(
+      Offset(cx, h * 0.58),
+      w * 0.95,
+      Paint()
+        ..color = const Color(0x55FFB300)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 18),
+    );
+    final gold = Paint()
+      ..shader = const LinearGradient(
+        colors: [kGoldDeep, kGoldLight, kGoldDeep],
+      ).createShader(Rect.fromLTWH(0, 0, w, h));
+    canvas.drawLine(
+      Offset(cx, 0),
+      Offset(cx, h * 0.12),
+      Paint()
+        ..color = kGoldDeep
+        ..strokeWidth = 2,
+    );
+    final cap = Path()
+      ..moveTo(cx, h * 0.12)
+      ..lineTo(cx + w * 0.34, h * 0.28)
+      ..lineTo(cx - w * 0.34, h * 0.28)
+      ..close();
+    canvas.drawPath(cap, gold);
+    final body = RRect.fromRectAndRadius(
+      Rect.fromLTWH(cx - w * 0.3, h * 0.28, w * 0.6, h * 0.46),
+      Radius.circular(w * 0.14),
+    );
+    canvas.drawRRect(
+      body,
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [Color(0xFFFFF3B0), Color(0xFFFFB300), Color(0xFFB36B00)],
+        ).createShader(body.outerRect),
+    );
+    final rib = Paint()
+      ..color = kGoldDeep.withOpacity(0.8)
+      ..strokeWidth = 1.6;
+    canvas.drawLine(Offset(cx, h * 0.28), Offset(cx, h * 0.74), rib);
+    canvas.drawLine(Offset(cx - w * 0.15, h * 0.28), Offset(cx - w * 0.15, h * 0.74), rib);
+    canvas.drawLine(Offset(cx + w * 0.15, h * 0.28), Offset(cx + w * 0.15, h * 0.74), rib);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(cx - w * 0.36, h * 0.72, w * 0.72, h * 0.07),
+        const Radius.circular(4),
+      ),
+      gold,
+    );
+    final foot = Path()
+      ..moveTo(cx - w * 0.28, h * 0.79)
+      ..lineTo(cx + w * 0.28, h * 0.79)
+      ..lineTo(cx, h * 0.95)
+      ..close();
+    canvas.drawPath(foot, gold);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
+// طاولة خشبية تُرى من الاعلى
+class WoodTablePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size s) {
+    final rnd = Random(7);
+    const plank = 70.0;
+    for (double x = 0; x < s.width; x += plank) {
+      final t = rnd.nextDouble();
+      final base = Color.lerp(const Color(0xFF6E4624), const Color(0xFF4F3119), t)!;
+      final r = Rect.fromLTWH(x, 0, plank, s.height);
+      canvas.drawRect(
+        r,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [
+              Color.lerp(base, Colors.black, 0.18)!,
+              base,
+              Color.lerp(base, Colors.black, 0.12)!,
+            ],
+          ).createShader(r),
+      );
+      final grain = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = Colors.black.withOpacity(0.10);
+      for (int k = 0; k < 5; k++) {
+        final gx = x + 8 + rnd.nextDouble() * (plank - 16);
+        final path = Path()..moveTo(gx, 0);
+        for (double y = 0; y < s.height; y += 90) {
+          path.quadraticBezierTo(
+            gx + (rnd.nextDouble() - 0.5) * 10,
+            y + 45,
+            gx,
+            y + 90,
+          );
+        }
+        canvas.drawPath(path, grain);
+      }
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x, s.height),
+        Paint()
+          ..color = Colors.black.withOpacity(0.45)
+          ..strokeWidth = 1.6,
+      );
+    }
+    final rect = Offset.zero & s;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = const RadialGradient(
+          center: Alignment(0, -0.2),
+          radius: 1.0,
+          colors: [Color(0x00000000), Color(0x99000000)],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
 }
 
 class MehibesScreen extends StatefulWidget {
@@ -9715,18 +9740,23 @@ class MehibesScreen extends StatefulWidget {
 
 class _MehibesScreenState extends State<MehibesScreen>
     with SingleTickerProviderStateMixin {
-  static const int _fists = 4;
+  static const int _fists = 6;
   static const int _rounds = 6;
 
   late final AnimationController _shake;
   Timer? _mixTimer;
-  int _round = 1; // الفردية: انت تخمّن، الزوجية: انت تخفي
+  int _gen = 0; // لالغاء حركة الحاسوب عند الخروج او اعادة اللعب
+  int _round = 1; // الفردية: انت تدوّر، الزوجية: انت تخبّي
   int _score = 0;
   int _ring = -1;
-  int _guess = -1;
+  int _sel = -1; // القبضة التي اخترتها للبحث
+  int _cmp = -1; // القبضة التي يتعامل معها الحاسوب الان
+  List<bool> _out = List.filled(_fists, false); // القبضات المستبعدة (مفتوحة)
+  String _msg = '';
   bool _revealed = false;
   bool _done = false;
   bool _mixing = false;
+  bool _compBusy = false;
   final List<int> _myHides = [];
 
   bool get _youGuess => _round.isOdd;
@@ -9743,15 +9773,21 @@ class _MehibesScreenState extends State<MehibesScreen>
 
   @override
   void dispose() {
+    _gen++;
     _mixTimer?.cancel();
     _shake.dispose();
     super.dispose();
   }
 
   void _prepare() {
+    _gen++;
+    _out = List.filled(_fists, false);
     _ring = _youGuess ? _gRng.nextInt(_fists) : -1;
-    _guess = -1;
+    _sel = -1;
+    _cmp = -1;
+    _msg = '';
     _revealed = false;
+    _compBusy = false;
     _mixTimer?.cancel();
     _mixing = _youGuess;
     if (_mixing) {
@@ -9761,39 +9797,116 @@ class _MehibesScreenState extends State<MehibesScreen>
     }
   }
 
-  int _compGuess() {
-    if (_myHides.isNotEmpty && _gRng.nextInt(100) < 45) {
+  void _finish(bool youWin, {required String msg}) {
+    Sfx.play(youWin ? SfxKind.good : SfxKind.bad);
+    setState(() {
+      _revealed = true;
+      _compBusy = false;
+      _cmp = -1;
+      _msg = msg;
+      if (youWin) _score++;
+    });
+  }
+
+  void _tap(int i) {
+    if (_revealed || _mixing || _compBusy) return;
+    if (_youGuess) {
+      if (_out[i]) return;
+      Sfx.play(SfxKind.tap);
+      setState(() {
+        _sel = _sel == i ? -1 : i;
+        _msg = '';
+      });
+    } else {
+      if (_ring != -1) return;
+      Sfx.play(SfxKind.tap);
+      setState(() {
+        _ring = i;
+        _myHides.add(i);
+      });
+      _computerSearch();
+    }
+  }
+
+  // بات: تستبعد القبضة لانك تظنها فاضية
+  void _bat() {
+    if (_revealed || _mixing || _sel < 0) return;
+    final f = _sel;
+    if (f == _ring) {
+      _finish(false, msg: 'قلت بات وكان بيها الخاتم! نقطة للحاسوب');
+      return;
+    }
+    setState(() {
+      _out[f] = true;
+      _sel = -1;
+    });
+    final alive = _out.where((o) => !o).length;
+    if (alive == 1) {
+      final last = _out.indexOf(false);
+      _finish(true, msg: '🎉 ما بقت غيرها... الخاتم بالقبضة ${last + 1}! نقطة إلك');
+      return;
+    }
+    Sfx.play(SfxKind.click);
+    setState(() => _msg = 'فاضية! بقت $alive قبضات');
+  }
+
+  // ضرب: تحدد ان الخاتم بهذي القبضة
+  void _strike() {
+    if (_revealed || _mixing || _sel < 0) return;
+    if (_sel == _ring) {
+      _finish(true, msg: '🎉 ضربت وصادت! نقطة إلك');
+    } else {
+      _finish(false, msg: 'ضربت غلط... الخاتم كان بالقبضة ${_ring + 1}');
+    }
+  }
+
+  // الحاسوب يدوّر على الخاتم الذي خبّيته: بات على قبضات ثم ضرب
+  Future<void> _computerSearch() async {
+    final gen = ++_gen;
+    setState(() => _compBusy = true);
+    final order = List<int>.generate(_fists, (i) => i)..shuffle(_gRng);
+    if (_myHides.length > 1 && _gRng.nextInt(100) < 45) {
       final counts = List.filled(_fists, 0);
-      for (final h in _myHides) {
+      for (final h in _myHides.sublist(0, _myHides.length - 1)) {
         counts[h]++;
       }
       int best = 0;
       for (int i = 1; i < _fists; i++) {
         if (counts[i] > counts[best]) best = i;
       }
-      return best;
+      order.remove(best);
+      order.insert(0, best);
     }
-    return _gRng.nextInt(_fists);
-  }
-
-  void _tap(int i) {
-    if (_revealed || _mixing) return;
-    if (_youGuess) {
-      Sfx.play(i == _ring ? SfxKind.good : SfxKind.bad);
+    final strikeAt = _gRng.nextInt(_fists);
+    for (int idx = 0; idx <= strikeAt; idx++) {
+      await Future.delayed(const Duration(milliseconds: 900));
+      if (!mounted || gen != _gen) return;
+      final f = order[idx];
+      final strike = idx == strikeAt;
       setState(() {
-        _guess = i;
-        _revealed = true;
-        if (i == _ring) _score++;
+        _cmp = f;
+        _msg = strike
+            ? 'الحاسوب: ضرب على القبضة ${f + 1}!'
+            : 'الحاسوب: بات على القبضة ${f + 1}';
       });
-    } else {
-      final g = _compGuess();
-      Sfx.play(g != i ? SfxKind.good : SfxKind.bad);
+      await Future.delayed(const Duration(milliseconds: 650));
+      if (!mounted || gen != _gen) return;
+      if (strike) {
+        if (f == _ring) {
+          _finish(false, msg: 'الحاسوب لگى الخاتم، نقطة إله');
+        } else {
+          _finish(true, msg: '😎 الحاسوب ضرب غلط! نقطة إلك');
+        }
+        return;
+      }
+      if (f == _ring) {
+        _finish(true, msg: '😎 الحاسوب استبعد قبضة الخاتم! نقطة إلك');
+        return;
+      }
+      Sfx.play(SfxKind.click);
       setState(() {
-        _ring = i;
-        _guess = g;
-        _revealed = true;
-        _myHides.add(i);
-        if (g != i) _score++;
+        _out[f] = true;
+        _cmp = -1;
       });
     }
   }
@@ -9824,110 +9937,99 @@ class _MehibesScreenState extends State<MehibesScreen>
 
   String get _info {
     if (_mixing) return 'الحاسوب يخبّي الخاتم...';
-    if (!_revealed) {
-      return _youGuess
-          ? 'خمّن بأي قبضة الخاتم'
-          : 'دورك تخبّي: اختار القبضة اللي تخبّي بيها الخاتم';
-    }
+    if (_msg.isNotEmpty) return _msg;
     if (_youGuess) {
-      return _guess == _ring
-          ? '🎉 لگيته! نقطة إلك'
-          : 'ما لگيته... الخاتم كان بقبضة ثانية';
+      return _sel < 0
+          ? 'دوّر على الخاتم: اضغط قبضة ثم انطي «بات» أو «ضرب»'
+          : 'القبضة ${_sel + 1}: بات لو ضرب؟';
     }
-    return _guess != _ring
-        ? '😎 الحاسوب ما لگاه! نقطة إلك'
-        : 'الحاسوب لگى الخاتم، نقطة إله';
+    return 'دورك تخبّي: اضغط القبضة اللي تخبّي بيها الخاتم';
   }
 
   Widget _fist(int i) {
-    final reveal = _revealed;
-    final isRing = reveal && i == _ring;
-    final isGuess = reveal && i == _guess;
-    Color glow = Colors.transparent;
+    final isRing = _revealed && i == _ring;
+    FistState st = FistState.closed;
+    Color? glow;
+    if (_out[i]) st = FistState.open;
     if (isRing) {
+      st = FistState.ring;
       glow = kTurquoise;
-    } else if (isGuess) {
+    } else if (_revealed && i == _sel) {
       glow = const Color(0xFFFF5252);
+    } else if (_cmp == i) {
+      glow = const Color(0xFFFFB300);
+    } else if (_sel == i && !_revealed) {
+      glow = kGold;
     }
+    final sleeve = _youGuess ? const Color(0xFFB02A3C) : const Color(0xFF2146C7);
+    final selected = _sel == i && !_revealed;
     return GestureDetector(
       onTap: () => _tap(i),
       child: AnimatedBuilder(
         animation: _shake,
         builder: (_, child) {
-          final a = _mixing ? sin((_shake.value + i * 0.25) * 2 * pi) * 0.15 : 0.0;
+          final a = _mixing ? sin((_shake.value + i * 0.25) * 2 * pi) * 0.12 : 0.0;
           return Transform.rotate(angle: a, child: child);
         },
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 250),
-              width: 92,
-              height: 96,
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: const RadialGradient(
-                  center: Alignment(-0.3, -0.4),
-                  radius: 0.95,
-                  colors: [Color(0xFFB8465A), Color(0xFF6A1826)],
-                ),
-                border: Border.all(
-                  color: glow == Colors.transparent ? kGoldLight : glow,
-                  width: glow == Colors.transparent ? 2.2 : 3.4,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: glow == Colors.transparent
-                        ? Colors.black.withOpacity(0.4)
-                        : glow.withOpacity(0.7),
-                    blurRadius: glow == Colors.transparent ? 10 : 20,
-                    offset: const Offset(0, 5),
+        child: AnimatedScale(
+          scale: selected ? 1.08 : 1.0,
+          duration: const Duration(milliseconds: 180),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AspectRatio(
+                aspectRatio: 0.68,
+                child: CustomPaint(
+                  painter: FistPainter(
+                    st,
+                    sleeve,
+                    glow: glow,
+                    faded: _out[i] && !isRing,
+                    badge: !_youGuess && !_revealed && i == _ring,
                   ),
-                ],
+                ),
               ),
-              child: CustomPaint(painter: FistPainter(reveal, isRing)),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '${i + 1}',
-              style: const TextStyle(
-                color: kGoldLight,
-                fontWeight: FontWeight.bold,
-                fontSize: 15,
+              Text(
+                '${i + 1}',
+                style: const TextStyle(
+                  color: kGoldLight,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _carpet(Widget child) {
+  // قماش اخضر بحافة ذهبية تُوضع عليه القبضات
+  Widget _mat(Widget child) {
     return Container(
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF9B2C3D), Color(0xFF4A0F1A)],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF14664F), Color(0xFF0A3B2E)],
         ),
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: kGoldLight, width: 2.6),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: kGoldLight, width: 2.4),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.4),
-            blurRadius: 20,
+            color: Colors.black.withOpacity(0.5),
+            blurRadius: 18,
             offset: const Offset(0, 10),
           ),
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(25),
+        borderRadius: BorderRadius.circular(22),
         child: Stack(
           children: [
-            const GeoPattern(color: Color(0x30F3D98B), cell: 36),
+            const GeoPattern(color: Color(0x22F3D98B), cell: 36),
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 8),
+              padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
               child: child,
             ),
           ],
@@ -9936,13 +10038,66 @@ class _MehibesScreenState extends State<MehibesScreen>
     );
   }
 
+  Widget _actBtn(String label, IconData icon, Color c, VoidCallback onTap) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 52,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [c, Color.lerp(c, Colors.black, 0.3)!],
+            ),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: kGoldLight, width: 1.6),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: Colors.white, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _controls() {
+    if (_revealed) {
+      return goldButton(
+        _round >= _rounds ? 'النتيجة' : 'الجولة التالية',
+        _next,
+        icon: Icons.arrow_back_rounded,
+      );
+    }
+    if (_youGuess && !_mixing && _sel >= 0) {
+      return Row(
+        children: [
+          _actBtn('بات', Icons.block_rounded, const Color(0xFF2A7DE1), _bat),
+          const SizedBox(width: 12),
+          _actBtn('ضرب', Icons.gavel_rounded, const Color(0xFFC9890F), _strike),
+        ],
+      );
+    }
+    return const SizedBox(height: 52);
+  }
+
   @override
   Widget build(BuildContext context) {
-    Widget body;
+    Widget content;
     if (_done) {
       final won = _score > _rounds / 2;
       final draw = _score * 2 == _rounds;
-      body = Stack(
+      content = Stack(
         children: [
           ListView(
             padding: const EdgeInsets.all(22),
@@ -9979,65 +10134,94 @@ class _MehibesScreenState extends State<MehibesScreen>
         ],
       );
     } else {
-      body = ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      content = ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               statPill('الجولة $_round / $_rounds', icon: Icons.flag_rounded),
               statPill(
-                _youGuess ? 'أنت تخمّن' : 'أنت تخبّي',
+                _youGuess ? 'أنت تدوّر' : 'أنت تخبّي',
                 color: kTurquoise,
                 icon: _youGuess ? Icons.search : Icons.visibility_off,
               ),
               statPill('$_score', icon: Icons.star_rounded),
             ],
           ),
-          const SizedBox(height: 16),
-          Center(
-            child: SizedBox(
-              width: 90,
-              height: 90,
-              child: CustomPaint(painter: RingIconPainter()),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Center(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 250),
-              child: Text(
-                _info,
-                key: ValueKey(_info),
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 62,
+            child: Center(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 250),
+                child: Text(
+                  _info,
+                  key: ValueKey(_info),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                    shadows: [Shadow(color: Colors.black87, blurRadius: 6)],
+                  ),
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 18),
-          _carpet(
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 14,
-              runSpacing: 16,
-              children: [for (int i = 0; i < _fists; i++) _fist(i)],
+          const SizedBox(height: 8),
+          _mat(
+            Column(
+              children: [
+                for (int row = 0; row < 2; row++)
+                  Padding(
+                    padding: EdgeInsets.only(bottom: row == 0 ? 6 : 0),
+                    child: Row(
+                      children: [
+                        for (int j = 0; j < 3; j++)
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 5),
+                              child: _fist(row * 3 + j),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
             ),
           ),
-          const SizedBox(height: 24),
-          if (_revealed)
-            goldButton(
-              _round >= _rounds ? 'النتيجة' : 'الجولة التالية',
-              _next,
-              icon: Icons.arrow_back_rounded,
-            ),
+          const SizedBox(height: 16),
+          _controls(),
         ],
       );
     }
-    return GameScaffold(title: 'محيبس', child: body);
+    return Scaffold(
+      backgroundColor: const Color(0xFF3A2312),
+      appBar: iqAppBar(
+        title: const Text('محيبس', style: TextStyle(fontWeight: FontWeight.bold)),
+      ),
+      body: Stack(
+        children: [
+          Positioned.fill(child: CustomPaint(painter: WoodTablePainter())),
+          Positioned(
+            top: 0,
+            left: 12,
+            child: IgnorePointer(
+              child: SizedBox(width: 38, height: 62, child: CustomPaint(painter: LanternPainter())),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            right: 12,
+            child: IgnorePointer(
+              child: SizedBox(width: 38, height: 62, child: CustomPaint(painter: LanternPainter())),
+            ),
+          ),
+          SafeArea(child: content),
+        ],
+      ),
+    );
   }
 
   Widget _scoreCol(String label, String value, Color c) => Column(
