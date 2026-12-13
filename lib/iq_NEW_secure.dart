@@ -750,6 +750,41 @@ class Push {
 
   static bool _refreshing = false;
 
+  // تقرير مفصّل عن حالة الاشعارات (للتشخيص)
+  static Future<String> diagnose({bool retry = false}) async {
+    final b = StringBuffer();
+    b.writeln('الجلسة: ${LocalStore.token.isEmpty ? "❌ لا توجد" : "✔ موجودة"}');
+    b.writeln('الرقم الشخصي: ${LocalStore.personalNumber.isEmpty ? "❌" : "✔"}');
+    b.writeln('تهيئة Firebase: ${_ready ? "✔" : "❌ لم تكتمل"}');
+    if (retry) {
+      _ready = false;
+      _starting = false;
+      lastError = '';
+      await init();
+      b.writeln('أعدنا المحاولة الان');
+    }
+    try {
+      final fm = FirebaseMessaging.instance;
+      final st = await fm.getNotificationSettings();
+      b.writeln('إذن الإشعارات: ${st.authorizationStatus.name}');
+      String? t;
+      try {
+        t = await fm.getToken();
+      } catch (e) {
+        b.writeln('خطأ رمز الجهاز: $e');
+      }
+      b.writeln('رمز الجهاز: ${(t == null || t.isEmpty) ? "❌ لم يصدر" : "✔ ${t.substring(0, 8)}..."}');
+      if (t != null && t.isNotEmpty) {
+        final ok = await _register(t);
+        b.writeln('التسجيل في الخادم: ${ok ? "✔ نجح" : "❌ فشل"}');
+      }
+    } catch (e) {
+      b.writeln('خطأ Firebase: $e');
+    }
+    if (lastError.isNotEmpty) b.writeln('آخر خطأ: $lastError');
+    return b.toString();
+  }
+
   // يسجل رمز الجهاز مع اعادة المحاولة (الشبكة او الجلسة قد لا تكونان جاهزتين
   // لحظة الفتح). يُستدعى عند الفتح وعند العودة من الخلفية.
   static Future<void> refresh() async {
@@ -4120,6 +4155,43 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     return const Icon(Icons.chat_bubble_outline, color: kRoyal);
   }
 
+  Future<void> _pushStatusDialog() async {
+    var report = 'جار الفحص...';
+    var started = false;
+    await showDialog<void>(
+      context: context,
+      builder: (c) => StatefulBuilder(builder: (c, setD) {
+        Future<void> run(bool retry) async {
+          setD(() => report = 'جار الفحص...');
+          final r = await Push.diagnose(retry: retry);
+          if (c.mounted) setD(() => report = r);
+        }
+
+        if (!started) {
+          started = true;
+          run(false);
+        }
+        return AlertDialog(
+          title: const Text('حالة الإشعارات'),
+          content: SingleChildScrollView(
+            child: SelectableText(report,
+                style: const TextStyle(fontSize: 13, height: 1.6)),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => run(true),
+              child: const Text('إعادة التسجيل'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        );
+      }),
+    );
+  }
+
   Widget _settingsMenu() => PopupMenuButton<int>(
         tooltip: 'الاعدادات',
         icon: const Icon(Icons.settings, color: kGold, size: 22),
@@ -4150,6 +4222,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
               context,
               MaterialPageRoute(builder: (_) => const AdminReportsScreen()),
             );
+          } else if (v == 8) {
+            _pushStatusDialog();
           } else if (v == 6) {
             _recoveryKeyDialog();
           } else if (v == 7) {
@@ -4221,6 +4295,16 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 Icon(Icons.privacy_tip, color: kRoyal, size: 20),
                 SizedBox(width: 10),
                 Text('سياسة الخصوصية'),
+              ],
+            ),
+          ),
+          const PopupMenuItem<int>(
+            value: 8,
+            child: Row(
+              children: [
+                Icon(Icons.notifications_active, color: kRoyal, size: 20),
+                SizedBox(width: 10),
+                Text('حالة الإشعارات'),
               ],
             ),
           ),
