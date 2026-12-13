@@ -63,8 +63,8 @@ jobs:
 
       - name: Add AdMob application id
         env:
-          # معرّف التطبيق الاختباري الرسمي من Google. استبدله برقمك الحقيقي (ca-app-pub-xxx~yyy) بعد نجاح التجربة
-          ADMOB_APP_ID: ca-app-pub-3940256099942544~3347511713
+          # معرّف تطبيق AdMob الحقيقي (من AdMob: Apps ثم App settings)
+          ADMOB_APP_ID: ca-app-pub-7799109754295450~8601173926
         run: |
           M=android/app/src/main/AndroidManifest.xml
           grep -q "com.google.android.gms.ads.APPLICATION_ID" $M || sed -i "s|</application>|        <meta-data android:name=\"com.google.android.gms.ads.APPLICATION_ID\" android:value=\"${ADMOB_APP_ID}\"/>\n    </application>|" $M
