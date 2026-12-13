@@ -697,9 +697,10 @@ const int kOfflineAfterSeconds = 10;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await MobileAds.instance.initialize();
   await Sfx.load();
   runApp(const ShlonkumApp());
+  // تهيئة الاعلانات بعد فتح التطبيق (بدون await) حتى لا تؤخر الاقلاع
+  MobileAds.instance.initialize();
 }
 
 // ===================== الاشعارات (Firebase) =====================
@@ -8502,6 +8503,14 @@ class _TriviaScreenState extends State<TriviaScreen> {
   }
 }
 // ---------- AdMob Banner X-O ----------
+// معرّفات وحدة البانر: الحقيقي لحسابك، والاختباري الرسمي من Google
+const String kAdBannerRealId = 'ca-app-pub-7799109754295450/4948210238';
+const String kAdBannerTestId = 'ca-app-pub-3940256099942544/6300978111';
+// اجعلها true لتجربة بانر اختباري (يظهر عليه Test Ad) دون المساس بحسابك
+const bool kAdsTestMode = false;
+// يعرض سبب فشل الاعلان تحت الزر اثناء التجربة. اجعلها false قبل النشر
+const bool kShowAdErrors = true;
+
 class XoBannerAd extends StatefulWidget {
   final String adUnitId;
   const XoBannerAd({super.key, required this.adUnitId});
@@ -8512,32 +8521,69 @@ class XoBannerAd extends StatefulWidget {
 class _XoBannerAdState extends State<XoBannerAd> {
   BannerAd? _bannerAd;
   bool _isLoaded = false;
+  bool _started = false;
+  String _status = 'جاري تحميل الاعلان...';
+
   @override
-  void initState() {
-    super.initState();
-    _bannerAd = BannerAd(
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    _loadAd();
+  }
+
+  Future<void> _loadAd() async {
+    // بانر بعرض الشاشة، واذا تعذر نرجع للحجم الثابت
+    final w = MediaQuery.of(context).size.width.truncate();
+    AdSize size = AdSize.banner;
+    try {
+      final adaptive =
+          await AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(w);
+      if (adaptive != null) size = adaptive;
+    } catch (_) {}
+    if (!mounted) return;
+    final ad = BannerAd(
       adUnitId: widget.adUnitId,
-      size: AdSize.banner,
+      size: size,
       request: const AdRequest(),
       listener: BannerAdListener(
         onAdLoaded: (_) {
           if (mounted) setState(() => _isLoaded = true);
         },
-        onAdFailedToLoad: (ad, err) {
-          ad.dispose();
+        onAdFailedToLoad: (failed, err) {
+          failed.dispose();
+          if (mounted) {
+            setState(() {
+              _bannerAd = null;
+              _isLoaded = false;
+              _status = 'تعذر تحميل الاعلان (رمز ${err.code}): ${err.message}';
+            });
+          }
         },
       ),
-    )..load();
+    );
+    _bannerAd = ad;
+    ad.load();
   }
+
   @override
   void dispose() {
     _bannerAd?.dispose();
     super.dispose();
   }
+
   @override
   Widget build(BuildContext context) {
     if (!_isLoaded || _bannerAd == null) {
-      return const SizedBox.shrink();
+      if (!kShowAdErrors) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        child: Text(
+          _status,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 11, color: Colors.grey),
+        ),
+      );
     }
     return Container(
       alignment: Alignment.center,
@@ -9062,7 +9108,7 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
           goldButton('جولة جديدة', () => _reset(), icon: Icons.replay),
 const SizedBox(height: 12),
               XoBannerAd(
-                adUnitId: 'ca-app-pub-7799109754295450/4948210238',
+                adUnitId: kAdsTestMode ? kAdBannerTestId : kAdBannerRealId,
               ),
         ],
       ),
