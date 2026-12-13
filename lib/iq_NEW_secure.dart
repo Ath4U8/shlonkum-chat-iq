@@ -12,6 +12,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:http/http.dart' as http;
@@ -39,6 +40,8 @@ const String kAdminNumber = '278311971';
 const String kSystemNumber = '000000001';
 const String kSystemName = 'إدارة شلونكم چات-IQ';
 const String kApiAnonKey = 'sb_publishable_YR6CKxgZomq-bnH5bFRN4g_IC9Wecr8';
+// رابط سياسة الخصوصية (صفحة GitHub Pages). عدّله اذا استضفتها في مكان اخر
+const String kPrivacyUrl = 'https://ath4u8.github.io/shlonkum-privacy/';
 
 const Color kRoyal = Color(0xFF2146C7);
 const Color kTurquoise = Color(0xFF00D4B8);
@@ -1341,12 +1344,48 @@ class LocalStore {
   static List contacts = [];
   static List messages = [];
 
+  // رمز الجلسة يُحفظ في تخزين مشفّر (Android Keystore) بدل التخزين العادي
+  static const FlutterSecureStorage _secure = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
+  static String _savedToken = '\u0000'; // آخر قيمة حُفظت (لتجنب الكتابة المتكررة)
+
+  // true اذا حُفظ في التخزين المشفّر
+  static Future<bool> _saveToken() async {
+    if (token == _savedToken) return true;
+    try {
+      if (token.isEmpty) {
+        await _secure.delete(key: 'iqToken');
+      } else {
+        await _secure.write(key: 'iqToken', value: token);
+      }
+      _savedToken = token;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> clearSecure() async {
+    try {
+      await _secure.deleteAll();
+    } catch (_) {}
+    _savedToken = '\u0000';
+  }
+
   static Future<void> save() async {
     final p = await SharedPreferences.getInstance();
     await p.setString('name', name);
     await p.setString('password', password);
     await p.setString('personalNumber', personalNumber);
-    await p.setString('iqToken', token);
+    if (await _saveToken()) {
+      await p.remove('iqToken');
+    } else if (token.isNotEmpty) {
+      // تعذر التخزين المشفّر على هذا الجهاز: لا نُخرج المستخدم، نحتفظ به عاديا
+      await p.setString('iqToken', token);
+    } else {
+      await p.remove('iqToken');
+    }
     await p.setString('status', status);
     await p.setString('photoPath', photoPath);
     await p.setString('photoName', photoName);
@@ -1360,7 +1399,24 @@ class LocalStore {
     name = p.getString('name') ?? '';
     password = p.getString('password') ?? '';
     personalNumber = p.getString('personalNumber') ?? '';
-    token = p.getString('iqToken') ?? '';
+    var migrated = false;
+    var t = '';
+    try {
+      t = await _secure.read(key: 'iqToken') ?? '';
+    } catch (_) {
+      t = '';
+    }
+    if (t.isNotEmpty) {
+      _savedToken = t;
+    } else {
+      // نسخ قديمة كانت تحفظ الرمز في التخزين العادي: ننقله للتخزين المشفّر
+      final legacy = p.getString('iqToken') ?? '';
+      if (legacy.isNotEmpty) {
+        t = legacy;
+        migrated = true;
+      }
+    }
+    token = t;
     status = p.getString('status') ?? '';
     photoPath = p.getString('photoPath') ?? '';
     photoName = p.getString('photoName') ?? '';
@@ -1371,6 +1427,7 @@ class LocalStore {
       final m = p.getString('messages');
       if (m != null && m.isNotEmpty) messages = jsonDecode(m) as List;
     } catch (_) {}
+    if (migrated) await save();
     return personalNumber.length == 9 && name.isNotEmpty && token.isNotEmpty;
   }
 }
@@ -2311,6 +2368,7 @@ class _Screen1RegisterState extends State<Screen1Register> {
       final pn = '${m['personal_number']}';
       final tk = '${m['token'] ?? ''}';
       final created = m['created'] == true;
+      final rk = '${m['recovery_key'] ?? ''}';
       if (tk.isEmpty) {
         throw const FormatException('no_token');
       }
@@ -2326,7 +2384,7 @@ class _Screen1RegisterState extends State<Screen1Register> {
         context,
         MaterialPageRoute(
           builder: (_) => created
-              ? Screen2PersonalNumber(number: pn)
+              ? Screen2PersonalNumber(number: pn, recoveryKey: rk)
               : const Screen4Contacts(),
         ),
       );
@@ -2507,6 +2565,15 @@ class _Screen1RegisterState extends State<Screen1Register> {
                       style: const TextStyle(color: Colors.red),
                       textAlign: TextAlign.center,
                     ),
+                  TextButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => RecoverScreen(name: _name.text.trim()),
+                      ),
+                    ),
+                    child: const Text('نسيت كلمة السر؟ استرجع حسابك بمفتاح الاسترداد'),
+                  ),
                   const OrnamentDivider(),
                   const CreatorWatermark(),
                 ],
@@ -2521,7 +2588,12 @@ class _Screen1RegisterState extends State<Screen1Register> {
 
 class Screen2PersonalNumber extends StatelessWidget {
   final String number;
-  const Screen2PersonalNumber({super.key, required this.number});
+  final String recoveryKey;
+  const Screen2PersonalNumber({
+    super.key,
+    required this.number,
+    this.recoveryKey = '',
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -2629,6 +2701,10 @@ class Screen2PersonalNumber extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (recoveryKey.isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    RecoveryKeyBox(keyText: recoveryKey),
+                  ],
                   const SizedBox(height: 28),
                   GradientButton(
                     label: 'ادخل',
@@ -2644,6 +2720,235 @@ class Screen2PersonalNumber extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// عرض مفتاح الاسترداد مع زر نسخ (يظهر مرة واحدة)
+class RecoveryKeyBox extends StatelessWidget {
+  final String keyText;
+  const RecoveryKeyBox({super.key, required this.keyText});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF8E6),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: kGold, width: 1.5),
+      ),
+      child: Column(
+        children: [
+          const Text(
+            'مفتاح الاسترداد',
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+              color: kRoyal,
+            ),
+          ),
+          const SizedBox(height: 6),
+          SelectableText(
+            keyText,
+            textDirection: TextDirection.ltr,
+            style: const TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 2,
+              color: Colors.black87,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'يظهر مرة واحدة فقط. احفظه (صورة شاشة او ورقة): بدونه لا يمكن '
+            'استرجاع حسابك اذا نسيت كلمة السر.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12.5, color: Colors.black54, height: 1.5),
+          ),
+          TextButton.icon(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: keyText));
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('تم نسخ المفتاح')),
+              );
+            },
+            icon: const Icon(Icons.copy, size: 18),
+            label: const Text('نسخ'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// استعادة الحساب بمفتاح الاسترداد وتعيين كلمة سر جديدة
+class RecoverScreen extends StatefulWidget {
+  final String name;
+  const RecoverScreen({super.key, this.name = ''});
+
+  @override
+  State<RecoverScreen> createState() => _RecoverScreenState();
+}
+
+class _RecoverScreenState extends State<RecoverScreen> {
+  late final TextEditingController _name =
+      TextEditingController(text: widget.name);
+  final TextEditingController _key = TextEditingController();
+  final TextEditingController _pass = TextEditingController();
+  bool _obscure = true;
+  bool _loading = false;
+  String _msg = '';
+  String _newKey = '';
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _key.dispose();
+    _pass.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final name = _name.text.trim();
+    final key = _key.text.trim();
+    final pass = _pass.text.trim();
+    if (name.isEmpty || key.isEmpty) {
+      setState(() => _msg = 'اكتب اسمك ومفتاح الاسترداد');
+      return;
+    }
+    if (!isStrongPassword(pass)) {
+      setState(() => _msg =
+          'كلمة المرور الجديدة ضعيفة: 8 احرف مع حرف كبير ورقم وحرف خاص');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _msg = '';
+    });
+    try {
+      LocalStore.token = '';
+      final r = await ApiClient.rpc('iq_recover', {
+        'p_name': name,
+        'p_key': key,
+        'p_new_pass': pass,
+      });
+      final m = r as Map;
+      if (m['error'] != null) throw FormatException('${m['error']}');
+      final tk = '${m['token'] ?? ''}';
+      if (tk.isEmpty) throw const FormatException('no_token');
+      LocalStore.name = name;
+      LocalStore.password = '';
+      LocalStore.personalNumber = '${m['personal_number']}';
+      LocalStore.token = tk;
+      LocalStore.status = '${m['status'] ?? ''}';
+      await LocalStore.save();
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _newKey = '${m['recovery_key'] ?? ''}';
+      });
+    } on FormatException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _msg = e.message == 'wrong_key'
+            ? 'الاسم او مفتاح الاسترداد غير صحيح'
+            : e.message == 'too_many_attempts'
+                ? 'محاولات خاطئة كثيرة، انتظر 10 دقائق ثم حاول مرة اخرى'
+                : e.message == 'account_banned'
+                    ? 'هذا الحساب محظور، تواصل مع الدعم'
+                    : 'تعذر الاسترجاع: ${e.message}';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _msg = 'تعذر الاتصال بالخادم، تحقق من الانترنت وحاول لاحقا.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: kBeige,
+      appBar: iqAppBar(title: const Text('استعادة الحساب')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(24, 20, 24, 30),
+        children: _newKey.isNotEmpty
+            ? [
+                const Text(
+                  'تم استرجاع حسابك وتعيين كلمة السر الجديدة.\n'
+                  'هذا مفتاح الاسترداد الجديد (المفتاح القديم لم يعد يعمل):',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 15, height: 1.6),
+                ),
+                const SizedBox(height: 14),
+                RecoveryKeyBox(keyText: _newKey),
+                const SizedBox(height: 24),
+                GradientButton(
+                  label: 'متابعة',
+                  onPressed: () => Navigator.of(context).pushAndRemoveUntil(
+                    MaterialPageRoute(builder: (_) => const Screen4Contacts()),
+                    (route) => false,
+                  ),
+                ),
+              ]
+            : [
+                const Text(
+                  'اكتب اسمك ومفتاح الاسترداد الذي ظهر لك عند التسجيل، '
+                  'ثم اختر كلمة سر جديدة.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 14, height: 1.6),
+                ),
+                const SizedBox(height: 16),
+                iqLabel('اسم المستخدم'),
+                TextField(
+                  controller: _name,
+                  decoration: iqInput('اسمك المسجّل'),
+                ),
+                const SizedBox(height: 16),
+                iqLabel('مفتاح الاسترداد'),
+                TextField(
+                  controller: _key,
+                  textDirection: TextDirection.ltr,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: iqInput('XXXX-XXXX-XXXX-XXXX'),
+                ),
+                const SizedBox(height: 16),
+                iqLabel('كلمة السر الجديدة'),
+                TextField(
+                  controller: _pass,
+                  obscureText: _obscure,
+                  textDirection: TextDirection.ltr,
+                  decoration: iqInput(
+                    'Password',
+                    suffix: IconButton(
+                      icon: Icon(
+                        _obscure ? Icons.visibility : Icons.visibility_off,
+                        color: kRoyal,
+                      ),
+                      onPressed: () => setState(() => _obscure = !_obscure),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 22),
+                GradientButton(
+                  label: 'استرجاع الحساب',
+                  loading: _loading,
+                  onPressed: _loading ? null : _submit,
+                ),
+                const SizedBox(height: 10),
+                if (_msg.isNotEmpty)
+                  Text(
+                    _msg,
+                    style: const TextStyle(color: Colors.red),
+                    textAlign: TextAlign.center,
+                  ),
+              ],
       ),
     );
   }
@@ -3808,6 +4113,11 @@ class _Screen4ContactsState extends State<Screen4Contacts>
               context,
               MaterialPageRoute(builder: (_) => const AdminReportsScreen()),
             );
+          } else if (v == 6) {
+            _recoveryKeyDialog();
+          } else if (v == 7) {
+            launchUrl(Uri.parse(kPrivacyUrl),
+                mode: LaunchMode.externalApplication);
           } else {
             Navigator.push(
               context,
@@ -3857,6 +4167,26 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 ],
               ),
             ),
+          const PopupMenuItem<int>(
+            value: 6,
+            child: Row(
+              children: [
+                Icon(Icons.vpn_key, color: kRoyal, size: 20),
+                SizedBox(width: 10),
+                Text('مفتاح الاسترداد'),
+              ],
+            ),
+          ),
+          const PopupMenuItem<int>(
+            value: 7,
+            child: Row(
+              children: [
+                Icon(Icons.privacy_tip, color: kRoyal, size: 20),
+                SizedBox(width: 10),
+                Text('سياسة الخصوصية'),
+              ],
+            ),
+          ),
           const PopupMenuItem<int>(
             value: 4,
             child: Row(
@@ -3971,6 +4301,81 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     }
   }
 
+  // انشاء مفتاح استرداد جديد (يتطلب كلمة السر ويُبطل المفتاح السابق)
+  Future<void> _recoveryKeyDialog() async {
+    final passCtrl = TextEditingController();
+    final pass = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('مفتاح الاسترداد'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'سيُنشأ مفتاح جديد ويُبطل اي مفتاح سابق. تستعمله لاسترجاع حسابك '
+              'اذا نسيت كلمة السر.\n\nاكتب كلمة السر للتأكيد:',
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: passCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(hintText: 'كلمة السر'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(c, passCtrl.text),
+            child: const Text('انشاء المفتاح'),
+          ),
+        ],
+      ),
+    );
+    if (pass == null) return;
+    if (pass.isEmpty) {
+      _snack('اكتب كلمة السر');
+      return;
+    }
+    try {
+      final r = await ApiClient.rpc('iq_make_recovery_key', {'p_pass': pass});
+      final key = '$r';
+      if (key.isEmpty || key == 'null') throw const FormatException('no_key');
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('احفظ مفتاحك'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [RecoveryKeyBox(keyText: key)],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('تم الحفظ'),
+            ),
+          ],
+        ),
+      );
+    } on FormatException catch (e) {
+      _snack(
+        e.message.contains('wrong_password')
+            ? 'كلمة السر غير صحيحة'
+            : e.message.contains('too_many')
+                ? 'محاولات كثيرة، انتظر 10 دقائق'
+                : 'تعذر انشاء المفتاح',
+        seconds: 4,
+      );
+    } catch (_) {
+      _snack('تعذر الاتصال بالخادم', seconds: 4);
+    }
+  }
+
   Future<void> _deleteAccount() async {
     final passCtrl = TextEditingController();
     final pass = await showDialog<String>(
@@ -4055,6 +4460,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       final p = await SharedPreferences.getInstance();
       await p.clear();
     } catch (_) {}
+    await LocalStore.clearSecure();
     LocalStore.name = '';
     LocalStore.password = '';
     LocalStore.personalNumber = '';
