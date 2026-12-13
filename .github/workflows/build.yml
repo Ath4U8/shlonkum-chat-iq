@@ -53,12 +53,13 @@ jobs:
         run: |
           sed -i 's/android:label="[^"]*"/android:label="شلونكم چات - IQ"/' android/app/src/main/AndroidManifest.xml
 
-      - name: Add permissions (internet, vibrate, notifications)
+      - name: Add permissions (internet, vibrate, notifications, microphone)
         run: |
           M=android/app/src/main/AndroidManifest.xml
           grep -q "android.permission.INTERNET" $M || sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' $M
           grep -q "android.permission.VIBRATE" $M || sed -i 's|<application|<uses-permission android:name="android.permission.VIBRATE"/>\n    <application|' $M
           grep -q "android.permission.POST_NOTIFICATIONS" $M || sed -i 's|<application|<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application|' $M
+          grep -q "android.permission.RECORD_AUDIO" $M || sed -i 's|<application|<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <application|' $M
           grep -n "uses-permission" $M
 
       - name: Add AdMob application id
