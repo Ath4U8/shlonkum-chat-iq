@@ -8500,7 +8500,52 @@ class _TriviaScreenState extends State<TriviaScreen> {
     return GameScaffold(title: 'بنك المعلومات', child: body);
   }
 }
+// ---------- AdMob Banner X-O ----------
+class XoBannerAd extends StatefulWidget {
+  final String adUnitId;
+  const XoBannerAd({super.key, required this.adUnitId});
+  @override
+  State<XoBannerAd> createState() => _XoBannerAdState();
+}
 
+class _XoBannerAdState extends State<XoBannerAd> {
+  BannerAd? _bannerAd;
+  bool _isLoaded = false;
+  @override
+  void initState() {
+    super.initState();
+    _bannerAd = BannerAd(
+      adUnitId: widget.adUnitId,
+      size: AdSize.banner,
+      request: const AdRequest(),
+      listener: BannerAdListener(
+        onAdLoaded: (_) {
+          if (mounted) setState(() => _isLoaded = true);
+        },
+        onAdFailedToLoad: (ad, err) {
+          ad.dispose();
+        },
+      ),
+    )..load();
+  }
+  @override
+  void dispose() {
+    _bannerAd?.dispose();
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context) {
+    if (!_isLoaded || _bannerAd == null) {
+      return const SizedBox.shrink();
+    }
+    return Container(
+      alignment: Alignment.center,
+      width: _bannerAd!.size.width.toDouble(),
+      height: _bannerAd!.size.height.toDouble(),
+      child: AdWidget(ad: _bannerAd!),
+    );
+  }
+}
 // ---------------------- X - O ----------------------
 const List<List<int>> _kLines = [
   [0, 1, 2],
