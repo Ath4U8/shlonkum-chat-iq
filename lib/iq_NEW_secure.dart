@@ -697,6 +697,7 @@ const int kOfflineAfterSeconds = 10;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await MobileAds.instance.initialize();
   await Sfx.load();
   runApp(const ShlonkumApp());
 }
