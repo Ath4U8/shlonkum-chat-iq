@@ -9059,6 +9059,10 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
           ),
           const SizedBox(height: 22),
           goldButton('جولة جديدة', () => _reset(), icon: Icons.replay),
+const SizedBox(height: 12),
+              XoBannerAd(
+                adUnitId: 'ca-app-pub-7799109754295450/4948210238',
+              ),
         ],
       ),
     );
