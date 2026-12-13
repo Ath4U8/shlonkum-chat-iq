@@ -7495,7 +7495,7 @@ class _Screen5ChatState extends State<Screen5Chat>
                       SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'المحادثة الحالية خاصة ولايمكن الاطلاع عليها',
+                          'المحادثات محمية ولايمكن الاطلاع عليها من اي مستخدم',
                           style: TextStyle(fontSize: 12, color: Colors.black54),
                         ),
                       ),
