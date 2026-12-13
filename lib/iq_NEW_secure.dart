@@ -18,6 +18,7 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:record/record.dart' as rec;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:vibration/vibration.dart';
@@ -4666,6 +4667,7 @@ class AttachmentBubble extends StatefulWidget {
 }
 
 class _AttachmentBubbleState extends State<AttachmentBubble> {
+  static _AttachmentBubbleState? _active; // رسالة صوتية واحدة تعمل في كل مرة
   AudioPlayer? _p;
   bool _playing = false;
   bool _loading = false;
@@ -4683,8 +4685,16 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
     return parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
   }
 
+  // الرسائل الصوتية المسجّلة داخل التطبيق اسمها voice_<ثوانٍ>.m4a
+  bool get _isVoice => _name.startsWith('voice_');
+  Duration get _voiceDur {
+    final m = RegExp(r'^voice_(\d+)').firstMatch(_name);
+    return Duration(seconds: int.tryParse(m?.group(1) ?? '') ?? 0);
+  }
+
   @override
   void dispose() {
+    if (_active == this) _active = null;
     _p?.dispose();
     super.dispose();
   }
@@ -4732,6 +4742,13 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
   Future<void> _toggleAudio() async {
     if (_remote.isEmpty) return;
     try {
+      final other = _active;
+      if (other != null && other != this) {
+        try {
+          await other._p?.pause();
+        } catch (_) {}
+      }
+      _active = this;
       if (_p == null) {
         setState(() => _loading = true);
         final url = await ApiClient.resolveFileUrl(_remote);
@@ -4807,7 +4824,7 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            _name,
+            _isVoice ? 'رسالة صوتية' : _name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: fg, fontWeight: FontWeight.bold, fontSize: 13),
@@ -4823,7 +4840,7 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
           Text(
             uploading
                 ? 'جاري الرفع...'
-                : '${fmtDur(_pos)} / ${_dur == Duration.zero ? fmtSize(_size) : fmtDur(_dur)}',
+                : '${fmtDur(_pos)} / ${_dur == Duration.zero ? (_isVoice ? fmtDur(_voiceDur) : fmtSize(_size)) : fmtDur(_dur)}',
             style: TextStyle(color: sub, fontSize: 11),
           ),
         ],
@@ -6240,6 +6257,15 @@ class _Screen5ChatState extends State<Screen5Chat>
   Timer? _timer;
   bool _bgChat = false; // التطبيق في الخلفية: نوقف الجلب الدوري
 
+  // ---- الرسائل الصوتية ----
+  static const int _maxVoiceSecs = 150; // دقيقتان ونصف
+  rec.AudioRecorder? _recorder;
+  bool _recording = false;
+  bool _recBusy = false;
+  int _recSecs = 0;
+  DateTime _recStart = DateTime.now();
+  Timer? _recTimer;
+
   bool get _isGroup => widget.groupId != null;
   bool get _isSystem => !_isGroup && widget.friendNumber == kSystemNumber;
 
@@ -6291,6 +6317,7 @@ class _Screen5ChatState extends State<Screen5Chat>
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       _bgChat = true;
+      if (_recording) _cancelRecording();
     }
   }
 
@@ -6304,6 +6331,8 @@ class _Screen5ChatState extends State<Screen5Chat>
     WidgetsBinding.instance.removeObserver(this);
     Push.inbox.removeListener(_onPush);
     Activity.chatOpen = max(0, Activity.chatOpen - 1);
+    _recTimer?.cancel();
+    _recorder?.dispose();
     _timer?.cancel();
     _ctrl.removeListener(_onTypingChanged);
     _ctrl.dispose();
@@ -6688,6 +6717,175 @@ class _Screen5ChatState extends State<Screen5Chat>
           _sendPicked(kind);
         },
       );
+
+  // بدء التسجيل: اضغط الميكروفون ثم ✓ للارسال او ✕ للالغاء
+  Future<void> _startRecording() async {
+    if (_recording || _recBusy) return;
+    _recBusy = true;
+    try {
+      final r = _recorder ??= rec.AudioRecorder();
+      if (!await r.hasPermission()) {
+        _snack('يلزم السماح باستخدام الميكروفون من اعدادات الهاتف لتسجيل رسالة صوتية',
+            seconds: 5);
+        return;
+      }
+      final path =
+          '${Directory.systemTemp.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await r.start(
+        const rec.RecordConfig(
+          encoder: rec.AudioEncoder.aacLc,
+          bitRate: 48000,
+          sampleRate: 32000,
+          numChannels: 1,
+        ),
+        path: path,
+      );
+      _recStart = DateTime.now();
+      _recSecs = 0;
+      _recTimer?.cancel();
+      _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        _recSecs++;
+        if (_recSecs >= _maxVoiceSecs) {
+          _snack('وصلت الحد الاقصى للرسالة الصوتية');
+          _stopAndSendRecording();
+        } else {
+          setState(() {});
+        }
+      });
+      if (mounted) setState(() => _recording = true);
+    } catch (e) {
+      _snack('تعذر بدء التسجيل', seconds: 4);
+    } finally {
+      _recBusy = false;
+    }
+  }
+
+  Future<void> _cancelRecording() async {
+    _recTimer?.cancel();
+    final r = _recorder;
+    if (mounted) setState(() => _recording = false);
+    try {
+      await r?.cancel();
+    } catch (_) {}
+  }
+
+  Future<void> _stopAndSendRecording() async {
+    if (!_recording || _recBusy) return;
+    _recBusy = true;
+    _recTimer?.cancel();
+    final secs =
+        (DateTime.now().difference(_recStart).inMilliseconds / 1000).round();
+    String? path;
+    try {
+      path = await _recorder?.stop();
+    } catch (_) {
+      path = null;
+    }
+    _recBusy = false;
+    if (mounted) setState(() => _recording = false);
+    if (path == null || path.isEmpty) {
+      _snack('تعذر حفظ التسجيل');
+      return;
+    }
+    final file = File(path);
+    if (secs < 1) {
+      try {
+        await file.delete();
+      } catch (_) {}
+      _snack('التسجيل قصير جدا');
+      return;
+    }
+    int size = 0;
+    try {
+      size = await file.length();
+    } catch (_) {}
+    await _sendVoice(file, secs, size);
+  }
+
+  Future<void> _sendVoice(File file, int secs, int size) async {
+    final name = 'voice_$secs.m4a';
+    final content = '$name||$size';
+    final msg = {
+      ..._base('audio', content),
+      'local_path': file.path,
+    };
+    setState(() {
+      _showPanel = false;
+      _pending.add(msg);
+    });
+    _scrollToEnd();
+    try {
+      final stored = await ApiClient.uploadFile(file, name);
+      final toSend = _base('audio', content);
+      toSend['image_path'] = stored;
+      _mergeSent(await ApiClient.insertReturning('messages', toSend));
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => Sfx.play(SfxKind.send));
+    } catch (e) {
+      _snack('تعذر ارسال الرسالة الصوتية\n$e', seconds: 8);
+    }
+    _pending.remove(msg);
+    try {
+      await file.delete();
+    } catch (_) {}
+    if (mounted) {
+      setState(() {});
+      _scrollToEnd();
+    }
+  }
+
+  // شريط التسجيل: ✕ إلغاء، المؤقت، ✓ إرسال
+  Widget _recordingRow() {
+    return Row(
+      children: [
+        IconButton(
+          tooltip: 'إلغاء',
+          icon: const Icon(Icons.close, color: Colors.red, size: 28),
+          onPressed: _cancelRecording,
+        ),
+        const SizedBox(width: 6),
+        Container(
+          width: 12,
+          height: 12,
+          decoration:
+              const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          fmtDur(Duration(seconds: _recSecs)),
+          style: const TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.bold,
+            color: Colors.black87,
+          ),
+        ),
+        const SizedBox(width: 10),
+        const Expanded(
+          child: Text(
+            'جاري التسجيل... اضغط ✓ للارسال',
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: Colors.black54, fontSize: 13),
+          ),
+        ),
+        GestureDetector(
+          onTap: _stopAndSendRecording,
+          child: Container(
+            width: 46,
+            height: 46,
+            decoration: const BoxDecoration(
+              gradient: kHeaderGradient,
+              shape: BoxShape.circle,
+              border: Border.fromBorderSide(
+                BorderSide(color: kGoldLight, width: 1.8),
+              ),
+            ),
+            child: const Icon(Icons.check, color: Colors.white, size: 24),
+          ),
+        ),
+      ],
+    );
+  }
 
   Future<void> _sendPicked(String kind) async {
     FilePickerResult? r;
@@ -7331,7 +7529,7 @@ class _Screen5ChatState extends State<Screen5Chat>
                 ),
                 child: SafeArea(
                   top: false,
-                  child: Row(
+                  child: _recording ? _recordingRow() : Row(
                     children: [
                       IconButton(
                         icon: const Icon(
@@ -7379,31 +7577,39 @@ class _Screen5ChatState extends State<Screen5Chat>
                         ),
                       ),
                       const SizedBox(width: 8),
-                      GestureDetector(
-                        onTap: () => _sendText(_ctrl.text),
-                        child: Container(
-                          width: 46,
-                          height: 46,
-                          decoration: const BoxDecoration(
-                            gradient: kHeaderGradient,
-                            shape: BoxShape.circle,
-                            border: Border.fromBorderSide(
-                              BorderSide(color: kGoldLight, width: 1.8),
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Color(0x662146C7),
-                                blurRadius: 10,
-                                offset: Offset(0, 4),
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _ctrl,
+                        builder: (c, v, _) {
+                          final empty = v.text.trim().isEmpty;
+                          return GestureDetector(
+                            onTap: empty
+                                ? _startRecording
+                                : () => _sendText(_ctrl.text),
+                            child: Container(
+                              width: 46,
+                              height: 46,
+                              decoration: const BoxDecoration(
+                                gradient: kHeaderGradient,
+                                shape: BoxShape.circle,
+                                border: Border.fromBorderSide(
+                                  BorderSide(color: kGoldLight, width: 1.8),
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Color(0x662146C7),
+                                    blurRadius: 10,
+                                    offset: Offset(0, 4),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.send,
-                            color: Colors.white,
-                            size: 20,
-                          ),
-                        ),
+                              child: Icon(
+                                empty ? Icons.mic : Icons.send,
+                                color: Colors.white,
+                                size: 22,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ],
                   ),
