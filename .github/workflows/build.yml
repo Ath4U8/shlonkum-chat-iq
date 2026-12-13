@@ -61,6 +61,16 @@ jobs:
           grep -q "android.permission.POST_NOTIFICATIONS" $M || sed -i 's|<application|<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application|' $M
           grep -n "uses-permission" $M
 
+      - name: Add AdMob application id
+        env:
+          # معرّف التطبيق الاختباري الرسمي من Google. استبدله برقمك الحقيقي (ca-app-pub-xxx~yyy) بعد نجاح التجربة
+          ADMOB_APP_ID: ca-app-pub-3940256099942544~3347511713
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          grep -q "com.google.android.gms.ads.APPLICATION_ID" $M || sed -i "s|</application>|        <meta-data android:name=\"com.google.android.gms.ads.APPLICATION_ID\" android:value=\"${ADMOB_APP_ID}\"/>\n    </application>|" $M
+          grep -n "APPLICATION_ID" $M
+          grep -q "com.google.android.gms.ads.APPLICATION_ID" $M
+
       - name: Add Firebase (google-services)
         run: |
           cp /tmp/backup/google-services.json android/app/google-services.json
@@ -107,6 +117,12 @@ jobs:
         env:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: flutter build apk --release --build-number=${{ github.run_number }}
+
+      - name: Check AdMob id in merged manifest
+        run: |
+          f=$(find build -path "*merged_manifests*" -name AndroidManifest.xml | head -1)
+          echo "merged manifest: $f"
+          grep -n "APPLICATION_ID" "$f" || echo "WARNING: APPLICATION_ID not found in merged manifest"
 
       - name: Show signing fingerprint
         run: |
