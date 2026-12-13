@@ -737,28 +737,61 @@ class Push {
         Alerts.ping();
         inbox.value++;
       });
-      await _register(await fm.getToken());
       fm.onTokenRefresh.listen(_register);
       _ready = true;
+      _starting = false;
+      await refresh();
+      return;
     } catch (e) {
       lastError = '$e';
     }
     _starting = false;
   }
 
-  static Future<void> _register(String? token) async {
-    if (token == null || token.isEmpty) return;
+  static bool _refreshing = false;
+
+  // يسجل رمز الجهاز مع اعادة المحاولة (الشبكة او الجلسة قد لا تكونان جاهزتين
+  // لحظة الفتح). يُستدعى عند الفتح وعند العودة من الخلفية.
+  static Future<void> refresh() async {
+    if (_refreshing) return;
+    _refreshing = true;
+    try {
+      if (!_ready) {
+        _refreshing = false;
+        return init();
+      }
+      for (var i = 0; i < 6; i++) {
+        String? t;
+        try {
+          t = await FirebaseMessaging.instance.getToken();
+        } catch (e) {
+          lastError = '$e';
+        }
+        if (await _register(t)) break;
+        await Future.delayed(Duration(seconds: 3 + i * 4));
+      }
+    } finally {
+      _refreshing = false;
+    }
+  }
+
+  static Future<bool> _register(String? token) async {
+    if (token == null || token.isEmpty) return false;
     final me = LocalStore.personalNumber;
-    if (me.isEmpty) return;
+    if (me.isEmpty || LocalStore.token.isEmpty) return false;
     try {
       await ApiClient.rpc('iq_register_device', {'p_token': token});
-      return;
-    } catch (_) {}
+      lastError = '';
+      return true;
+    } catch (e) {
+      lastError = '$e';
+    }
     try {
       await ApiClient.insertRow('devices', {
         'token': token,
         'personal_number': me,
       });
+      return true;
     } catch (_) {
       try {
         await ApiClient.updateRows(
@@ -766,8 +799,10 @@ class Push {
           {'token': 'eq.$token'},
           {'personal_number': me},
         );
+        return true;
       } catch (_) {}
     }
+    return false;
   }
 }
 
@@ -3420,6 +3455,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      Push.refresh();
       if (_bg) {
         _bg = false;
         if (!_inChat && !_busy) _load(silent: true);
