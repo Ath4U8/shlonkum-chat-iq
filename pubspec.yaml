@@ -23,7 +23,7 @@ dependencies:
   android_id: ^0.5.2+1
   google_mobile_ads: ^5.2.0
   flutter_secure_storage: ^9.2.4
-  record: ^7.2.0
+  record: ^6.2.1
 
 dev_dependencies:
   flutter_test:
