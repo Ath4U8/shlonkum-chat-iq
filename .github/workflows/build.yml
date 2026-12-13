@@ -71,6 +71,15 @@ jobs:
           grep -n "APPLICATION_ID" $M
           grep -q "com.google.android.gms.ads.APPLICATION_ID" $M
 
+      - name: Disable Android backup (protects the session token)
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:allowBackup="true"/android:allowBackup="false"/' $M
+          grep -q "xmlns:tools" $M || sed -i 's|<manifest |<manifest xmlns:tools="http://schemas.android.com/tools" |' $M
+          grep -q "android:allowBackup" $M || sed -i 's|<application|<application android:allowBackup="false" android:fullBackupContent="false" tools:replace="android:allowBackup,android:fullBackupContent"|' $M
+          grep -n "allowBackup" $M
+          grep -q 'android:allowBackup="false"' $M
+
       - name: Add Firebase (google-services)
         run: |
           cp /tmp/backup/google-services.json android/app/google-services.json
@@ -100,6 +109,34 @@ jobs:
           sed -i 's/signingConfigs.getByName("debug")/signingConfigs.getByName("release")/' $A
           grep -n "signingConfig" $A
           grep -q 'getByName("release")' $A
+
+      - name: Prepare fonts folder
+        run: mkdir -p assets/google_fonts
+
+      - name: Bundle Arabic fonts (best effort, never fails the build)
+        continue-on-error: true
+        run: |
+          D=assets/google_fonts
+          B=https://github.com/google/fonts/raw/main/ofl
+          python3 -m pip install --quiet --break-system-packages fonttools || python3 -m pip install --quiet fonttools || true
+          get() { curl -fsSL "$B/$1" -o "$D/$2" && echo "ok $2" || { echo "MISSING $2"; rm -f "$D/$2"; }; }
+          inst() { local src="/tmp/vf_$2"; curl -fsSL "$B/$1" -o "$src" && python3 -m fontTools.varLib.instancer "$src" "${@:3}" -o "$D/$2" >/dev/null 2>&1 && echo "ok $2" || { echo "MISSING $2"; rm -f "$D/$2"; }; }
+          get almarai/Almarai-Light.ttf Almarai-Light.ttf
+          get almarai/Almarai-Regular.ttf Almarai-Regular.ttf
+          get almarai/Almarai-Bold.ttf Almarai-Bold.ttf
+          get almarai/Almarai-ExtraBold.ttf Almarai-ExtraBold.ttf
+          get arefruqaa/ArefRuqaa-Regular.ttf ArefRuqaa-Regular.ttf
+          get arefruqaa/ArefRuqaa-Bold.ttf ArefRuqaa-Bold.ttf
+          inst "elmessiri/ElMessiri%5Bwght%5D.ttf" ElMessiri-Regular.ttf wght=400
+          inst "elmessiri/ElMessiri%5Bwght%5D.ttf" ElMessiri-Medium.ttf wght=500
+          inst "elmessiri/ElMessiri%5Bwght%5D.ttf" ElMessiri-SemiBold.ttf wght=600
+          inst "elmessiri/ElMessiri%5Bwght%5D.ttf" ElMessiri-Bold.ttf wght=700
+          inst "cinzel/Cinzel%5Bwght%5D.ttf" Cinzel-Regular.ttf wght=400
+          inst "cinzel/Cinzel%5Bwght%5D.ttf" Cinzel-Bold.ttf wght=700
+          inst "notosansarabic/NotoSansArabic%5Bwdth%2Cwght%5D.ttf" NotoSansArabic-Regular.ttf wdth=100 wght=400
+          inst "notosansarabic/NotoSansArabic%5Bwdth%2Cwght%5D.ttf" NotoSansArabic-Medium.ttf wdth=100 wght=500
+          inst "notosansarabic/NotoSansArabic%5Bwdth%2Cwght%5D.ttf" NotoSansArabic-Bold.ttf wdth=100 wght=700
+          ls -la $D
 
       - name: Get packages
         run: flutter pub get
