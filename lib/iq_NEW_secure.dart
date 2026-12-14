@@ -3534,7 +3534,6 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   int _lastMsgId = -1;
   bool _inviteBusy = false;
   bool _bg = false; // التطبيق في الخلفية: لا نسأل الخادم
-  int _inviteTick = 0;
   final Set<String> _seenInvites = {};
   late final TabController _tab;
 
@@ -3589,8 +3588,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     });
     _inviteTimer = Timer.periodic(const Duration(seconds: 6), (_) {
       if (_quiet) return;
-      _inviteTick++;
-      if (_tab.index == 2 || _inviteTick % 3 == 0) _checkInvites();
+      _checkInvites();
     });
   }
 
@@ -6941,7 +6939,8 @@ class _Screen5ChatState extends State<Screen5Chat>
       // الرسائل التي حذفتها انت (عندك فقط) لا تظهر لك
       final vis = res
           .where((m) =>
-              !(m['sender_number'] == me && m['hidden_for_sender'] == true))
+              !(m['sender_number'] == me && m['hidden_for_sender'] == true) &&
+              !isGameInviteMsg(m))
           .toList();
 
       // اكبر رقم لرسالة واردة (العدّ لا ينفع مع نافذة محدودة من الرسائل)
@@ -7058,6 +7057,7 @@ class _Screen5ChatState extends State<Screen5Chat>
   void _mergeSent(List rows) {
     if (rows.isEmpty || rows.first is! Map) return;
     final row = Map<String, dynamic>.from(rows.first as Map);
+    if (isGameInviteMsg(row)) return;
     final id = '${row['id']}';
     if (!_raw.any((m) => '${m['id']}' == id)) _raw = [..._raw, row];
     if (!_msgs.any((m) => '${m['id']}' == id)) _msgs = [..._msgs, row];
@@ -11447,8 +11447,9 @@ class _MehibesVsScreenState extends State<MehibesVsScreen>
   bool _busy = false;
   bool _sending = false;
   final String _me = LocalStore.personalNumber;
+  bool _finished = false;
 
-  bool get _over => _phase == 'finished';
+  bool get _over => _phase == 'finished' || _finished;
 
   // الفردي: الزوجية الخصم يدوّر، الفردية انت تدوّر
   bool get _iSearch {
@@ -11488,10 +11489,11 @@ class _MehibesVsScreenState extends State<MehibesVsScreen>
 
   void _apply(Map c, {bool first = false}) {
     if (_sending) return;
+    final status = '${c['status'] ?? ''}';
     final gdRaw = c['game_data'];
     final gd =
         gdRaw is Map ? Map<String, dynamic>.from(gdRaw) : <String, dynamic>{};
-    if (gd.isEmpty && !first) return;
+    if (gd.isEmpty && !first && status != 'finished') return;
     final round = int.tryParse('${gd['round']}') ?? 1;
     final phase = gd.isEmpty ? 'hide' : '${gd['phase'] ?? 'hide'}';
     var out = List.filled(_fists, false);
@@ -11513,6 +11515,7 @@ class _MehibesVsScreenState extends State<MehibesVsScreen>
     setState(() {
       _round = round;
       _phase = phase;
+      _finished = status == 'finished' || phase == 'finished';
       _out = out;
       _scores = scores;
       _reveal = gd['reveal'] == null ? null : int.tryParse('${gd['reveal']}');
@@ -11594,6 +11597,17 @@ class _MehibesVsScreenState extends State<MehibesVsScreen>
   }
 
   Future<void> _confirmLeave() async {
+    if (_over) {
+      if (mounted) Navigator.pop(context);
+      return;
+    }
+    try {
+      final cur = await Challenges.get(_id);
+      if (cur != null && '${cur['status']}' == 'finished') {
+        if (mounted) Navigator.pop(context);
+        return;
+      }
+    } catch (_) {}
     final leave = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
@@ -11988,6 +12002,11 @@ String gameTitleOf(String type) => type == 'trivia'
     : (type == 'domino'
         ? 'الدومينو'
         : (type == 'mehibes' ? 'محيبس' : 'X - O'));
+
+// رسالة دعوة اللعب: تصل كإشعار فقط ولا تظهر داخل صفحة المحادثة
+bool isGameInviteMsg(Map m) =>
+    '${(m['message_type'] ?? 'text')}' == 'text' &&
+    '${m['content'] ?? ''}'.startsWith('🎮');
 
 final Set<String> kSeenInvites = <String>{};
 
