@@ -354,3 +354,258 @@ grant execute on function public.iq_game_forfeit(text, bigint) to anon, authenti
 --   revoke update on table public.iq_game_challenges from anon;
 --   revoke insert on table public.iq_game_moves from anon;
 -- ============================================================
+
+-- ============================================================
+-- 6) محيبس اونلاين: الخاتم مخفي على الخادم تمامًا
+-- جدول بلا اي سياسة RLS = محجوز بالكامل، يُقرأ فقط عبر الدوال
+-- ============================================================
+create table if not exists public.iq_game_secrets (
+  challenge_id bigint primary key,
+  ring int not null,
+  round int not null,
+  updated_at timestamptz not null default now()
+);
+
+-- تخبئة الخاتم: فقط من يجب عليه الاخفاء في هذه الجولة
+create or replace function public.iq_mehibes_hide(
+  p_token text,
+  p_challenge bigint,
+  p_ring int
+)
+returns json
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_me text;
+  v_ch public.iq_game_challenges%rowtype;
+  v_gd jsonb;
+  v_round int;
+  v_hider text;
+begin
+  v_me := public.iq_token_number(p_token);
+  if v_me is null then
+    return json_build_object('error', 'unauthorized');
+  end if;
+
+  select * into v_ch from public.iq_game_challenges where id = p_challenge;
+  if not found then
+    return json_build_object('error', 'not_found');
+  end if;
+  if v_ch.challenger_number <> v_me and v_ch.challenged_number <> v_me then
+    return json_build_object('error', 'forbidden');
+  end if;
+  if v_ch.status <> 'accepted' then
+    return json_build_object('error', 'not_active');
+  end if;
+
+  v_gd := coalesce(v_ch.game_data, '{}'::jsonb);
+  v_round := coalesce((v_gd ->> 'round')::int, 1);
+  if coalesce(v_gd ->> 'phase', 'hide') <> 'hide' then
+    return json_build_object('error', 'not_hiding');
+  end if;
+  -- الجولة الفردية: المتحدي يبحث والمتحدى عليه يخبئ، والعكس بالزوجية
+  v_hider := case when v_round % 2 = 1
+    then v_ch.challenged_number
+    else v_ch.challenger_number end;
+  if v_me <> v_hider then
+    return json_build_object('error', 'not_hider');
+  end if;
+  if p_ring is null or p_ring < 0 or p_ring > 5 then
+    return json_build_object('error', 'bad_ring');
+  end if;
+
+  insert into public.iq_game_secrets (challenge_id, ring, round)
+  values (p_challenge, p_ring, v_round)
+  on conflict (challenge_id) do update
+    set ring = excluded.ring, round = excluded.round, updated_at = now();
+
+  update public.iq_game_challenges set
+    game_data = jsonb_build_object(
+      'round', v_round,
+      'phase', 'search',
+      'out', '[false,false,false,false,false,false]'::jsonb,
+      'scores', coalesce(
+        v_gd -> 'scores',
+        jsonb_build_object(v_ch.challenger_number, 0, v_ch.challenged_number, 0)
+      )
+    )
+  where id = p_challenge;
+
+  return json_build_object('ok', true);
+end;
+$$;
+
+-- بات أو ضرب: الخادم يقارن بمكان الخاتم السري ويحسب النقاط
+create or replace function public.iq_mehibes_action(
+  p_token text,
+  p_challenge bigint,
+  p_action text,
+  p_fist int
+)
+returns json
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_me text;
+  v_ch public.iq_game_challenges%rowtype;
+  v_gd jsonb;
+  v_round int;
+  v_searcher text;
+  v_hider text;
+  v_ring int;
+  v_out jsonb;
+  v_i int;
+  v_remaining int;
+  v_ended boolean := false;
+  v_scorer text := '';
+  v_msg text := '';
+  v_scores jsonb;
+  v_newround int;
+  v_phase text;
+  v_winner text := '';
+begin
+  v_me := public.iq_token_number(p_token);
+  if v_me is null then
+    return json_build_object('error', 'unauthorized');
+  end if;
+
+  select * into v_ch from public.iq_game_challenges where id = p_challenge;
+  if not found then
+    return json_build_object('error', 'not_found');
+  end if;
+  if v_ch.challenger_number <> v_me and v_ch.challenged_number <> v_me then
+    return json_build_object('error', 'forbidden');
+  end if;
+  if v_ch.status <> 'accepted' then
+    return json_build_object('error', 'not_active');
+  end if;
+
+  v_gd := coalesce(v_ch.game_data, '{}'::jsonb);
+  v_round := coalesce((v_gd ->> 'round')::int, 1);
+  if coalesce(v_gd ->> 'phase', 'hide') <> 'search' then
+    return json_build_object('error', 'not_searching');
+  end if;
+  v_searcher := case when v_round % 2 = 1
+    then v_ch.challenger_number
+    else v_ch.challenged_number end;
+  v_hider := case when v_round % 2 = 1
+    then v_ch.challenged_number
+    else v_ch.challenger_number end;
+  if v_me <> v_searcher then
+    return json_build_object('error', 'not_searcher');
+  end if;
+  if p_fist is null or p_fist < 0 or p_fist > 5 then
+    return json_build_object('error', 'bad_fist');
+  end if;
+
+  select ring into v_ring from public.iq_game_secrets
+  where challenge_id = p_challenge and round = v_round;
+  if not found then
+    return json_build_object('error', 'not_hidden');
+  end if;
+
+  v_out := coalesce(v_gd -> 'out', '[false,false,false,false,false,false]'::jsonb);
+
+  if p_action = 'bat' then
+    if (v_out ->> p_fist)::boolean then
+      return json_build_object('error', 'already_open');
+    end if;
+    if p_fist = v_ring then
+      v_ended := true;
+      v_scorer := v_hider;
+      v_msg := 'bat_hit';
+    else
+      v_out := jsonb_set(v_out, array[p_fist::text], 'true'::jsonb);
+      v_remaining := 0;
+      for v_i in 0..5 loop
+        if (v_out ->> v_i)::boolean is not true then
+          v_remaining := v_remaining + 1;
+        end if;
+      end loop;
+      if v_remaining = 1 then
+        v_ended := true;
+        v_scorer := v_searcher;
+        v_msg := 'bat_win';
+      end if;
+    end if;
+  elsif p_action = 'strike' then
+    if p_fist = v_ring then
+      v_ended := true;
+      v_scorer := v_searcher;
+      v_msg := 'strike_win';
+    else
+      v_ended := true;
+      v_scorer := v_hider;
+      v_msg := 'strike_miss';
+    end if;
+  else
+    return json_build_object('error', 'bad_action');
+  end if;
+
+  if not v_ended then
+    update public.iq_game_challenges set
+      game_data = jsonb_build_object(
+        'round', v_round,
+        'phase', 'search',
+        'out', v_out,
+        'scores', coalesce(
+          v_gd -> 'scores',
+          jsonb_build_object(v_ch.challenger_number, 0, v_ch.challenged_number, 0)
+        )
+      )
+    where id = p_challenge;
+    return json_build_object('ended', false, 'out', v_out);
+  end if;
+
+  v_scores := coalesce(
+    v_gd -> 'scores',
+    jsonb_build_object(v_ch.challenger_number, 0, v_ch.challenged_number, 0)
+  );
+  v_scores := jsonb_set(
+    v_scores,
+    array[v_scorer],
+    to_jsonb(coalesce((v_scores ->> v_scorer)::int, 0) + 1)
+  );
+
+  if v_round >= 6 then
+    v_phase := 'finished';
+    v_winner := case
+      when (v_scores ->> v_ch.challenger_number)::int
+         > (v_scores ->> v_ch.challenged_number)::int
+        then v_ch.challenger_number
+      when (v_scores ->> v_ch.challenger_number)::int
+         < (v_scores ->> v_ch.challenged_number)::int
+        then v_ch.challenged_number
+      else 'draw' end;
+  else
+    v_newround := v_round + 1;
+    v_phase := 'hide';
+  end if;
+
+  update public.iq_game_challenges set
+    game_data = jsonb_build_object(
+      'round', coalesce(v_newround, v_round),
+      'phase', v_phase,
+      'out', v_out,
+      'scores', v_scores,
+      'reveal', v_ring,
+      'msg', v_msg
+    ),
+    status = case when v_phase = 'finished' then 'finished' else status end,
+    winner_number = case when v_phase = 'finished' then v_winner else winner_number end,
+    finished_at = case when v_phase = 'finished' then now() else finished_at end
+  where id = p_challenge;
+
+  return json_build_object(
+    'ended', true, 'ring', v_ring, 'msg', v_msg,
+    'scores', v_scores, 'winner', v_winner
+  );
+end;
+$$;
+
+grant execute on function public.iq_mehibes_hide(text, bigint, int) to anon, authenticated;
+grant execute on function public.iq_mehibes_action(text, bigint, text, int) to anon, authenticated;
