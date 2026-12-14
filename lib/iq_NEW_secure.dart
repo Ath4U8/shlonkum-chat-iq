@@ -7753,15 +7753,6 @@ class _Screen5ChatState extends State<Screen5Chat>
     return iqAppBar(
       center: false,
       actions: [
-        IconButton(
-          tooltip: 'تحدَّ صديقك',
-          icon: const Icon(Icons.sports_esports, color: kGoldLight),
-          onPressed: () => startChallengeFlow(
-            context,
-            number: widget.friendNumber,
-            name: widget.friendName,
-          ),
-        ),
         PopupMenuButton<int>(
           icon: const Icon(Icons.more_vert),
           onSelected: (v) async {
