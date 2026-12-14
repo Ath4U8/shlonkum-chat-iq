@@ -11353,13 +11353,584 @@ class _MehibesScreenState extends State<MehibesScreen>
       );
 }
 
+// ---- محيبس بين لاعبين: الخاتم مخفي على الخادم ولا يراه الخصم ----
+class MehibesVsScreen extends StatefulWidget {
+  final Map challenge;
+  final bool iAmChallenger;
+  final String oppNumber;
+  final String oppName;
+  const MehibesVsScreen({
+    super.key,
+    required this.challenge,
+    required this.iAmChallenger,
+    required this.oppNumber,
+    required this.oppName,
+  });
+
+  @override
+  State<MehibesVsScreen> createState() => _MehibesVsScreenState();
+}
+
+class _MehibesVsScreenState extends State<MehibesVsScreen>
+    with SingleTickerProviderStateMixin {
+  static const int _fists = 6;
+  static const int _rounds = 6;
+
+  late final AnimationController _shake;
+  Timer? _pollTimer;
+  late final String _id = '${widget.challenge['id']}';
+  int _round = 1;
+  String _phase = 'hide'; // hide | search | finished
+  List<bool> _out = List.filled(_fists, false);
+  Map<String, int> _scores = {};
+  int? _reveal;
+  String _msg = '';
+  String _winner = '';
+  int _sel = -1;
+  bool _busy = false;
+  bool _sending = false;
+  final String _me = LocalStore.personalNumber;
+
+  bool get _over => _phase == 'finished';
+
+  // الفردي: الزوجية الخصم يدوّر، الفردية انت تدوّر
+  bool get _iSearch {
+    final searcherIsChallenger = _round.isOdd;
+    return searcherIsChallenger == widget.iAmChallenger;
+  }
+
+  int get _myScore => _scores[_me] ?? 0;
+  int get _oppScore => _scores[widget.oppNumber] ?? 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _shake = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 450),
+    )..repeat();
+    _apply(widget.challenge, first: true);
+    _pollTimer = Timer.periodic(
+        const Duration(milliseconds: 1500), (_) => _pollNow());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    for (final n in ['fist_a', 'fist_b', 'hand_open', 'hand_ring']) {
+      precacheImage(AssetImage('assets/$n.png'), context);
+    }
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _shake.dispose();
+    super.dispose();
+  }
+
+  void _apply(Map c, {bool first = false}) {
+    if (_sending) return;
+    final gdRaw = c['game_data'];
+    final gd =
+        gdRaw is Map ? Map<String, dynamic>.from(gdRaw) : <String, dynamic>{};
+    if (gd.isEmpty && !first) return;
+    final round = int.tryParse('${gd['round']}') ?? 1;
+    final phase = gd.isEmpty ? 'hide' : '${gd['phase'] ?? 'hide'}';
+    var out = List.filled(_fists, false);
+    if (gd['out'] is List) {
+      final l = gd['out'] as List;
+      for (int i = 0; i < l.length && i < _fists; i++) {
+        out[i] = '${l[i]}' == 'true';
+      }
+    }
+    final scores = <String, int>{};
+    if (gd['scores'] is Map) {
+      (gd['scores'] as Map).forEach((k, v) {
+        scores['$k'] = int.tryParse('$v') ?? 0;
+      });
+    }
+    final wasOver = _over;
+    final wasRound = _round;
+    if (!mounted) return;
+    setState(() {
+      _round = round;
+      _phase = phase;
+      _out = out;
+      _scores = scores;
+      _reveal = gd['reveal'] == null ? null : int.tryParse('${gd['reveal']}');
+      _msg = '${gd['msg'] ?? ''}';
+      _winner = '${c['winner_number'] ?? ''}';
+      if (_phase != 'search') _sel = -1;
+    });
+    if (!first) {
+      if (!wasOver && _over) {
+        Sfx.play(_winner == _me
+            ? SfxKind.win
+            : (_winner == 'draw' ? SfxKind.draw : SfxKind.lose));
+      } else if (_round != wasRound) {
+        Sfx.play(SfxKind.round);
+      }
+    }
+    if (_over) _pollTimer?.cancel();
+  }
+
+  Future<void> _pollNow() async {
+    if (_busy || _sending || _over) return;
+    _busy = true;
+    try {
+      final c = await Challenges.get(_id);
+      if (c != null && mounted) _apply(c);
+    } catch (_) {}
+    _busy = false;
+  }
+
+  void _say(String t) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
+  }
+
+  Future<void> _hide(int i) async {
+    if (_sending || _over || _phase != 'hide' || _iSearch || _out[i]) return;
+    setState(() => _sending = true);
+    try {
+      final r = await ApiClient.rpc('iq_mehibes_hide', {
+        'p_token': LocalStore.token,
+        'p_challenge': int.tryParse(_id) ?? widget.challenge['id'],
+        'p_ring': i,
+      });
+      _sending = false;
+      if (r is Map && r['error'] == null) {
+        Sfx.play(SfxKind.tap);
+        await _pollNow();
+      } else {
+        _say('تعذر تنفيذ الحركة، حاول مرة ثانية');
+      }
+    } catch (_) {
+      _sending = false;
+      _say('تعذر الاتصال، حاول مرة ثانية');
+    }
+  }
+
+  Future<void> _act(String action) async {
+    if (_sending || _over || _phase != 'search' || !_iSearch || _sel < 0) return;
+    final f = _sel;
+    setState(() => _sending = true);
+    try {
+      final r = await ApiClient.rpc('iq_mehibes_action', {
+        'p_token': LocalStore.token,
+        'p_challenge': int.tryParse(_id) ?? widget.challenge['id'],
+        'p_action': action,
+        'p_fist': f,
+      });
+      _sending = false;
+      if (r is Map && r['error'] == null) {
+        Sfx.play(action == 'strike' ? SfxKind.click : SfxKind.pop);
+        await _pollNow();
+      } else {
+        _say('تعذر تنفيذ الحركة، حاول مرة ثانية');
+      }
+    } catch (_) {
+      _sending = false;
+      _say('تعذر الاتصال، حاول مرة ثانية');
+    }
+  }
+
+  Future<void> _confirmLeave() async {
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('الانسحاب من اللعبة؟'),
+        content: const Text('اذا انسحبت سيفوز صديقك.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d, false),
+            child: const Text('كمّل'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(d, true),
+            child: const Text('انسحب'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true) {
+      try {
+        await ApiClient.rpc('iq_game_forfeit', {
+          'p_token': LocalStore.token,
+          'p_challenge': int.tryParse(_id) ?? widget.challenge['id'],
+        });
+      } catch (_) {
+        try {
+          await Challenges.patch(widget.challenge['id'], {
+            'status': 'finished',
+            'winner_number': widget.oppNumber,
+            'finished_at': DateTime.now().toUtc().toIso8601String(),
+          });
+        } catch (_) {}
+      }
+      if (mounted) Navigator.pop(context);
+    }
+  }
+
+  String get _info {
+    if (_over) {
+      if (_winner == _me) return 'فزت بالمحيبس!';
+      if (_winner == 'draw') return 'تعادل';
+      return '${widget.oppName} فاز هالمره';
+    }
+    if (_reveal != null && _msg.isNotEmpty) {
+      switch (_msg) {
+        case 'bat_hit':
+          return 'بات على الخاتم! نقطة للخبّي';
+        case 'bat_win':
+          return 'بقيت قبضة واحدة فيها الخاتم! نقطة للدوّّر';
+        case 'strike_win':
+          return 'ضربة صائبة! نقطة للدوّّر';
+        case 'strike_miss':
+          return 'ضربة خاطئة! نقطة للخبّي';
+      }
+    }
+    if (_phase == 'hide') {
+      if (!_iSearch) return 'اختر القبضة اللي تخبّي بها الخاتم';
+      return '${widget.oppName} يخبّي الخاتم...';
+    }
+    if (!_iSearch) return 'الخصم يدوّر على الخاتم...';
+    return _sel < 0
+        ? 'دوّر على الخاتم: اضغط قبضة ثم بات أو ضرب'
+        : 'القبضة ${_sel + 1}: بات لو ضرب؟';
+  }
+
+  Widget _fist(int i) {
+    final isReveal = _reveal != null && i == _reveal;
+    final String img;
+    if (isReveal) {
+      img = 'assets/hand_ring.png';
+    } else if (_out[i]) {
+      img = 'assets/hand_open.png';
+    } else {
+      img = i.isEven ? 'assets/fist_a.png' : 'assets/fist_b.png';
+    }
+    Color? glow;
+    if (isReveal) {
+      glow = kTurquoise;
+    } else if (_sel == i && !_over && _phase == 'search' && _iSearch) {
+      glow = kGold;
+    }
+    final faded = _out[i] && !isReveal;
+    final tappable = !_over &&
+        !_sending &&
+        _reveal == null &&
+        !_out[i] &&
+        ((_phase == 'hide' && !_iSearch) || (_phase == 'search' && _iSearch));
+    return GestureDetector(
+      onTap: tappable
+          ? () {
+              if (_phase == 'hide') {
+                _hide(i);
+              } else {
+                Sfx.play(SfxKind.select);
+                setState(() => _sel = _sel == i ? -1 : i);
+              }
+            }
+          : null,
+      child: AnimatedScale(
+        scale: _sel == i ? 1.08 : 1.0,
+        duration: const Duration(milliseconds: 160),
+        child: Opacity(
+          opacity: faded ? 0.45 : 1.0,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                height: 110,
+                width: double.infinity,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    if (glow != null)
+                      Container(
+                        width: 96,
+                        height: 96,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              glow.withOpacity(0.55),
+                              glow.withOpacity(0),
+                            ],
+                          ),
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Image.asset(
+                        img,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        filterQuality: FilterQuality.medium,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                '${i + 1}',
+                style: const TextStyle(
+                  color: kGoldLight,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _actBtn(String label, IconData icon, Color c, VoidCallback onTap) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 52,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [c, Color.lerp(c, Colors.black, 0.3)!],
+            ),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: kGoldLight, width: 1.6),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: Colors.white, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget body;
+    if (_over) {
+      final win = _winner == _me;
+      final draw = _winner == 'draw';
+      body = Stack(
+        children: [
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  glowCircle(win ? '🏆' : (draw ? '🤝' : '💪'), size: 100),
+                  const SizedBox(height: 16),
+                  Text(
+                    _info,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  GlassCard(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        Column(
+                          children: [
+                            Text(
+                              '$_myScore',
+                              style: TextStyle(
+                                color: kGoldLight,
+                                fontSize: 30,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const Text(
+                              'نقاطك',
+                              style: TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                        Container(width: 1, height: 40, color: Colors.white24),
+                        Column(
+                          children: [
+                            Text(
+                              '$_oppScore',
+                              style: TextStyle(
+                                color: kTurquoise,
+                                fontSize: 30,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            Text(
+                              widget.oppName,
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 26),
+                  goldButton(
+                    'رجوع',
+                    () => Navigator.pop(context),
+                    icon: Icons.arrow_back,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (win) const Positioned.fill(child: IgnorePointer(child: ConfettiBurst())),
+        ],
+      );
+    } else {
+      final canAct = _phase == 'search' &&
+          _iSearch &&
+          _sel >= 0 &&
+          !_sending &&
+          _reveal == null;
+      final mixing = _phase == 'hide' && !_iSearch;
+      body = ListView(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              statPill('الجولة $_round / $_rounds', icon: Icons.flag_rounded),
+              statPill(
+                _phase == 'hide' ? 'تخبئة' : 'بحث',
+                color: kTurquoise,
+                icon: _phase == 'hide' ? Icons.visibility_off : Icons.search,
+              ),
+              statPill('$_myScore : $_oppScore', icon: Icons.star_rounded),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Center(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 250),
+              child: Text(
+                _info,
+                key: ValueKey(_info),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                  shadows: [Shadow(color: Colors.black87, blurRadius: 6)],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xFF14664F), Color(0xFF0A3B2E)],
+              ),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: kGoldLight, width: 2.4),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.5),
+                  blurRadius: 18,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: AnimatedBuilder(
+                animation: _shake,
+                builder: (_, child) => Transform.rotate(
+                  angle: mixing ? sin(_shake.value * 2 * pi) * 0.05 : 0,
+                  child: child,
+                ),
+                child: Column(
+                  children: [
+                    for (int row = 0; row < 2; row++)
+                      Padding(
+                        padding: EdgeInsets.only(bottom: row == 0 ? 6 : 0),
+                        child: Row(
+                          children: [
+                            for (int j = 0; j < 3; j++)
+                              Expanded(
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 5),
+                                  child: _fist(row * 3 + j),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (canAct)
+            Row(
+              children: [
+                _actBtn('بات', Icons.block_rounded, const Color(0xFF2A7DE1),
+                    () => _act('bat')),
+                const SizedBox(width: 12),
+                _actBtn('ضرب', Icons.gavel_rounded, const Color(0xFFC9890F),
+                    () => _act('strike')),
+              ],
+            )
+          else
+            const SizedBox(height: 52),
+        ],
+      );
+    }
+    return PopScope(
+      canPop: _over,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _confirmLeave();
+      },
+      child: GameScaffold(
+        title: 'محيبس ضد ${widget.oppName}',
+        child: body,
+      ),
+    );
+  }
+}
+
+
 // ===================== اللعب مع صديق (تحدي أونلاين) =====================
 final Random _mpRng = Random();
 const int kInviteSeconds = 120;
 
 String gameTitleOf(String type) => type == 'trivia'
     ? 'بنك المعلومات'
-    : (type == 'domino' ? 'الدومينو' : 'X - O');
+    : (type == 'domino'
+        ? 'الدومينو'
+        : (type == 'mehibes' ? 'محيبس' : 'X - O'));
 
 class Challenges {
   static Future<Map?> create({
@@ -11456,6 +12027,14 @@ Widget buildChallengeGame(
       oppName: oppName,
     );
   }
+  if ('${c['game_type']}' == 'mehibes') {
+    return MehibesVsScreen(
+      challenge: c,
+      iAmChallenger: iAmChallenger,
+      oppNumber: oppNumber,
+      oppName: oppName,
+    );
+  }
   return XoVsScreen(
     challenge: c,
     iAmChallenger: iAmChallenger,
@@ -11534,6 +12113,7 @@ Future<String?> pickGameSheet(BuildContext context) {
           tile(c, '❌', 'X - O', 'دور بدور، الاسرع تفكيرا يفوز', 'tictactoe'),
           tile(c, '🧠', 'بنك المعلومات', '10 اسئلة لكلاكما، والاعلى نقاطا يفوز', 'trivia'),
           tile(c, '🎲', 'الدومينو', 'دور بدور، اول من يخلص قطعه يفوز', 'domino'),
+          tile(c, '💍', 'محيبس', 'تبادل تخبية والبحث، الاكثر نقاطا يفوز', 'mehibes'),
           const SizedBox(height: 12),
         ],
       ),
@@ -11778,7 +12358,11 @@ class _ChallengeWaitScreenState extends State<ChallengeWaitScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              glowCircle(type == 'trivia' ? '🧠' : '❌', size: 96),
+              glowCircle(
+                  type == 'trivia'
+                      ? '🧠'
+                      : (type == 'mehibes' ? '💍' : '❌'),
+                  size: 96),
               const SizedBox(height: 18),
               Text(
                 'ارسلت تحديا الى ${widget.opponentName}',
@@ -11938,20 +12522,11 @@ class _XoVsScreenState extends State<XoVsScreen> {
     Sfx.play(SfxKind.tap);
     final line = _xoWinLine(nb);
     final full = !nb.contains('');
-    final body = <String, dynamic>{
-      'game_data': {'board': nb, 'line': line},
-      'current_turn': widget.oppNumber,
-    };
     String winner = '';
     if (line.isNotEmpty) {
       winner = _me;
     } else if (full) {
       winner = 'draw';
-    }
-    if (winner.isNotEmpty) {
-      body['status'] = 'finished';
-      body['winner_number'] = winner;
-      body['finished_at'] = DateTime.now().toUtc().toIso8601String();
     }
     if (winner.isNotEmpty) {
       Sfx.play(winner == _me ? SfxKind.win : SfxKind.draw);
@@ -11967,19 +12542,65 @@ class _XoVsScreenState extends State<XoVsScreen> {
       }
     });
     try {
-      await Challenges.patch(widget.challenge['id'], body);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _board = old;
-          _win = [];
-          _turn = _me;
-          _over = false;
-          _winner = '';
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تعذر ارسال الحركة، حاول مرة ثانية')),
-        );
+      // الحركة تُنفّذ على الخادم: يتحقق من الدور والخانة ويحسب الفائز بنفسه
+      final r = await ApiClient.rpc('iq_xo_move', {
+        'p_token': LocalStore.token,
+        'p_challenge':
+            int.tryParse(_id) ?? widget.challenge['id'],
+        'p_cell': i,
+      });
+      if (r is Map && r['error'] == null && r['board'] is List) {
+        final sb = <String>[];
+        for (final e in (r['board'] as List)) {
+          sb.add('$e');
+        }
+        final sLine = <int>[];
+        if (r['line'] is List) {
+          for (final e in (r['line'] as List)) {
+            final n = int.tryParse('$e');
+            if (n != null) sLine.add(n);
+          }
+        }
+        final sWinner = '${r['winner'] ?? ''}';
+        if (mounted) {
+          setState(() {
+            if (sb.length == 9) _board = sb;
+            _win = sLine;
+            if (sWinner.isNotEmpty) {
+              _over = true;
+              _winner = sWinner;
+            }
+          });
+        }
+      } else {
+        throw const FormatException('bad rpc result');
+      }
+    } catch (_) {
+      // طريقة قديمة احتياطية اذا لم تكن دالة الخادم مثبتة بعد
+      final body = <String, dynamic>{
+        'game_data': {'board': nb, 'line': line},
+        'current_turn': widget.oppNumber,
+      };
+      if (winner.isNotEmpty) {
+        body['status'] = 'finished';
+        body['winner_number'] = winner;
+        body['finished_at'] = DateTime.now().toUtc().toIso8601String();
+      }
+      try {
+        await Challenges.patch(widget.challenge['id'], body);
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            _board = old;
+            _win = [];
+            _turn = _me;
+            _over = false;
+            _winner = '';
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('تعذر ارسال الحركة، حاول مرة ثانية')),
+          );
+        }
       }
     }
     _sending = false;
@@ -11989,12 +12610,20 @@ class _XoVsScreenState extends State<XoVsScreen> {
   Future<void> _forfeit() async {
     if (_over) return;
     try {
-      await Challenges.patch(widget.challenge['id'], {
-        'status': 'finished',
-        'winner_number': widget.oppNumber,
-        'finished_at': DateTime.now().toUtc().toIso8601String(),
+      await ApiClient.rpc('iq_game_forfeit', {
+        'p_token': LocalStore.token,
+        'p_challenge':
+            int.tryParse(_id) ?? widget.challenge['id'],
       });
-    } catch (_) {}
+    } catch (_) {
+      try {
+        await Challenges.patch(widget.challenge['id'], {
+          'status': 'finished',
+          'winner_number': widget.oppNumber,
+          'finished_at': DateTime.now().toUtc().toIso8601String(),
+        });
+      } catch (_) {}
+    }
   }
 
   Future<void> _confirmLeave() async {
@@ -12284,7 +12913,7 @@ class _TriviaVsScreenState extends State<TriviaVsScreen> {
     });
   }
 
-  void _answer(int idx) {
+  Future<void> _answer(int idx) async {
     if (_picked != null || _i >= _qs.length) return;
     _qTimer?.cancel();
     final opts = _opts[_i];
@@ -12298,13 +12927,44 @@ class _TriviaVsScreenState extends State<TriviaVsScreen> {
         _myRight++;
       }
     });
-    _sendMove(_i, {
-      'q': _i,
-      'ans': idx >= 0 ? opts[idx] : '',
-      'ok': ok,
-      'pts': pts,
-    });
+    await _sendGradedMove(idx, opts, ok, pts);
     Future.delayed(const Duration(milliseconds: 1300), _next);
+  }
+
+  // يرسل الاجابة للخادم لِيُصحّحها ويُسجّل النقاط بنفسه (حماية من التلاعب بالنقاط)
+  // اذا لم تكن دالة الخادم مثبتة بعد يعود للطريقة القديمة تلقائيًا
+  Future<void> _sendGradedMove(int idx, List<String> opts, bool ok, int pts) async {
+    try {
+      final r = await ApiClient.rpc('iq_trivia_move', {
+        'p_token': LocalStore.token,
+        'p_challenge':
+            int.tryParse('${widget.challenge['id']}') ?? widget.challenge['id'],
+        'p_qi': _i,
+        'p_question': '${_qs[_i]['q']}',
+        'p_answer': idx >= 0 ? opts[idx] : '',
+        'p_left': _left,
+      });
+      if (r is Map && r['ok'] != null && r['error'] == null) {
+        final sOk = r['ok'] == true;
+        final sPts = int.tryParse('${r['pts']}') ?? pts;
+        if (mounted && (sOk != ok || sPts != pts)) {
+          setState(() {
+            if (sOk && !ok) _myRight++;
+            if (!sOk && ok) _myRight--;
+            _myScore += sPts - pts;
+          });
+        }
+        return;
+      }
+      throw const FormatException('bad rpc result');
+    } catch (_) {
+      _sendMove(_i, {
+        'q': _i,
+        'ans': idx >= 0 ? opts[idx] : '',
+        'ok': ok,
+        'pts': pts,
+      });
+    }
   }
 
   void _sendMove(int qi, Map<String, dynamic> md) {

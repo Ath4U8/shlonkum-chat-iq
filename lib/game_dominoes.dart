@@ -247,23 +247,36 @@ class _DominoScreenState extends State<DominoScreen> {
 
   Future<void> _push() async {
     if (!_online) return;
-    final body = <String, dynamic>{
-      'game_data': _toMap(),
-      'current_turn': _turn,
-    };
-    if (_over) {
-      body['status'] = 'finished';
-      body['winner_number'] = _winner;
-      body['finished_at'] = DateTime.now().toUtc().toIso8601String();
-    }
     _sending = true;
     try {
-      await Challenges.patch(widget.challenge!['id'], body);
+      // الخادم يتحقق من اللاعب والحالة قبل قبول اللوحة
+      await ApiClient.rpc('iq_domino_push', {
+        'p_token': LocalStore.token,
+        'p_challenge':
+            int.tryParse('${widget.challenge!['id']}') ?? widget.challenge!['id'],
+        'p_state': _toMap(),
+        'p_turn': _turn,
+        'p_winner': _winner,
+      });
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تعذر ارسال الحركة، تأكد من الاتصال')),
-        );
+      // طريقة قديمة احتياطية اذا لم تكن دالة الخادم مثبتة بعد
+      final body = <String, dynamic>{
+        'game_data': _toMap(),
+        'current_turn': _turn,
+      };
+      if (_over) {
+        body['status'] = 'finished';
+        body['winner_number'] = _winner;
+        body['finished_at'] = DateTime.now().toUtc().toIso8601String();
+      }
+      try {
+        await Challenges.patch(widget.challenge!['id'], body);
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('تعذر ارسال الحركة، تأكد من الاتصال')),
+          );
+        }
       }
     }
     _sending = false;
@@ -444,12 +457,20 @@ class _DominoScreenState extends State<DominoScreen> {
     );
     if (leave == true) {
       try {
-        await Challenges.patch(widget.challenge!['id'], {
-          'status': 'finished',
-          'winner_number': widget.oppNumber,
-          'finished_at': DateTime.now().toUtc().toIso8601String(),
+        await ApiClient.rpc('iq_game_forfeit', {
+          'p_token': LocalStore.token,
+          'p_challenge':
+              int.tryParse('${widget.challenge!['id']}') ?? widget.challenge!['id'],
         });
-      } catch (_) {}
+      } catch (_) {
+        try {
+          await Challenges.patch(widget.challenge!['id'], {
+            'status': 'finished',
+            'winner_number': widget.oppNumber,
+            'finished_at': DateTime.now().toUtc().toIso8601String(),
+          });
+        } catch (_) {}
+      }
       if (mounted) Navigator.pop(context);
     }
   }
