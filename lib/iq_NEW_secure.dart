@@ -1076,6 +1076,26 @@ class ApiClient {
     }
   }
 
+  // حذف صفوف بشرط (DELETE). مسار احتياطي — يتطلب سياسة RLS تسمح بالحذف
+  static Future<void> deleteRows(String table, Map<String, String> query) async {
+    final errors = <String>[];
+    for (final i in _order) {
+      try {
+        final res = await _http
+            .delete(_uri(kApiBaseUrls[i], table, query), headers: _headers)
+            .timeout(const Duration(seconds: 10));
+        _preferred = i;
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          throw Exception('HTTP ${res.statusCode}: ${res.body}');
+        }
+        return;
+      } catch (e) {
+        errors.add('[${kApiBaseUrls[i]}] $e');
+      }
+    }
+    throw Exception(errors.join('\n'));
+  }
+
   // رفع صورة الى Supabase Storage وارجاع اسم الملف
   static Future<String> uploadImage(File file) async {
     final bytes = await file.readAsBytes();
