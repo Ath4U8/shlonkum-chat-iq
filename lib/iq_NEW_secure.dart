@@ -3665,8 +3665,9 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       final list = await Challenges.pendingForMe();
       for (final c in list) {
         final id = '${c['id']}';
-        if (_seenInvites.contains(id)) continue;
+        if (_seenInvites.contains(id) || kSeenInvites.contains(id)) continue;
         _seenInvites.add(id);
+        kSeenInvites.add(id);
         if (!mounted) break;
         await _showInvite(Map.from(c as Map));
       }
@@ -7645,7 +7646,7 @@ class _Screen5ChatState extends State<Screen5Chat>
         return SizedBox(width: 150, height: 130, child: stickerCard(s));
       }
     }
-    return Text(
+    final body = Text(
       content,
       style: GoogleFonts.notoSansArabic(
         color: Colors.black87,
@@ -7653,6 +7654,62 @@ class _Screen5ChatState extends State<Screen5Chat>
         height: 1.5,
       ),
     );
+    if (!(!isMine && !_isGroup && content.startsWith('🎮'))) return body;
+    return GestureDetector(
+      onTap: _openGameInvite,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          body,
+          const SizedBox(height: 4),
+          const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.sports_esports, size: 14, color: Color(0xFFC9890F)),
+              SizedBox(width: 4),
+              Text(
+                'اضغط لفتح الدعوة',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Color(0xFFC9890F),
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openGameInvite() async {
+    try {
+      final rows = await ApiClient.getRows('game_challenges', {
+        'select': '*',
+        'challenger_number': 'eq.${widget.friendNumber}',
+        'challenged_number': 'eq.${LocalStore.personalNumber}',
+        'status': 'eq.pending',
+        'order': 'created_at.desc',
+        'limit': '1',
+      });
+      if (rows.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('انتهى هذا التحدي')),
+        );
+        return;
+      }
+      final c = Map.from(rows.first as Map);
+      kSeenInvites.add('${c['id']}');
+      if (!mounted) return;
+      await openInviteFlow(
+        context,
+        c: c,
+        oppNumber: widget.friendNumber,
+        oppName: widget.friendName,
+      );
+    } catch (_) {}
   }
 
   PreferredSizeWidget _appBar() {
@@ -11950,6 +12007,70 @@ String gameTitleOf(String type) => type == 'trivia'
 bool isGameInviteMsg(Map m) =>
     '${(m['message_type'] ?? 'text')}' == 'text' &&
     '${m['content'] ?? ''}'.startsWith('🎮');
+
+final Set<String> kSeenInvites = <String>{};
+
+Future<void> openInviteFlow(
+  BuildContext context, {
+  required Map c,
+  required String oppNumber,
+  required String oppName,
+}) async {
+  final type = '${c['game_type']}';
+  final ok = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (d) => AlertDialog(
+      title: const Text('🎮 تحدٍّ جديد'),
+      content: Text('$oppName يتحداك بلعبة ${gameTitleOf(type)}'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(d, false),
+          child: const Text('رفض'),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.pop(d, true),
+          child: const Text('قبول'),
+        ),
+      ],
+    ),
+  );
+  if (ok == null) return;
+  final messenger = ScaffoldMessenger.of(context);
+  final nav = Navigator.of(context);
+  try {
+    final cur = await Challenges.get(c['id']);
+    if (cur == null || '${cur['status']}' != 'pending') {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('انتهى هذا التحدي')),
+      );
+      return;
+    }
+    if (ok) {
+      await Challenges.patch(c['id'], {'status': 'accepted'});
+      cur['status'] = 'accepted';
+      nav.push(
+        MaterialPageRoute(
+          builder: (_) => buildChallengeGame(
+            cur,
+            iAmChallenger: false,
+            oppNumber: oppNumber,
+            oppName: oppName,
+          ),
+        ),
+      );
+    } else {
+      await Challenges.patch(c['id'], {'status': 'declined'});
+    }
+  } catch (e) {
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('تعذر الرد على التحدي\n$e'),
+        duration: const Duration(seconds: 6),
+      ),
+    );
+  }
+}
 
 class Challenges {
   static Future<Map?> create({
