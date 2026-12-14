@@ -1405,7 +1405,6 @@ class Alerts {
 
 class LocalStore {
   static String name = '';
-  static String password = '';
   static String personalNumber = '';
   static String token = '';
   static String status = '';
@@ -1447,7 +1446,6 @@ class LocalStore {
   static Future<void> save() async {
     final p = await SharedPreferences.getInstance();
     await p.setString('name', name);
-    await p.setString('password', password);
     await p.setString('personalNumber', personalNumber);
     if (await _saveToken()) {
       await p.remove('iqToken');
@@ -1468,7 +1466,6 @@ class LocalStore {
   static Future<bool> load() async {
     final p = await SharedPreferences.getInstance();
     name = p.getString('name') ?? '';
-    password = p.getString('password') ?? '';
     personalNumber = p.getString('personalNumber') ?? '';
     var migrated = false;
     var t = '';
@@ -2444,7 +2441,6 @@ class _Screen1RegisterState extends State<Screen1Register> {
         throw const FormatException('no_token');
       }
       LocalStore.name = name;
-      LocalStore.password = '';
       LocalStore.personalNumber = pn;
       LocalStore.token = tk;
       LocalStore.status = '${m['status'] ?? ''}';
@@ -2911,7 +2907,6 @@ class _RecoverScreenState extends State<RecoverScreen> {
       final tk = '${m['token'] ?? ''}';
       if (tk.isEmpty) throw const FormatException('no_token');
       LocalStore.name = name;
-      LocalStore.password = '';
       LocalStore.personalNumber = '${m['personal_number']}';
       LocalStore.token = tk;
       LocalStore.status = '${m['status'] ?? ''}';
@@ -4583,7 +4578,6 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     } catch (_) {}
     await LocalStore.clearSecure();
     LocalStore.name = '';
-    LocalStore.password = '';
     LocalStore.personalNumber = '';
     LocalStore.token = '';
     LocalStore.status = '';
