@@ -168,16 +168,10 @@ jobs:
                       MIRRORS.each { u -> maven { url u } }
                   }
               }
-          }
-
-          allprojects {
-              buildscript {
+              settings.dependencyResolutionManagement {
                   repositories {
                       MIRRORS.each { u -> maven { url u } }
                   }
-              }
-              repositories {
-                  MIRRORS.each { u -> maven { url u } }
               }
           }
           EOF
