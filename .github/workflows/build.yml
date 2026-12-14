@@ -166,11 +166,16 @@ jobs:
               settings.pluginManagement {
                   repositories {
                       MIRRORS.each { u -> maven { url u } }
+                      gradlePluginPortal()
+                      mavenCentral()
+                      google()
                   }
               }
               settings.dependencyResolutionManagement {
                   repositories {
                       MIRRORS.each { u -> maven { url u } }
+                      google()
+                      mavenCentral()
                   }
               }
           }
