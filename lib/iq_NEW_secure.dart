@@ -3481,12 +3481,17 @@ class _RemoteImageState extends State<RemoteImage> {
   @override
   Widget build(BuildContext context) {
     final idx = (_start + _tries) % kApiBaseUrls.length;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cw = widget.width == null
+        ? 1600
+        : (widget.width! * dpr).round().clamp(96, 1600);
     return Image.network(
       ApiClient.imageUrl(widget.name, idx),
       key: ValueKey('${widget.name}_$idx'),
       width: widget.width,
       height: widget.height,
       fit: widget.fit,
+      cacheWidth: cw,
       loadingBuilder: (c, child, p) =>
           p == null ? child : _box(const CircularProgressIndicator(strokeWidth: 2)),
       errorBuilder: (c, e, s) {
@@ -10888,7 +10893,7 @@ class _MehibesScreenState extends State<MehibesScreen>
     _shake = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 450),
-    )..repeat();
+    );
     _prepare();
   }
 
@@ -10920,9 +10925,15 @@ class _MehibesScreenState extends State<MehibesScreen>
     _mixTimer?.cancel();
     _mixing = _youGuess;
     if (_mixing) {
+      if (!_shake.isAnimating) _shake.repeat();
       _mixTimer = Timer(const Duration(milliseconds: 1300), () {
-        if (mounted) setState(() => _mixing = false);
+        if (mounted) {
+          _shake.stop();
+          setState(() => _mixing = false);
+        }
       });
+    } else {
+      _shake.stop();
     }
   }
 
@@ -11457,7 +11468,7 @@ class _MehibesVsScreenState extends State<MehibesVsScreen>
     _shake = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 450),
-    )..repeat();
+    );
     _apply(widget.challenge, first: true);
     _pollTimer = Timer.periodic(
         const Duration(milliseconds: 1500), (_) => _pollNow());
@@ -11514,6 +11525,11 @@ class _MehibesVsScreenState extends State<MehibesVsScreen>
       _winner = '${c['winner_number'] ?? ''}';
       if (_phase != 'search') _sel = -1;
     });
+    if (_over || _phase != 'hide' || _iSearch) {
+      _shake.stop();
+    } else if (!_shake.isAnimating) {
+      _shake.repeat();
+    }
     if (!first) {
       if (!wasOver && _over) {
         Sfx.play(_winner == _me
