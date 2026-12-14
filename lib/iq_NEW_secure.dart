@@ -1076,6 +1076,26 @@ class ApiClient {
     }
   }
 
+  // حذف صفوف بشرط (DELETE). مسار احتياطي — يتطلب سياسة RLS تسمح بالحذف
+  static Future<void> deleteRows(String table, Map<String, String> query) async {
+    final errors = <String>[];
+    for (final i in _order) {
+      try {
+        final res = await _http
+            .delete(_uri(kApiBaseUrls[i], table, query), headers: _headers)
+            .timeout(const Duration(seconds: 10));
+        _preferred = i;
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          throw Exception('HTTP ${res.statusCode}: ${res.body}');
+        }
+        return;
+      } catch (e) {
+        errors.add('[${kApiBaseUrls[i]}] $e');
+      }
+    }
+    throw Exception(errors.join('\n'));
+  }
+
   // رفع صورة الى Supabase Storage وارجاع اسم الملف
   static Future<String> uploadImage(File file) async {
     final bytes = await file.readAsBytes();
@@ -4016,7 +4036,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       } catch (_) {}
     }
     await _load();
-    _snack('تمت إضافة $name كصديق');
+    _snack('تمت إضافة $name كجهة اتصال');
   }
 
   Future<void> _createGroup() async {
@@ -4148,14 +4168,14 @@ class _Screen4ContactsState extends State<Screen4Contacts>
 
   Widget _friendsList() {
     if (_contacts.isEmpty) {
-      return _emptyNote('لا يوجد أصدقاء بعد - اضغط + وأضف صديقك برقمه الشخصي');
+      return _emptyNote('لا توجد جهات اتصال بعد - اضغط + وأضف جهة اتصال برقمها الشخصي');
     }
     return ListView.builder(
       padding: const EdgeInsets.only(top: 8, bottom: 90),
       itemCount: _contacts.length,
       itemBuilder: (c, i) {
         final f = _contacts[i];
-        final name = (f['name'] ?? 'صديق').toString();
+        final name = (f['name'] ?? 'جهة اتصال').toString();
         final num =
             (f['friend_number'] ?? f['personal_number'] ?? '').toString();
         final online = f['is_online'] == true;
@@ -4311,6 +4331,16 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             );
           } else if (v == 8) {
             _pushStatusDialog();
+          } else if (v == 9) {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => ContactsDeleteScreen(contacts: _contacts),
+              ),
+            ).then((_) {
+              if (mounted) setState(() {});
+              _load(silent: true);
+            });
           } else if (v == 6) {
             _recoveryKeyDialog();
           } else if (v == 7) {
@@ -4392,6 +4422,16 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 Icon(Icons.notifications_active, color: kRoyal, size: 20),
                 SizedBox(width: 10),
                 Text('حالة الإشعارات'),
+              ],
+            ),
+          ),
+          const PopupMenuItem<int>(
+            value: 9,
+            child: Row(
+              children: [
+                Icon(Icons.delete_sweep, color: Colors.red, size: 20),
+                SizedBox(width: 10),
+                Text('حذف جهات اتصال'),
               ],
             ),
           ),
@@ -4784,7 +4824,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
           NavigationDestination(
             icon: Icon(Icons.chat_bubble_outline),
             selectedIcon: Icon(Icons.chat_bubble, color: kNight),
-            label: 'أصدقاء',
+            label: 'جهات الاتصال',
           ),
           NavigationDestination(
             icon: Icon(Icons.groups_outlined),
@@ -4811,7 +4851,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
               foregroundColor: kNight,
               icon: Icon(onFriends ? Icons.person_add : Icons.group_add),
               label: Text(
-                onFriends ? 'إضافة صديق' : 'مجموعة جديدة',
+                onFriends ? 'إضافة جهة اتصال' : 'مجموعة جديدة',
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
@@ -4822,6 +4862,207 @@ class _Screen4ContactsState extends State<Screen4Contacts>
 // ===================== شاشة المحادثة (فردية او مجموعة) =====================
 
 // ===================== المرفقات (مستندات / صوت / فيديو) =====================
+// ===================== شاشة حذف جهات الاتصال =====================
+class ContactsDeleteScreen extends StatefulWidget {
+  final List contacts;
+  const ContactsDeleteScreen({super.key, required this.contacts});
+
+  @override
+  State<ContactsDeleteScreen> createState() => _ContactsDeleteScreenState();
+}
+
+class _ContactsDeleteScreenState extends State<ContactsDeleteScreen> {
+  final Set<String> _selected = {};
+  bool _busy = false;
+
+  // جهات الاتصال القابلة للحذف (الحساب الرسمي مستثنى)
+  List<Map<String, dynamic>> get _items {
+    final list = <Map<String, dynamic>>[];
+    for (final e in widget.contacts) {
+      final m = Map<String, dynamic>.from(e as Map);
+      final num = (m['friend_number'] ?? m['personal_number'] ?? '').toString();
+      if (num.isEmpty || num == kSystemNumber) continue;
+      list.add(m);
+    }
+    return list;
+  }
+
+  Future<void> _confirmDialog() async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        backgroundColor: const Color(0xFFFFF6C9),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text(
+          'تأكيد الحذف',
+          style: TextStyle(fontWeight: FontWeight.bold, color: kNight),
+        ),
+        content: Text(
+          'سيتم حذف ${_selected.length} جهة اتصال نهائياً من قائمتك ومن قائمة الطرف الآخر أيضاً.',
+          style: const TextStyle(color: kNight, height: 1.5),
+        ),
+        actionsAlignment: MainAxisAlignment.center,
+        actions: [
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text(
+              'تأكيد الحذف',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('تراجع', style: TextStyle(color: kNight)),
+          ),
+        ],
+      ),
+    );
+    if (go == true) await _deleteSelected();
+  }
+
+  Future<void> _deleteSelected() async {
+    setState(() => _busy = true);
+    final me = LocalStore.personalNumber;
+    var ok = 0;
+    for (final num in _selected) {
+      var done = false;
+      try {
+        await ApiClient.rpc('iq_remove_contact', {'p_friend': num});
+        done = true;
+      } catch (_) {
+        // احتياط: حذف مباشر من جدول جهات الاتصال بالاتجاهين
+        try {
+          await ApiClient.deleteRows('contacts', {
+            'owner_number': 'eq.$me',
+            'friend_number': 'eq.$num',
+          });
+          await ApiClient.deleteRows('contacts', {
+            'owner_number': 'eq.$num',
+            'friend_number': 'eq.$me',
+          });
+          done = true;
+        } catch (_) {}
+      }
+      if (done) ok++;
+    }
+    if (!mounted) return;
+    if (ok > 0) {
+      final n = ok;
+      Navigator.pop(context, true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تم حذف $n جهة اتصال')),
+      );
+    } else {
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('تعذر الحذف، تأكد من الاتصال وجرّب مرة اخرى'),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = _items;
+    return Scaffold(
+      backgroundColor: kBeige,
+      appBar: iqAppBar(
+        title: const Text(
+          'حذف جهات اتصال',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+      ),
+      body: Stack(
+        children: [
+          const LuxuryBackdrop(),
+          items.isEmpty
+              ? const Center(
+                  child: Text(
+                    'لا توجد جهات اتصال',
+                    style: TextStyle(color: Colors.black54, fontSize: 16),
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.only(top: 8, bottom: 110),
+                  itemCount: items.length,
+                  itemBuilder: (c, i) {
+                    final f = items[i];
+                    final name = (f['name'] ?? 'جهة اتصال').toString();
+                    final num =
+                        (f['friend_number'] ?? f['personal_number'] ?? '')
+                            .toString();
+                    final sel = _selected.contains(num);
+                    return GoldCard(
+                      margin: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 6,
+                      ),
+                      padding: EdgeInsets.zero,
+                      child: CheckboxListTile(
+                        value: sel,
+                        activeColor: Colors.red,
+                        checkColor: Colors.white,
+                        onChanged: (v) => setState(() {
+                          if (v == true) {
+                            _selected.add(num);
+                          } else {
+                            _selected.remove(num);
+                          }
+                        }),
+                        title: Text(
+                          name,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: kNight,
+                          ),
+                        ),
+                        subtitle: Text(num, textDirection: TextDirection.ltr),
+                      ),
+                    );
+                  },
+                ),
+        ],
+      ),
+      bottomNavigationBar: (_selected.isEmpty || _busy)
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.red,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: _busy ? null : _confirmDialog,
+                    child: const Text(
+                      'احذف',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
 String fmtSize(int b) {
   if (b < 1024) return '$b B';
   if (b < 1024 * 1024) return '${(b / 1024).toStringAsFixed(0)} KB';
