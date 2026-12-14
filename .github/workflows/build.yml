@@ -2,6 +2,8 @@ name: Build APK
 on:
   push:
     branches: [ main ]
+  pull_request:
+    branches: [ main ]
   workflow_dispatch:
 jobs:
   build:
@@ -34,17 +36,12 @@ jobs:
       - name: Backup root files
         run: |
           cp pubspec.yaml google-services.json /tmp/backup/
-          mkdir -p /tmp/backup/img
-          cp ./*.png ./*.jfif /tmp/backup/img/
-          ls -la /tmp/backup/img
 
       - name: Create Flutter structure
         run: |
           flutter create . --project-name shlonkum_chat_iq --org com.shlonkum.chat --platforms android
           cp /tmp/backup/pubspec.yaml pubspec.yaml
           cp /tmp/backup/main.dart lib/main.dart
-          mkdir -p assets
-          cp /tmp/backup/img/* assets/
           test -f assets/icon.png
           test -f assets/fist_a.png
           test -f assets/hand_ring.png
@@ -141,6 +138,10 @@ jobs:
 
       - name: Get packages
         run: flutter pub get
+
+      - name: Analyze lib (non-blocking report)
+        continue-on-error: true
+        run: flutter analyze lib
 
       - name: Generate App Icon
         run: dart run flutter_launcher_icons
