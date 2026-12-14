@@ -5,55 +5,18 @@
 -- الدوال تعمل بـ security definer وتتحقق من التوكن بنفسها،
 -- والتطبيق يرجع تلقائيًا للطريقة القديمة اذا لم تكن مثبتة.
 --
--- ملاحظة: اذا ظهر خطأ في iq_token_number فمخطط جدول الجلسات
--- مختلف، ارسل ناتج:
---   select prosrc from pg_proc where proname = 'iq_add_friend';
--- وسأعدل الدالة على مخططك.
+-- يعتمد على دالة iq_me() الجاهزة في قاعدتك (تقرأ توكن x-iq-token من الهيدر)
+-- وهي نفسها المستخدمة في iq_add_friend — لا حاجة لاي تعديل.
 -- ============================================================
-
--- 1) مساعد: تحويل توكن الجلسة الى رقم شخصي
--- يتكيّف تلقائيًا مع اختلاف أسماء الأعمدة الشائعة في جدول الجلسات
-create or replace function public.iq_token_number(p_token text)
-returns text
-language plpgsql
-stable
-security definer
-set search_path = public
-as $$
-declare
-  v_num text;
-begin
-  if p_token is null or p_token = '' then
-    return null;
-  end if;
-  begin
-    select number into v_num
-    from public.iq_sessions
-    where token = p_token
-      and (expires_at is null or expires_at > now())
-    limit 1;
-  exception when undefined_column then
-    begin
-      select number into v_num
-      from public.iq_sessions
-      where token = p_token
-      limit 1;
-    exception when others then
-      v_num := null;
-    end;
-  end;
-  return v_num;
-end;
-$$;
 
 -- 2) ترافيا: الخادم يصحح الاجابة ويسجل النقاط بنفسه
 create or replace function public.iq_trivia_move(
-  p_token text,
-  p_challenge bigint,
-  p_qi int,
-  p_question text,
-  p_answer text,
-  p_left int
+  p_token text default '',
+  p_challenge bigint default null,
+  p_qi int default null,
+  p_question text default null,
+  p_answer text default null,
+  p_left int default null
 )
 returns json
 language plpgsql
@@ -68,7 +31,7 @@ declare
   v_pts int;
   v_already int;
 begin
-  v_me := public.iq_token_number(p_token);
+  v_me := public.iq_me();
   if v_me is null then
     return json_build_object('ok', false, 'error', 'unauthorized');
   end if;
@@ -118,9 +81,9 @@ $$;
 
 -- 3) اكس-او: الخادم يتحقق من الدور والخانة ويحسب الفائز بنفسه
 create or replace function public.iq_xo_move(
-  p_token text,
-  p_challenge bigint,
-  p_cell int
+  p_token text default '',
+  p_challenge bigint default null,
+  p_cell int default null
 )
 returns json
 language plpgsql
@@ -147,7 +110,7 @@ declare
     0,4,8, 2,4,6
   ];
 begin
-  v_me := public.iq_token_number(p_token);
+  v_me := public.iq_me();
   if v_me is null then
     return json_build_object('error', 'unauthorized');
   end if;
@@ -230,10 +193,10 @@ $$;
 
 -- 4) دومينو: قبول لوحة اللعبة فقط من احد اللاعبين وبحالة سليمة
 create or replace function public.iq_domino_push(
-  p_token text,
-  p_challenge bigint,
-  p_state jsonb,
-  p_turn text,
+  p_token text default '',
+  p_challenge bigint default null,
+  p_state jsonb default null,
+  p_turn text default null,
   p_winner text default ''
 )
 returns json
@@ -245,7 +208,7 @@ declare
   v_me text;
   v_ch public.iq_game_challenges%rowtype;
 begin
-  v_me := public.iq_token_number(p_token);
+  v_me := public.iq_me();
   if v_me is null then
     return json_build_object('error', 'unauthorized');
   end if;
@@ -298,8 +261,8 @@ $$;
 
 -- 5) انسحاب: الخادم يمنح الفوز للخصم وليس لأي طرف آخر
 create or replace function public.iq_game_forfeit(
-  p_token text,
-  p_challenge bigint
+  p_token text default '',
+  p_challenge bigint default null
 )
 returns json
 language plpgsql
@@ -311,7 +274,7 @@ declare
   v_ch public.iq_game_challenges%rowtype;
   v_opp text;
 begin
-  v_me := public.iq_token_number(p_token);
+  v_me := public.iq_me();
   if v_me is null then
     return json_build_object('error', 'unauthorized');
   end if;
@@ -342,7 +305,6 @@ end;
 $$;
 
 -- صلاحيات التنفيذ (Supabase يمنحها تلقائيًا لكن نضمنها)
-grant execute on function public.iq_token_number(text) to anon, authenticated;
 grant execute on function public.iq_trivia_move(text, bigint, int, text, text, int) to anon, authenticated;
 grant execute on function public.iq_xo_move(text, bigint, int) to anon, authenticated;
 grant execute on function public.iq_domino_push(text, bigint, jsonb, text, text) to anon, authenticated;
@@ -368,9 +330,9 @@ create table if not exists public.iq_game_secrets (
 
 -- تخبئة الخاتم: فقط من يجب عليه الاخفاء في هذه الجولة
 create or replace function public.iq_mehibes_hide(
-  p_token text,
-  p_challenge bigint,
-  p_ring int
+  p_token text default '',
+  p_challenge bigint default null,
+  p_ring int default null
 )
 returns json
 language plpgsql
@@ -384,7 +346,7 @@ declare
   v_round int;
   v_hider text;
 begin
-  v_me := public.iq_token_number(p_token);
+  v_me := public.iq_me();
   if v_me is null then
     return json_build_object('error', 'unauthorized');
   end if;
@@ -439,10 +401,10 @@ $$;
 
 -- بات أو ضرب: الخادم يقارن بمكان الخاتم السري ويحسب النقاط
 create or replace function public.iq_mehibes_action(
-  p_token text,
-  p_challenge bigint,
-  p_action text,
-  p_fist int
+  p_token text default '',
+  p_challenge bigint default null,
+  p_action text default null,
+  p_fist int default null
 )
 returns json
 language plpgsql
@@ -468,7 +430,7 @@ declare
   v_phase text;
   v_winner text := '';
 begin
-  v_me := public.iq_token_number(p_token);
+  v_me := public.iq_me();
   if v_me is null then
     return json_build_object('error', 'unauthorized');
   end if;
