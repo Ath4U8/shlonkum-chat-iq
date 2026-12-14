@@ -11938,20 +11938,11 @@ class _XoVsScreenState extends State<XoVsScreen> {
     Sfx.play(SfxKind.tap);
     final line = _xoWinLine(nb);
     final full = !nb.contains('');
-    final body = <String, dynamic>{
-      'game_data': {'board': nb, 'line': line},
-      'current_turn': widget.oppNumber,
-    };
     String winner = '';
     if (line.isNotEmpty) {
       winner = _me;
     } else if (full) {
       winner = 'draw';
-    }
-    if (winner.isNotEmpty) {
-      body['status'] = 'finished';
-      body['winner_number'] = winner;
-      body['finished_at'] = DateTime.now().toUtc().toIso8601String();
     }
     if (winner.isNotEmpty) {
       Sfx.play(winner == _me ? SfxKind.win : SfxKind.draw);
@@ -11967,19 +11958,65 @@ class _XoVsScreenState extends State<XoVsScreen> {
       }
     });
     try {
-      await Challenges.patch(widget.challenge['id'], body);
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _board = old;
-          _win = [];
-          _turn = _me;
-          _over = false;
-          _winner = '';
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تعذر ارسال الحركة، حاول مرة ثانية')),
-        );
+      // الحركة تُنفّذ على الخادم: يتحقق من الدور والخانة ويحسب الفائز بنفسه
+      final r = await ApiClient.rpc('iq_xo_move', {
+        'p_token': LocalStore.token,
+        'p_challenge':
+            int.tryParse(_id) ?? widget.challenge['id'],
+        'p_cell': i,
+      });
+      if (r is Map && r['error'] == null && r['board'] is List) {
+        final sb = <String>[];
+        for (final e in (r['board'] as List)) {
+          sb.add('$e');
+        }
+        final sLine = <int>[];
+        if (r['line'] is List) {
+          for (final e in (r['line'] as List)) {
+            final n = int.tryParse('$e');
+            if (n != null) sLine.add(n);
+          }
+        }
+        final sWinner = '${r['winner'] ?? ''}';
+        if (mounted) {
+          setState(() {
+            if (sb.length == 9) _board = sb;
+            _win = sLine;
+            if (sWinner.isNotEmpty) {
+              _over = true;
+              _winner = sWinner;
+            }
+          });
+        }
+      } else {
+        throw const FormatException('bad rpc result');
+      }
+    } catch (_) {
+      // طريقة قديمة احتياطية اذا لم تكن دالة الخادم مثبتة بعد
+      final body = <String, dynamic>{
+        'game_data': {'board': nb, 'line': line},
+        'current_turn': widget.oppNumber,
+      };
+      if (winner.isNotEmpty) {
+        body['status'] = 'finished';
+        body['winner_number'] = winner;
+        body['finished_at'] = DateTime.now().toUtc().toIso8601String();
+      }
+      try {
+        await Challenges.patch(widget.challenge['id'], body);
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            _board = old;
+            _win = [];
+            _turn = _me;
+            _over = false;
+            _winner = '';
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('تعذر ارسال الحركة، حاول مرة ثانية')),
+          );
+        }
       }
     }
     _sending = false;
@@ -11989,12 +12026,20 @@ class _XoVsScreenState extends State<XoVsScreen> {
   Future<void> _forfeit() async {
     if (_over) return;
     try {
-      await Challenges.patch(widget.challenge['id'], {
-        'status': 'finished',
-        'winner_number': widget.oppNumber,
-        'finished_at': DateTime.now().toUtc().toIso8601String(),
+      await ApiClient.rpc('iq_game_forfeit', {
+        'p_token': LocalStore.token,
+        'p_challenge':
+            int.tryParse(_id) ?? widget.challenge['id'],
       });
-    } catch (_) {}
+    } catch (_) {
+      try {
+        await Challenges.patch(widget.challenge['id'], {
+          'status': 'finished',
+          'winner_number': widget.oppNumber,
+          'finished_at': DateTime.now().toUtc().toIso8601String(),
+        });
+      } catch (_) {}
+    }
   }
 
   Future<void> _confirmLeave() async {
@@ -12284,7 +12329,7 @@ class _TriviaVsScreenState extends State<TriviaVsScreen> {
     });
   }
 
-  void _answer(int idx) {
+  Future<void> _answer(int idx) async {
     if (_picked != null || _i >= _qs.length) return;
     _qTimer?.cancel();
     final opts = _opts[_i];
@@ -12298,13 +12343,44 @@ class _TriviaVsScreenState extends State<TriviaVsScreen> {
         _myRight++;
       }
     });
-    _sendMove(_i, {
-      'q': _i,
-      'ans': idx >= 0 ? opts[idx] : '',
-      'ok': ok,
-      'pts': pts,
-    });
+    await _sendGradedMove(idx, opts, ok, pts);
     Future.delayed(const Duration(milliseconds: 1300), _next);
+  }
+
+  // يرسل الاجابة للخادم لِيُصحّحها ويُسجّل النقاط بنفسه (حماية من التلاعب بالنقاط)
+  // اذا لم تكن دالة الخادم مثبتة بعد يعود للطريقة القديمة تلقائيًا
+  Future<void> _sendGradedMove(int idx, List<String> opts, bool ok, int pts) async {
+    try {
+      final r = await ApiClient.rpc('iq_trivia_move', {
+        'p_token': LocalStore.token,
+        'p_challenge':
+            int.tryParse('${widget.challenge['id']}') ?? widget.challenge['id'],
+        'p_qi': _i,
+        'p_question': '${_qs[_i]['q']}',
+        'p_answer': idx >= 0 ? opts[idx] : '',
+        'p_left': _left,
+      });
+      if (r is Map && r['ok'] != null && r['error'] == null) {
+        final sOk = r['ok'] == true;
+        final sPts = int.tryParse('${r['pts']}') ?? pts;
+        if (mounted && (sOk != ok || sPts != pts)) {
+          setState(() {
+            if (sOk && !ok) _myRight++;
+            if (!sOk && ok) _myRight--;
+            _myScore += sPts - pts;
+          });
+        }
+        return;
+      }
+      throw const FormatException('bad rpc result');
+    } catch (_) {
+      _sendMove(_i, {
+        'q': _i,
+        'ans': idx >= 0 ? opts[idx] : '',
+        'ok': ok,
+        'pts': pts,
+      });
+    }
   }
 
   void _sendMove(int qi, Map<String, dynamic> md) {
