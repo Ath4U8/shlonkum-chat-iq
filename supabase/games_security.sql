@@ -330,7 +330,7 @@ create table if not exists public.iq_game_secrets (
 
 -- تخبئة الخاتم: فقط من يجب عليه الاخفاء في هذه الجولة
 create or replace function public.iq_mehibes_hide(
-  p_token text,
+  p_token text default '',
   p_challenge bigint,
   p_ring int
 )
@@ -346,7 +346,7 @@ declare
   v_round int;
   v_hider text;
 begin
-  v_me := public.iq_token_number(p_token);
+  v_me := public.iq_me();
   if v_me is null then
     return json_build_object('error', 'unauthorized');
   end if;
@@ -401,7 +401,7 @@ $$;
 
 -- بات أو ضرب: الخادم يقارن بمكان الخاتم السري ويحسب النقاط
 create or replace function public.iq_mehibes_action(
-  p_token text,
+  p_token text default '',
   p_challenge bigint,
   p_action text,
   p_fist int
@@ -430,7 +430,7 @@ declare
   v_phase text;
   v_winner text := '';
 begin
-  v_me := public.iq_token_number(p_token);
+  v_me := public.iq_me();
   if v_me is null then
     return json_build_object('error', 'unauthorized');
   end if;
