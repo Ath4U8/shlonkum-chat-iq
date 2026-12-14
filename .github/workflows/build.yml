@@ -152,6 +152,37 @@ jobs:
           find android -name "ic_launcher*" | head
           grep -n "icon" android/app/src/main/AndroidManifest.xml
 
+      - name: Add Maven mirror fallbacks (avoids Maven Central 429)
+        run: |
+          GU="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$GU/init.d"
+          cat > "$GU/init.d/iq-maven-mirrors.gradle" <<'EOF'
+          def MIRRORS = [
+              'https://maven-central.storage-download.googleapis.com/maven2',
+              'https://dl.google.com/dl/android/maven2',
+          ]
+
+          beforeSettings { settings ->
+              settings.pluginManagement {
+                  repositories {
+                      MIRRORS.each { u -> maven { url u } }
+                      gradlePluginPortal()
+                      mavenCentral()
+                      google()
+                  }
+              }
+              settings.dependencyResolutionManagement {
+                  repositories {
+                      MIRRORS.each { u -> maven { url u } }
+                      google()
+                      mavenCentral()
+                  }
+              }
+          }
+          EOF
+          echo "GRADLE_USER_HOME=$GU" >> "$GITHUB_ENV"
+          echo "init script written: $GU/init.d/iq-maven-mirrors.gradle"
+
       - name: Build APK
         env:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
