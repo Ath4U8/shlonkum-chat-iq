@@ -8843,64 +8843,21 @@ class GameScaffold extends StatelessWidget {
   final String title;
   final Widget child;
   final List<Widget>? actions;
-  final Widget? header;
   const GameScaffold({
     super.key,
     required this.title,
     required this.child,
     this.actions,
-    this.header,
   });
 
   @override
   Widget build(BuildContext context) {
-    final appbar = iqAppBar(
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-      actions: actions,
-    );
-    Widget content = Column(
-      children: [
-        Expanded(
-          child: Stack(
-            children: [
-              const GeoPattern(color: Color(0x14F3D98B), cell: 54),
-              SafeArea(top: false, child: child),
-            ],
-          ),
-        ),
-        SafeArea(
-          top: false,
-          child: GameBannerAd(
-            adUnitId: kAdsTestMode ? kAdBannerTestId : kAdBannerRealId,
-          ),
-        ),
-      ],
-    );
-    if (header != null) {
-      content = Column(
-        children: [
-          SafeArea(bottom: false, child: header!),
-          appbar,
-          Expanded(child: content),
-        ],
-      );
-      return Scaffold(
-        backgroundColor: kNight,
-        body: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xFF0A1B52), Color(0xFF14307F), Color(0xFF0A1B52)],
-            ),
-          ),
-          child: content,
-        ),
-      );
-    }
     return Scaffold(
       backgroundColor: kNight,
-      appBar: appbar,
+      appBar: iqAppBar(
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+        actions: actions,
+      ),
       body: Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
@@ -8909,7 +8866,24 @@ class GameScaffold extends StatelessWidget {
             colors: [Color(0xFF0A1B52), Color(0xFF14307F), Color(0xFF0A1B52)],
           ),
         ),
-        child: content,
+        child: Column(
+          children: [
+            Expanded(
+              child: Stack(
+                children: [
+                  const GeoPattern(color: Color(0x14F3D98B), cell: 54),
+                  SafeArea(child: child),
+                ],
+              ),
+            ),
+            SafeArea(
+              top: false,
+              child: GameBannerAd(
+                adUnitId: kAdsTestMode ? kAdBannerTestId : kAdBannerRealId,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -10905,7 +10879,6 @@ class _CalcToolScreenState extends State<CalcToolScreen> {
   @override
   Widget build(BuildContext context) {
     return GameScaffold(
-      header: const ServicesBrandBar(),
       title: 'حاسبة',
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -11062,7 +11035,6 @@ class _AgeToolScreenState extends State<AgeToolScreen> {
         );
 
     return GameScaffold(
-      header: const ServicesBrandBar(),
       title: 'حاسبة العمر',
       child: ListView(
         padding: const EdgeInsets.all(16),
@@ -11200,7 +11172,6 @@ class _QiblaToolScreenState extends State<QiblaToolScreen> {
     final diff = _qibla == null ? 999.0 : (_qibla! - _heading + 360) % 360;
     final aligned = diff < 6 || diff > 354;
     return GameScaffold(
-      header: const ServicesBrandBar(),
       title: 'اتجاه القبلة',
       actions: [
         IconButton(icon: const Icon(Icons.refresh), onPressed: _locate),
@@ -11470,7 +11441,6 @@ class _PrayerToolScreenState extends State<PrayerToolScreen> {
       }
     }
     return GameScaffold(
-      header: const ServicesBrandBar(),
       title: 'مواقيت الصلاة',
       actions: [
         IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
@@ -11610,7 +11580,6 @@ class _HijriToolScreenState extends State<HijriToolScreen> {
     ];
     final now = DateTime.now();
     return GameScaffold(
-      header: const ServicesBrandBar(),
       title: 'التقويم الهجري',
       actions: [
         IconButton(icon: const Icon(Icons.event), onPressed: _pick),
@@ -11738,7 +11707,6 @@ class _ExchangeToolScreenState extends State<ExchangeToolScreen> {
   @override
   Widget build(BuildContext context) {
     return GameScaffold(
-      header: const ServicesBrandBar(),
       title: 'سعر الصرف',
       actions: [
         IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
@@ -11975,7 +11943,6 @@ class _WeatherToolScreenState extends State<WeatherToolScreen> {
     final cur = _d?['current'] as Map<String, dynamic>?;
     final daily = _d?['daily'] as Map<String, dynamic>?;
     return GameScaffold(
-      header: const ServicesBrandBar(),
       title: 'الطقس',
       actions: [
         IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
@@ -12168,7 +12135,6 @@ class _TranslatorToolScreenState extends State<TranslatorToolScreen> {
   @override
   Widget build(BuildContext context) {
     return GameScaffold(
-      header: const ServicesBrandBar(),
       title: 'المترجم',
       child: ListView(
         padding: const EdgeInsets.all(16),
@@ -12359,7 +12325,6 @@ class HoroscopeToolScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GameScaffold(
-      header: const ServicesBrandBar(),
       title: 'برجك اليوم',
       child: GridView.builder(
         padding: const EdgeInsets.all(16),
@@ -12502,7 +12467,6 @@ class _NotesToolScreenState extends State<NotesToolScreen> {
   @override
   Widget build(BuildContext context) {
     return GameScaffold(
-      header: const ServicesBrandBar(),
       title: 'ملاحظاتي',
       actions: [
         IconButton(icon: const Icon(Icons.add), onPressed: () => _editNote()),
@@ -12594,7 +12558,6 @@ class _DrawToolScreenState extends State<DrawToolScreen> {
   @override
   Widget build(BuildContext context) {
     return GameScaffold(
-      header: const ServicesBrandBar(),
       title: 'قرعة',
       child: ListView(
         padding: const EdgeInsets.all(16),
@@ -12729,7 +12692,6 @@ class _LoveToolScreenState extends State<LoveToolScreen> {
           ),
         );
     return GameScaffold(
-      header: const ServicesBrandBar(),
       title: 'حاسبة الحب',
       child: ListView(
         padding: const EdgeInsets.all(16),
