@@ -706,7 +706,7 @@ Future<void> main() async {
   await Sfx.load();
   runApp(const ShlonkumApp());
   // تهيئة الاعلانات بعد فتح التطبيق (بدون await) حتى لا تؤخر الاقلاع
-  MobileAds.instance.initialize();
+  Ads.bootstrap();
 }
 
 // ===================== الاشعارات (Firebase) =====================
@@ -4466,6 +4466,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
           } else if (v == 7) {
             launchUrl(Uri.parse(kPrivacyUrl),
                 mode: LaunchMode.externalApplication);
+          } else if (v == 10) {
+            Ads.showPrivacyOptions();
           } else {
             Navigator.push(
               context,
@@ -4535,6 +4537,18 @@ class _Screen4ContactsState extends State<Screen4Contacts>
               ],
             ),
           ),
+          if (ConsentInformation.instance.getPrivacyOptionsRequirementStatus() ==
+              PrivacyOptionsRequirementStatus.required)
+            const PopupMenuItem<int>(
+              value: 10,
+              child: Row(
+                children: [
+                  Icon(Icons.ad_units, color: kRoyal, size: 20),
+                  SizedBox(width: 10),
+                  Text('خيارات خصوصية الاعلانات'),
+                ],
+              ),
+            ),
           const PopupMenuItem<int>(
             value: 8,
             child: Row(
@@ -8754,10 +8768,22 @@ class GameScaffold extends StatelessWidget {
             colors: [Color(0xFF0A1B52), Color(0xFF14307F), Color(0xFF0A1B52)],
           ),
         ),
-        child: Stack(
+        child: Column(
           children: [
-            const GeoPattern(color: Color(0x14F3D98B), cell: 54),
-            SafeArea(child: child),
+            Expanded(
+              child: Stack(
+                children: [
+                  const GeoPattern(color: Color(0x14F3D98B), cell: 54),
+                  SafeArea(child: child),
+                ],
+              ),
+            ),
+            SafeArea(
+              top: false,
+              child: GameBannerAd(
+                adUnitId: kAdsTestMode ? kAdBannerTestId : kAdBannerRealId,
+              ),
+            ),
           ],
         ),
       ),
@@ -9055,7 +9081,8 @@ class _GamesTabState extends State<GamesTab>
 
   void _open(Widget Function() s) {
     Sfx.play(SfxKind.select);
-    Navigator.push(context, MaterialPageRoute(builder: (_) => s()));
+    Navigator.push(context, MaterialPageRoute(builder: (_) => s()))
+        .then((_) => GameAds.maybeShow());
   }
 
   @override
@@ -10195,23 +10222,26 @@ class _TriviaScreenState extends State<TriviaScreen> {
     return GameScaffold(title: 'بنك المعلومات', child: body);
   }
 }
-// ---------- AdMob Banner X-O ----------
+// ---------- AdMob Banner (الألعاب) ----------
 // معرّفات وحدة البانر: الحقيقي لحسابك، والاختباري الرسمي من Google
 const String kAdBannerRealId = 'ca-app-pub-7799109754295450/4948210238';
 const String kAdBannerTestId = 'ca-app-pub-3940256099942544/6300978111';
 // اجعلها true لتجربة بانر اختباري (يظهر عليه Test Ad) دون المساس بحسابك
-const bool kAdsTestMode = false;
+const bool kAdsTestMode = true;
 // يعرض سبب فشل الاعلان تحت الزر اثناء التجربة. اجعلها false قبل النشر
 const bool kShowAdErrors = true;
+// معرفات الاعلان البيني (كامل الشاشة): اترك الحقيقي فارغاً حتى تنشئ وحدة Interstitial في AdMob
+const String kAdInterstitialRealId = '';
+const String kAdInterstitialTestId = 'ca-app-pub-3940256099942544/1033173712';
 
-class XoBannerAd extends StatefulWidget {
+class GameBannerAd extends StatefulWidget {
   final String adUnitId;
-  const XoBannerAd({super.key, required this.adUnitId});
+  const GameBannerAd({super.key, required this.adUnitId});
   @override
-  State<XoBannerAd> createState() => _XoBannerAdState();
+  State<GameBannerAd> createState() => _GameBannerAdState();
 }
 
-class _XoBannerAdState extends State<XoBannerAd> {
+class _GameBannerAdState extends State<GameBannerAd> {
   BannerAd? _bannerAd;
   bool _isLoaded = false;
   bool _started = false;
@@ -10286,6 +10316,101 @@ class _XoBannerAdState extends State<XoBannerAd> {
     );
   }
 }
+// ---------------------- اعلانات الألعاب (بيني + موافقة UMP) ----------------------
+class GameAds {
+  static InterstitialAd? _interstitial;
+  static bool _loading = false;
+  static DateTime _lastShown = DateTime.fromMillisecondsSinceEpoch(0);
+
+  static String get _id =>
+      kAdsTestMode ? kAdInterstitialTestId : kAdInterstitialRealId;
+
+  static void loadInterstitial() {
+    final id = _id;
+    if (id.isEmpty || _interstitial != null || _loading) return;
+    _loading = true;
+    InterstitialAd.load(
+      adUnitId: id,
+      request: const AdRequest(),
+      adLoadCallback: InterstitialAdLoadCallback(
+        onAdLoaded: (ad) {
+          _loading = false;
+          _interstitial = ad;
+          ad.fullScreenContentCallback = FullScreenContentCallback(
+            onAdDismissedFullScreenContent: (ad) {
+              ad.dispose();
+              _interstitial = null;
+              loadInterstitial();
+            },
+            onAdFailedToShowFullScreenContent: (ad, _) {
+              ad.dispose();
+              _interstitial = null;
+              loadInterstitial();
+            },
+          );
+        },
+        onAdFailedToLoad: (_) {
+          _loading = false;
+          Future.delayed(const Duration(minutes: 2), loadInterstitial);
+        },
+      ),
+    );
+  }
+
+  // عرض اعلان بيني عند الخروج من لعبة (بحد ادنى 90 ثانية بين الاعلانات)
+  static Future<void> maybeShow() async {
+    if (_interstitial == null) return;
+    if (DateTime.now().difference(_lastShown) < const Duration(seconds: 90)) {
+      return;
+    }
+    final ad = _interstitial;
+    _interstitial = null;
+    _lastShown = DateTime.now();
+    try {
+      await ad!.show();
+    } catch (_) {
+      ad?.dispose();
+      loadInterstitial();
+    }
+  }
+}
+
+// الموافقة الاعلانية UMP (GDPR) — تظهر تلقائياً لجمهور أوروبا فقط
+class Ads {
+  // تهيئة الإعلانات: موافقة UMP ثم SDK ثم تحميل الإعلان البيني
+  static Future<void> bootstrap() async {
+    try {
+      await _consent();
+    } catch (_) {}
+    await MobileAds.instance.initialize();
+    GameAds.loadInterstitial();
+  }
+
+  static Future<void> _consent() async {
+    final c = Completer<void>();
+    ConsentInformation.instance.requestConsentInfoUpdate(
+      ConsentRequestParameters(),
+      () async {
+        try {
+          await ConsentInformation.instance.loadAndShowConsentFormIfRequired();
+        } catch (_) {}
+        if (!c.isCompleted) c.complete();
+      },
+      (FormError e) {
+        if (!c.isCompleted) c.complete();
+      },
+    );
+    return c.future.timeout(const Duration(seconds: 20), onTimeout: () {});
+  }
+
+  // خيارات خصوصية الإعلانات (متطلب من قوقل عند وجوبه)
+  static Future<void> showPrivacyOptions() async {
+    try {
+      await ConsentInformation.instance.showPrivacyOptionsForm();
+    } catch (_) {}
+  }
+}
+
 // ---------------------- X - O ----------------------
 const List<List<int>> _kLines = [
   [0, 1, 2],
@@ -10800,7 +10925,7 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
           const SizedBox(height: 22),
           goldButton('جولة جديدة', () => _reset(), icon: Icons.replay),
 const SizedBox(height: 12),
-              XoBannerAd(
+              GameBannerAd(
                 adUnitId: kAdsTestMode ? kAdBannerTestId : kAdBannerRealId,
               ),
         ],
@@ -11973,10 +12098,23 @@ class _MehibesScreenState extends State<MehibesScreen>
       appBar: iqAppBar(
         title: const Text('محيبس', style: TextStyle(fontWeight: FontWeight.bold)),
       ),
-      body: Stack(
+      body: Column(
         children: [
-          Positioned.fill(child: CustomPaint(painter: WoodTablePainter())),
-          SafeArea(child: content),
+          Expanded(
+            child: Stack(
+              children: [
+                Positioned.fill(
+                    child: CustomPaint(painter: WoodTablePainter())),
+                SafeArea(child: content),
+              ],
+            ),
+          ),
+          SafeArea(
+            top: false,
+            child: GameBannerAd(
+              adUnitId: kAdsTestMode ? kAdBannerTestId : kAdBannerRealId,
+            ),
+          ),
         ],
       ),
     );
