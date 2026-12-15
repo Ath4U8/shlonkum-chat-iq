@@ -8843,21 +8843,64 @@ class GameScaffold extends StatelessWidget {
   final String title;
   final Widget child;
   final List<Widget>? actions;
+  final Widget? header;
   const GameScaffold({
     super.key,
     required this.title,
     required this.child,
     this.actions,
+    this.header,
   });
 
   @override
   Widget build(BuildContext context) {
+    final appbar = iqAppBar(
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+      actions: actions,
+    );
+    Widget content = Column(
+      children: [
+        Expanded(
+          child: Stack(
+            children: [
+              const GeoPattern(color: Color(0x14F3D98B), cell: 54),
+              SafeArea(top: false, child: child),
+            ],
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: GameBannerAd(
+            adUnitId: kAdsTestMode ? kAdBannerTestId : kAdBannerRealId,
+          ),
+        ),
+      ],
+    );
+    if (header != null) {
+      content = Column(
+        children: [
+          SafeArea(bottom: false, child: header!),
+          appbar,
+          Expanded(child: content),
+        ],
+      );
+      return Scaffold(
+        backgroundColor: kNight,
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFF0A1B52), Color(0xFF14307F), Color(0xFF0A1B52)],
+            ),
+          ),
+          child: content,
+        ),
+      );
+    }
     return Scaffold(
       backgroundColor: kNight,
-      appBar: iqAppBar(
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-        actions: actions,
-      ),
+      appBar: appbar,
       body: Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
@@ -8866,24 +8909,7 @@ class GameScaffold extends StatelessWidget {
             colors: [Color(0xFF0A1B52), Color(0xFF14307F), Color(0xFF0A1B52)],
           ),
         ),
-        child: Column(
-          children: [
-            Expanded(
-              child: Stack(
-                children: [
-                  const GeoPattern(color: Color(0x14F3D98B), cell: 54),
-                  SafeArea(child: child),
-                ],
-              ),
-            ),
-            SafeArea(
-              top: false,
-              child: GameBannerAd(
-                adUnitId: kAdsTestMode ? kAdBannerTestId : kAdBannerRealId,
-              ),
-            ),
-          ],
-        ),
+        child: content,
       ),
     );
   }
@@ -10512,6 +10538,43 @@ class Ads {
 
 // ---------------------- الخدمات ----------------------
 
+class ServicesBrandBar extends StatelessWidget {
+  const ServicesBrandBar({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      decoration: const BoxDecoration(
+        gradient: kGoldGradient,
+        boxShadow: [
+          BoxShadow(
+              color: Color(0x66000000), blurRadius: 8, offset: Offset(0, 3)),
+        ],
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.auto_awesome, size: 16, color: kNight),
+          const SizedBox(width: 8),
+          Text(
+            'خدمات شلونكم',
+            style: const TextStyle(
+              color: kNight,
+              fontSize: 18,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 0.5,
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Icon(Icons.auto_awesome, size: 16, color: kNight),
+        ],
+      ),
+    );
+  }
+}
+
 class ServicesTab extends StatelessWidget {
   const ServicesTab({super.key});
 
@@ -10526,6 +10589,21 @@ class ServicesTab extends StatelessWidget {
     Icons.calendar_month, Icons.currency_exchange, Icons.wb_sunny_outlined,
     Icons.translate, Icons.auto_awesome, Icons.sticky_note_2_outlined,
     Icons.casino_outlined, Icons.favorite_outline,
+  ];
+
+  static const List<List<Color>> _colors = [
+    [Color(0xFF5B8DEF), Color(0xFF2D5BB9)],
+    [Color(0xFFFF7EB3), Color(0xFFC94277)],
+    [Color(0xFF5CD69A), Color(0xFF1F8A5B)],
+    [Color(0xFF4ECDC4), Color(0xFF1B8A85)],
+    [Color(0xFF8E9EF3), Color(0xFF4353B8)],
+    [Color(0xFFFFB56B), Color(0xFFD97B29)],
+    [Color(0xFF6EC6FF), Color(0xFF2A72C9)],
+    [Color(0xFFB388FF), Color(0xFF6A3FC9)],
+    [Color(0xFFF3D98B), Color(0xFFB8912A)],
+    [Color(0xFFFFE57F), Color(0xFFC9A91E)],
+    [Color(0xFFFF8A80), Color(0xFFD0433A)],
+    [Color(0xFFFF9EBB), Color(0xFFD4487B)],
   ];
 
   void _open(BuildContext c, int i) {
@@ -10558,53 +10636,124 @@ class ServicesTab extends StatelessWidget {
           colors: [Color(0xFFF9F8F3), Color(0xFFEEF1F8)],
         ),
       ),
-      child: GridView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 3,
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 12,
-          childAspectRatio: 0.92,
-        ),
-        itemCount: _names.length,
-        itemBuilder: (c, i) {
-          return GestureDetector(
-            onTap: () => _open(c, i),
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: kGoldGradient,
-                borderRadius: BorderRadius.circular(18),
-                boxShadow: const [
-                  BoxShadow(
-                      color: Color(0x22000000),
-                      blurRadius: 6,
-                      offset: Offset(0, 3)),
-                ],
+      child: Column(
+        children: [
+          const ServicesBrandBar(),
+          Expanded(
+            child: GridView.builder(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3,
+                mainAxisSpacing: 14,
+                crossAxisSpacing: 14,
+                childAspectRatio: 0.92,
               ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(_icons[i], color: kNight, size: 34),
-                  const SizedBox(height: 8),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Text(
-                      _names[i],
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: kNight,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 13,
+              itemCount: _names.length,
+              itemBuilder: (c, i) {
+                final col = _colors[i];
+                return GestureDetector(
+                  onTap: () => _open(c, i),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: [
+                        BoxShadow(
+                            color: col[1].withOpacity(0.55),
+                            blurRadius: 10,
+                            offset: const Offset(0, 5)),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Container(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [col[0], col[1]],
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            top: -20,
+                            right: -20,
+                            child: Icon(_icons[i],
+                                size: 84,
+                                color: Colors.white.withOpacity(0.16)),
+                          ),
+                          Positioned(
+                            top: 0,
+                            left: 0,
+                            right: 0,
+                            child: Container(
+                              height: 30,
+                              decoration: const BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Color(0x33FFFFFF),
+                                    Color(0x00FFFFFF)
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          Center(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Container(
+                                  width: 46,
+                                  height: 46,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withOpacity(0.22),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                        color:
+                                            Colors.white.withOpacity(0.45),
+                                        width: 1.2),
+                                  ),
+                                  child: Icon(_icons[i],
+                                      color: Colors.white, size: 26),
+                                ),
+                                const SizedBox(height: 8),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 4),
+                                  child: Text(
+                                    _names[i],
+                                    textAlign: TextAlign.center,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 13,
+                                      shadows: [
+                                        Shadow(
+                                            color: Color(0x66000000),
+                                            blurRadius: 3,
+                                            offset: Offset(0, 2)),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ],
-              ),
+                );
+              },
             ),
-          );
-        },
+          ),
+        ],
       ),
     );
   }
@@ -10701,25 +10850,49 @@ class _CalcToolScreenState extends State<CalcToolScreen> {
         .replaceAll(RegExp(r'\.$'), '');
   }
 
-  Widget _key(String t, {bool gold = false}) {
+  Widget _key(String t, {String kind = 'num'}) {
+    Color bg;
+    Color fg;
+    switch (kind) {
+      case 'op':
+        bg = const Color(0x33F3D98B);
+        fg = const Color(0xFFF3D98B);
+        break;
+      case 'danger':
+        bg = const Color(0x40FF6B6B);
+        fg = const Color(0xFFFF8A80);
+        break;
+      case 'eq':
+        bg = kGold;
+        fg = kNight;
+        break;
+      default:
+        bg = const Color(0x22FFFFFF);
+        fg = Colors.white;
+    }
     return Expanded(
       child: Padding(
         padding: const EdgeInsets.all(5),
         child: Material(
-          color: gold ? const Color(0x33F3D98B) : const Color(0x22FFFFFF),
-          borderRadius: BorderRadius.circular(16),
+          color: bg,
+          borderRadius: BorderRadius.circular(18),
+          elevation: 4,
+          shadowColor: const Color(0x66000000),
           child: InkWell(
-            borderRadius: BorderRadius.circular(16),
-            onTap: () => _press(t),
+            borderRadius: BorderRadius.circular(18),
+            onTap: () {
+              Sfx.play(SfxKind.select);
+              _press(t);
+            },
             child: Container(
-              height: 58,
+              height: 62,
               alignment: Alignment.center,
               child: Text(
                 t,
                 style: TextStyle(
-                  color: gold ? const Color(0xFFF3D98B) : Colors.white,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
+                  color: fg,
+                  fontSize: 23,
+                  fontWeight: FontWeight.w900,
                 ),
               ),
             ),
@@ -10732,6 +10905,7 @@ class _CalcToolScreenState extends State<CalcToolScreen> {
   @override
   Widget build(BuildContext context) {
     return GameScaffold(
+      header: const ServicesBrandBar(),
       title: 'حاسبة',
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -10739,25 +10913,48 @@ class _CalcToolScreenState extends State<CalcToolScreen> {
           children: [
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
-                color: const Color(0x22FFFFFF),
-                borderRadius: BorderRadius.circular(18),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0x33FFFFFF), Color(0x11FFFFFF)],
+                ),
+                borderRadius: BorderRadius.circular(22),
+                border:
+                    Border.all(color: const Color(0x40F3D98B), width: 1.2),
+                boxShadow: const [
+                  BoxShadow(
+                      color: Color(0x55000000),
+                      blurRadius: 12,
+                      offset: Offset(0, 6)),
+                ],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
                     _expr.isEmpty ? '0' : _expr,
-                    style: const TextStyle(color: Colors.white70, fontSize: 22),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        const TextStyle(color: Colors.white70, fontSize: 24),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _result,
-                    style: const TextStyle(
-                      color: Color(0xFFF3D98B),
-                      fontSize: 34,
-                      fontWeight: FontWeight.w900,
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0x26F3D98B),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      _result.isEmpty ? '‏' : _result,
+                      style: const TextStyle(
+                        color: Color(0xFFF3D98B),
+                        fontSize: 36,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
                   ),
                 ],
@@ -10765,21 +10962,21 @@ class _CalcToolScreenState extends State<CalcToolScreen> {
             ),
             const Spacer(),
             Row(children: [
-              _key('C', gold: true),
-              _key('⌫', gold: true),
-              _key('÷', gold: true),
-              _key('×', gold: true),
+              _key('C', kind: 'danger'),
+              _key('⌫', kind: 'op'),
+              _key('÷', kind: 'op'),
+              _key('×', kind: 'op'),
             ]),
             Row(children: [
-              _key('7'), _key('8'), _key('9'), _key('-', gold: true)
+              _key('7'), _key('8'), _key('9'), _key('-', kind: 'op')
             ]),
             Row(children: [
-              _key('4'), _key('5'), _key('6'), _key('+', gold: true)
+              _key('4'), _key('5'), _key('6'), _key('+', kind: 'op')
             ]),
             Row(children: [
-              _key('1'), _key('2'), _key('3'), _key('=', gold: true)
+              _key('1'), _key('2'), _key('3'), _key('=', kind: 'eq')
             ]),
-            Row(children: [_key('0'), _key('.')]),
+            Row(children: [_key('0'), _key('00'), _key('.')]),
           ],
         ),
       ),
@@ -10865,6 +11062,7 @@ class _AgeToolScreenState extends State<AgeToolScreen> {
         );
 
     return GameScaffold(
+      header: const ServicesBrandBar(),
       title: 'حاسبة العمر',
       child: ListView(
         padding: const EdgeInsets.all(16),
@@ -11002,6 +11200,7 @@ class _QiblaToolScreenState extends State<QiblaToolScreen> {
     final diff = _qibla == null ? 999.0 : (_qibla! - _heading + 360) % 360;
     final aligned = diff < 6 || diff > 354;
     return GameScaffold(
+      header: const ServicesBrandBar(),
       title: 'اتجاه القبلة',
       actions: [
         IconButton(icon: const Icon(Icons.refresh), onPressed: _locate),
@@ -11019,30 +11218,60 @@ class _QiblaToolScreenState extends State<QiblaToolScreen> {
                         const TextStyle(color: Colors.white70, fontSize: 16)),
               )
             else ...[
-              Transform.rotate(
-                angle: -_heading * pi / 180,
-                child: CustomPaint(
-                  size: const Size(260, 260),
-                  painter: _QiblaPainter(_qibla ?? 0),
+              Container(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                        color: const Color(0xFFF3D98B).withOpacity(0.25),
+                        blurRadius: 40,
+                        spreadRadius: 6),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 22),
-              if (_qibla != null) ...[
-                Text(
-                  aligned
-                      ? '🧭 أنت الآن باتجاه القبلة'
-                      : 'اتجاه القبلة: ${_qibla!.round()}° من الشمال',
-                  style: TextStyle(
-                    color: aligned
-                        ? Colors.greenAccent
-                        : const Color(0xFFF3D98B),
-                    fontSize: 18,
-                    fontWeight: FontWeight.w900,
+                child: Transform.rotate(
+                  angle: -_heading * pi / 180,
+                  child: CustomPaint(
+                    size: const Size(300, 300),
+                    painter: _QiblaPainter(_qibla ?? 0),
                   ),
                 ),
-                const SizedBox(height: 6),
-                const Text('وجّه أعلى الهاتف نحو السهم الذهبي',
-                    style: TextStyle(color: Colors.white60, fontSize: 13)),
+              ),
+              const SizedBox(height: 24),
+              if (_qibla != null) ...[
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: aligned
+                        ? Colors.green.withOpacity(0.25)
+                        : const Color(0x22FFFFFF),
+                    borderRadius: BorderRadius.circular(30),
+                    border: Border.all(
+                      color: aligned
+                          ? Colors.greenAccent
+                          : const Color(0x40F3D98B),
+                      width: 1.2,
+                    ),
+                  ),
+                  child: Text(
+                    aligned
+                        ? '\u{1F54B} أنت الآن باتجاه القبلة'
+                        : 'در الهاتف حتى يشير السهم الذهبي الى الكعبة',
+                    style: TextStyle(
+                      color: aligned ? Colors.greenAccent : Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'اتجاه القبلة: ${_qibla!.round()}° من الشمال',
+                  style: const TextStyle(
+                      color: Color(0xFFF3D98B),
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700),
+                ),
               ] else
                 const CircularProgressIndicator(color: Color(0xFFF3D98B)),
             ],
@@ -11060,49 +11289,105 @@ class _QiblaPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final c = Offset(size.width / 2, size.height / 2);
-    final r = size.width / 2 - 8;
+    final r = size.width / 2 - 10;
+
+    final ring = Paint()
+      ..shader = const SweepGradient(colors: [
+        Color(0xFF14307F),
+        Color(0xFF1F49B8),
+        Color(0xFF2A5AD9),
+        Color(0xFF14307F),
+        Color(0xFF1F49B8),
+        Color(0xFF14307F),
+      ]).createShader(Rect.fromCircle(center: c, radius: r));
+    canvas.drawCircle(c, r, ring);
+
     canvas.drawCircle(
         c,
         r,
         Paint()
-          ..color = Colors.white
+          ..color = const Color(0xFFF3D98B)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 3);
-    final tick = Paint()
-      ..color = Colors.white54
-      ..strokeWidth = 2;
-    for (int a = 0; a < 360; a += 30) {
+    canvas.drawCircle(
+        c,
+        r - 14,
+        Paint()
+          ..color = const Color(0x40F3D98B)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1);
+
+    for (int a = 0; a < 360; a += 15) {
       final rad = a * pi / 180 - pi / 2;
+      final major = a % 90 == 0;
+      final len = major ? 14.0 : 7.0;
       canvas.drawLine(
-          Offset(c.dx + cos(rad) * (r - 10), c.dy + sin(rad) * (r - 10)),
-          Offset(c.dx + cos(rad) * r, c.dy + sin(rad) * r),
-          tick);
+          Offset(c.dx + cos(rad) * (r - len), c.dy + sin(rad) * (r - len)),
+          Offset(c.dx + cos(rad) * (r - 2), c.dy + sin(rad) * (r - 2)),
+          Paint()
+            ..color = major
+                ? const Color(0x99F3D98B)
+                : const Color(0x66FFFFFF)
+            ..strokeWidth = major ? 3 : 1.5);
     }
-    final tp = TextPainter(
-      text: const TextSpan(
-          text: 'ش',
-          style: TextStyle(
-              color: Colors.white,
-              fontSize: 15,
-              fontWeight: FontWeight.bold)),
-      textDirection: TextDirection.rtl,
-    )..layout();
-    tp.paint(canvas, Offset(c.dx - tp.width / 2, c.dy - r - tp.height - 4));
+
+    void label(String txt, double ang, Color col, double fs) {
+      final tp = TextPainter(
+        text: TextSpan(
+            text: txt,
+            style: TextStyle(
+                color: col, fontSize: fs, fontWeight: FontWeight.w900)),
+        textDirection: TextDirection.rtl,
+      )..layout();
+      final rad = ang * pi / 180 - pi / 2;
+      tp.paint(
+        canvas,
+        Offset(
+          c.dx + cos(rad) * (r - 32) - tp.width / 2,
+          c.dy + sin(rad) * (r - 32) - tp.height / 2,
+        ),
+      );
+    }
+
+    label('ش', 0, const Color(0xFFF3D98B), 16);
+    label('ج', 90, Colors.white70, 13);
+    label('ق', 180, Colors.white70, 13);
+    label('غ', 270, Colors.white70, 13);
+
     if (qibla > 0) {
       final qrad = qibla * pi / 180 - pi / 2;
-      final tip = Offset(
-          c.dx + cos(qrad) * (r - 30), c.dy + sin(qrad) * (r - 30));
-      canvas.drawLine(
-          c,
-          tip,
-          Paint()
-            ..color = const Color(0xFFF3D98B)
-            ..strokeWidth = 5
-            ..strokeCap = StrokeCap.round);
-      canvas.drawCircle(tip, 8, Paint()..color = const Color(0xFFF3D98B));
-      canvas.drawCircle(tip, 4, Paint()..color = kNight);
+      final tipDist = r - 54;
+      final tip =
+          Offset(c.dx + cos(qrad) * tipDist, c.dy + sin(qrad) * tipDist);
+
+      canvas.drawCircle(tip, 16, Paint()..color = const Color(0x33FFFFFF));
+
+      final needle = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [const Color(0xFFFFE9B0), const Color(0xFFE6B143)],
+        ).createShader(Rect.fromPoints(c, tip));
+      final path = Path()
+        ..moveTo(
+            c.dx + cos(qrad + pi / 2) * 9, c.dy + sin(qrad + pi / 2) * 9)
+        ..lineTo(
+            c.dx + cos(qrad - pi / 2) * 9, c.dy + sin(qrad - pi / 2) * 9)
+        ..lineTo(tip.dx, tip.dy)
+        ..close();
+      canvas.drawPath(path, needle);
+
+      final kp = TextPainter(
+        text: const TextSpan(
+            text: '\u{1F54B}', style: TextStyle(fontSize: 22)),
+        textDirection: TextDirection.rtl,
+      )..layout();
+      kp.paint(
+          canvas, Offset(tip.dx - kp.width / 2, tip.dy - kp.height / 2));
     }
-    canvas.drawCircle(c, 6, Paint()..color = Colors.white);
+
+    canvas.drawCircle(c, 7, Paint()..color = const Color(0xFFF3D98B));
+    canvas.drawCircle(c, 4, Paint()..color = kNight);
   }
 
   @override
@@ -11185,6 +11470,7 @@ class _PrayerToolScreenState extends State<PrayerToolScreen> {
       }
     }
     return GameScaffold(
+      header: const ServicesBrandBar(),
       title: 'مواقيت الصلاة',
       actions: [
         IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
@@ -11324,6 +11610,7 @@ class _HijriToolScreenState extends State<HijriToolScreen> {
     ];
     final now = DateTime.now();
     return GameScaffold(
+      header: const ServicesBrandBar(),
       title: 'التقويم الهجري',
       actions: [
         IconButton(icon: const Icon(Icons.event), onPressed: _pick),
@@ -11451,6 +11738,7 @@ class _ExchangeToolScreenState extends State<ExchangeToolScreen> {
   @override
   Widget build(BuildContext context) {
     return GameScaffold(
+      header: const ServicesBrandBar(),
       title: 'سعر الصرف',
       actions: [
         IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
@@ -11602,6 +11890,7 @@ class WeatherToolScreen extends StatefulWidget {
 class _WeatherToolScreenState extends State<WeatherToolScreen> {
   bool _loading = true;
   String? _err;
+  String _city = '';
   Map<String, dynamic>? _d;
 
   @override
@@ -11633,6 +11922,20 @@ class _WeatherToolScreenState extends State<WeatherToolScreen> {
       final pos = await Geolocator.getCurrentPosition(
           locationSettings:
               const LocationSettings(accuracy: LocationAccuracy.low));
+      try {
+        final gr = await http
+            .get(Uri.parse('https://api.bigdatacloud.net/data/reverse-geocode-client'
+                '?latitude=${pos.latitude.toStringAsFixed(4)}'
+                '&longitude=${pos.longitude.toStringAsFixed(4)}'
+                '&localityLanguage=ar'))
+            .timeout(const Duration(seconds: 8));
+        final gd = jsonDecode(gr.body);
+        _city = (gd['city'] ?? gd['locality'] ?? gd['principalSubdivision'] ?? '')
+            .toString()
+            .trim();
+      } catch (_) {
+        _city = '';
+      }
       final url = 'https://api.open-meteo.com/v1/forecast'
           '?latitude=${pos.latitude.toStringAsFixed(4)}'
           '&longitude=${pos.longitude.toStringAsFixed(4)}'
@@ -11672,6 +11975,7 @@ class _WeatherToolScreenState extends State<WeatherToolScreen> {
     final cur = _d?['current'] as Map<String, dynamic>?;
     final daily = _d?['daily'] as Map<String, dynamic>?;
     return GameScaffold(
+      header: const ServicesBrandBar(),
       title: 'الطقس',
       actions: [
         IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
@@ -11696,6 +12000,14 @@ class _WeatherToolScreenState extends State<WeatherToolScreen> {
                       ),
                       child: Column(
                         children: [
+                          if (_city.isNotEmpty) ...[
+                            Text('الطقس في $_city',
+                                style: const TextStyle(
+                                    color: kNight,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w900)),
+                            const SizedBox(height: 4),
+                          ],
                           Text(_wc((cur!['weather_code'] as num).toInt()),
                               style: const TextStyle(
                                   color: kNight,
@@ -11856,6 +12168,7 @@ class _TranslatorToolScreenState extends State<TranslatorToolScreen> {
   @override
   Widget build(BuildContext context) {
     return GameScaffold(
+      header: const ServicesBrandBar(),
       title: 'المترجم',
       child: ListView(
         padding: const EdgeInsets.all(16),
@@ -11978,30 +12291,30 @@ class HoroscopeToolScreen extends StatelessWidget {
   ];
 
   static const List<String> _pool = [
-    'يوم مناسب لاتخاذ قرار مهم كنت تؤجله.',
-    'تجاهل الآراء الجانبية اليوم وثق بحدسك.',
-    'فرصة صغيرة قد تمر من أمامك، انتبه لها.',
-    'اتصل بقديم عزيز، سيسعدك ذلك كثيراً.',
-    'أمسك نفسك قبل الرد على أي استفزاز اليوم.',
-    'خطة مرتبة اليوم أفضل من عشرة أفكار متسرعة.',
-    'اليوم مناسب لترتيب شؤونك المالية.',
-    'خبر سار قد يصلك قبل نهاية اليوم.',
-    'لا تقارن نفسك بأحد، كل واحد له مساره.',
-    'ابدأ اليوم بكوب ماء وابتسامة، سيرتاح قلبك.',
-    'الصراحة بأسلوب لطيف تحل لك مشكلة عالقة.',
-    'أعط وقتك الحقيقي لمن يستحقه اليوم فقط.',
-    'مشروع صغير تبدأه اليوم سيكبر لاحقاً.',
-    'ابتعد قليلاً عن الضجيج، الصفاء يأتي بالهدوء.',
-    'من يطلب رأيك اليوم فعلاً يقدّر وجهة نظرك.',
-    'لا ترهبك كثرة الأعمال، رتبها وابدأ بواحدة.',
-    'مغامرة صغيرة اليوم ستضيف لك طاقة كبيرة.',
-    'وجبة مع العائلة أرقى من أي متعة اليوم.',
-    'ما فات رجع وما يأتي أفضل، طمّ قلبك.',
-    'مغفلة صغيرة اليوم تريح صدرك أكثر من انتصار.',
-    'اكتب فكرتك المزعجة على ورقة وستخف.',
-    'خطوة رياضية صغيرة اليوم تصنع لك عادة.',
-    'اللحظة الحالية تستحق أن تعيشها بدون قلق الغد.',
-    'قسط من النوم المبكر يعيد لك تركيزك غداً.',
+    'سوف تصلك أخبار سارة قبل نهاية اليوم.',
+    'سوف تنجح في خطوة كنت تخشى القيام بها.',
+    'سوف تظهر لديك فرصة جديدة هذا الأسبوع.',
+    'سوف تلتقي بشخص تفيدك كلماته كثيراً.',
+    'سوف تستقر أمورك المالية تدريجياً.',
+    'سوف تحصل على دعم غير متوقع من حولك.',
+    'سوف تجد حلاً لمشكلة ظنتها معقدة.',
+    'سوف يخبرك شخص عزيز بخبر يسعدك.',
+    'سوف يأتي يومك مليئاً بالطاقة والنشاط.',
+    'سوف تفتح لك أبواباً كانت موصدة.',
+    'سوف تشعر بالطمأنينة بعد قلق مؤقت.',
+    'سوف تحصد نتيجة جيدة من تعبك السابق.',
+    'سوف يظهر شخص يساندك في قرارك.',
+    'سوف تكون كلماتك اليوم مؤثرة على من حولك.',
+    'سوف تنال تقديراً من لم تتوقعه.',
+    'سوف تسير خططك بشكل أفضل من المتوقع.',
+    'سوف تصل إليك مفاجأة جميلة قريباً.',
+    'سوف تحل خلافات قديمة ويأتي الصلح.',
+    'سوف يرفق بك الحظ في خطوتك القادمة.',
+    'سوف تكتشف موهبة لديك لم تنتبه لها.',
+    'سوف تعود علاقة قديمة بصفحة جديدة.',
+    'سوف تتحقق أمنية صغيرة تحلم بها.',
+    'سوف تغمرك لحظات فرح غير متوقعة.',
+    'سوف يفتح الله لك باباً لم تكن تحسبه.',
   ];
 
   void _show(BuildContext c, int idx) {
@@ -12046,6 +12359,7 @@ class HoroscopeToolScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GameScaffold(
+      header: const ServicesBrandBar(),
       title: 'برجك اليوم',
       child: GridView.builder(
         padding: const EdgeInsets.all(16),
@@ -12188,6 +12502,7 @@ class _NotesToolScreenState extends State<NotesToolScreen> {
   @override
   Widget build(BuildContext context) {
     return GameScaffold(
+      header: const ServicesBrandBar(),
       title: 'ملاحظاتي',
       actions: [
         IconButton(icon: const Icon(Icons.add), onPressed: () => _editNote()),
@@ -12261,7 +12576,7 @@ class _DrawToolScreenState extends State<DrawToolScreen> {
       _running = true;
       _winner = null;
     });
-    final r = Random();
+    final r = Random(DateTime.now().microsecondsSinceEpoch);
     for (int i = 0; i < 12; i++) {
       await Future.delayed(const Duration(milliseconds: 90));
       if (!mounted) return;
@@ -12279,6 +12594,7 @@ class _DrawToolScreenState extends State<DrawToolScreen> {
   @override
   Widget build(BuildContext context) {
     return GameScaffold(
+      header: const ServicesBrandBar(),
       title: 'قرعة',
       child: ListView(
         padding: const EdgeInsets.all(16),
@@ -12413,6 +12729,7 @@ class _LoveToolScreenState extends State<LoveToolScreen> {
           ),
         );
     return GameScaffold(
+      header: const ServicesBrandBar(),
       title: 'حاسبة الحب',
       child: ListView(
         padding: const EdgeInsets.all(16),
