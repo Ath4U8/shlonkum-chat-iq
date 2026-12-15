@@ -11377,8 +11377,9 @@ class _QiblaPainter extends CustomPainter {
         ..close();
       canvas.drawPath(path, needle);
 
-      const kp = TextPainter(
-        text: TextSpan(text: '\u{1F54B}', style: TextStyle(fontSize: 22)),
+      final kp = TextPainter(
+        text: const TextSpan(
+            text: '\u{1F54B}', style: TextStyle(fontSize: 22)),
         textDirection: TextDirection.rtl,
       )..layout();
       kp.paint(
