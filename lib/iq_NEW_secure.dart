@@ -5238,28 +5238,50 @@ class _AssistantScreenState extends State<AssistantScreen> {
                     alignment: mine
                         ? AlignmentDirectional.centerEnd
                         : AlignmentDirectional.centerStart,
-                    child: Container(
-                      margin: const EdgeInsets.symmetric(vertical: 5),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 10),
-                      constraints: BoxConstraints(
-                          maxWidth: MediaQuery.of(context).size.width * 0.78),
-                      decoration: BoxDecoration(
-                        color: mine ? null : Colors.white,
-                        gradient: mine ? kGoldGradient : null,
-                        borderRadius: BorderRadius.circular(16),
-                        boxShadow: const [
-                          BoxShadow(
-                              color: Color(0x11091A55),
-                              blurRadius: 4,
-                              offset: Offset(0, 2)),
-                        ],
-                      ),
-                      child: Text(
-                        m['text'] ?? '',
-                        style: const TextStyle(
-                            color: kNight, fontSize: 15, height: 1.5),
-                      ),
+                    child: Column(
+                      crossAxisAlignment: mine
+                          ? CrossAxisAlignment.end
+                          : CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          margin: const EdgeInsets.symmetric(vertical: 5),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 10),
+                          constraints: BoxConstraints(
+                              maxWidth:
+                                  MediaQuery.of(context).size.width * 0.78),
+                          decoration: BoxDecoration(
+                            color: mine ? null : Colors.white,
+                            gradient: mine ? kGoldGradient : null,
+                            borderRadius: BorderRadius.circular(16),
+                            boxShadow: const [
+                              BoxShadow(
+                                  color: Color(0x11091A55),
+                                  blurRadius: 4,
+                                  offset: Offset(0, 2)),
+                            ],
+                          ),
+                          child: Text(
+                            m['text'] ?? '',
+                            style: const TextStyle(
+                                color: kNight, fontSize: 15, height: 1.5),
+                          ),
+                        ),
+                        GestureDetector(
+                          onTap: () {
+                            Clipboard.setData(ClipboardData(
+                                text: (m['text'] ?? '').toString()));
+                            _snack('تم النسخ ✅');
+                          },
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 1),
+                            child: Icon(Icons.copy,
+                                size: 14, color: Colors.black38),
+                          ),
+                        ),
+                      ],
                     ),
                   );
                 },
@@ -8214,6 +8236,20 @@ class _Screen5ChatState extends State<Screen5Chat>
             ),
           if (time.isNotEmpty && icon is! SizedBox) const SizedBox(width: 4),
           icon,
+          if ((m['message_type'] ?? 'text') == 'text')
+            GestureDetector(
+              onTap: () {
+                Clipboard.setData(
+                  ClipboardData(text: (m['content'] ?? '').toString()),
+                );
+                _snack('تم النسخ ✅');
+              },
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 6),
+                child:
+                    Icon(Icons.copy, size: 13, color: Colors.black38),
+              ),
+            ),
         ],
       ),
     );
