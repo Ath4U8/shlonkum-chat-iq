@@ -22,7 +22,7 @@
 
 const DAILY_COINS = 10;
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const GROQ_MODEL = 'llama-3.3-70b-versatile';
+const GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
 const TZ_OFFSET_HOURS = 3; // توقيت بغداد (UTC+3، بلا توقيت صيفي)
 
 const SYSTEM_PROMPT =
@@ -58,28 +58,36 @@ async function handleAI(request, env) {
   if (used >= DAILY_COINS) return jres({ error: 'no_coins', coins_left: 0 }, 429);
 
   let reply = '';
-  try {
-    const r = await fetch(GROQ_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + env.GROQ_API_KEY,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: GROQ_MODEL,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: question },
-        ],
-        temperature: 0.7,
-        max_tokens: 800,
-      }),
-    });
-    const d = await r.json();
-    reply = (d && d.choices && d.choices[0] && d.choices[0].message &&
-      d.choices[0].message.content || '').trim();
-  } catch (_) {}
-  if (!reply) return jres({ error: 'ai_unavailable' }, 502);
+  let lastErr = '';
+  for (const model of GROQ_MODELS) {
+    try {
+      const r = await fetch(GROQ_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + env.GROQ_API_KEY,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: model,
+          messages: [
+            { role: 'system', content: SYSTEM_PROMPT },
+            { role: 'user', content: question },
+          ],
+          temperature: 0.7,
+          max_completion_tokens: 1500,
+          reasoning_effort: 'low',
+        }),
+      });
+      const d = await r.json();
+      const c = d && d.choices && d.choices[0] && d.choices[0].message &&
+        d.choices[0].message.content;
+      if (c && c.trim()) { reply = c.trim(); break; }
+      lastErr = (d && d.error && d.error.message) || 'HTTP ' + r.status;
+    } catch (e) {
+      lastErr = String(e);
+    }
+  }
+  if (!reply) return jres({ error: 'ai_unavailable', detail: lastErr }, 502);
 
   const coinsLeft = Math.max(0, DAILY_COINS - (used + 1));
   try {
