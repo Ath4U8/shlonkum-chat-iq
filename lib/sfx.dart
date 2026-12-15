@@ -74,7 +74,7 @@ class Sfx {
     // ابكر من قبل: صوت اول رسالة كان يضيع لأن التجهيز لم يكتمل
     // 3 ثوانٍ: حتى لا يتزاحم فك الاصوات وانشاء المشغلات مع فتح التطبيق
     // (صوت الارسال يُجهَّز ايضا عند فتح اي محادثة عبر Sfx.prepare)
-    Future.delayed(const Duration(seconds: 3), _warm);
+    Future.delayed(const Duration(milliseconds: 800), _warm);
   }
 
   static Future<void> setEnabled(bool v) async {
@@ -203,9 +203,11 @@ class Sfx {
     final hot = _hot[n];
     if (hot != null) {
       try {
-        await hot.seek(Duration.zero);
-        await hot.resume();
-        return;
+        final path = await _file(n);
+        if (path != null) {
+          await hot.play(DeviceFileSource(path));
+          return;
+        }
       } catch (_) {
         _hot.remove(n);
       }
