@@ -10231,7 +10231,8 @@ const bool kAdsTestMode = true;
 // يعرض سبب فشل الاعلان تحت الزر اثناء التجربة. اجعلها false قبل النشر
 const bool kShowAdErrors = true;
 // معرفات الاعلان البيني (كامل الشاشة): اترك الحقيقي فارغاً حتى تنشئ وحدة Interstitial في AdMob
-const String kAdInterstitialRealId = '';
+const String kAdInterstitialRealId =
+    'ca-app-pub-7799109754295450/9332417611';
 const String kAdInterstitialTestId = 'ca-app-pub-3940256099942544/1033173712';
 
 class GameBannerAd extends StatefulWidget {
