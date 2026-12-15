@@ -2704,6 +2704,19 @@ class _Screen1RegisterState extends State<Screen1Register> {
                     ),
                     child: const Text('نسيت كلمة السر؟ استرجع حسابك بمفتاح الاسترداد'),
                   ),
+                  TextButton.icon(
+                    onPressed: () => launchUrl(Uri.parse(kPrivacyUrl),
+                        mode: LaunchMode.externalApplication),
+                    icon: const Icon(Icons.privacy_tip,
+                        size: 18, color: kRoyal),
+                    label: const Text(
+                      'سياسة الخصوصية',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
                   const OrnamentDivider(),
                   const CreatorWatermark(),
                 ],
@@ -4245,8 +4258,9 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
-        gradient: kGoldGradient,
+        color: const Color(0xFF14161A),
         borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: kGold, width: 1),
         boxShadow: const [
           BoxShadow(
               color: Color(0x33000000), blurRadius: 6, offset: Offset(0, 2)),
@@ -4255,7 +4269,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(Icons.event, color: kNight, size: 16),
+          const Icon(Icons.event, color: kGold, size: 16),
           const SizedBox(width: 8),
           Flexible(
             child: Text(
@@ -4264,7 +4278,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                color: kNight,
+                color: kGoldLight,
                 fontWeight: FontWeight.w800,
                 fontSize: 12.5,
               ),
@@ -5015,7 +5029,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
           NavigationDestination(
             icon: Icon(Icons.chat_bubble_outline),
             selectedIcon: Icon(Icons.chat_bubble, color: kNight),
-            label: 'جهات الاتصال',
+            label: 'محادثة',
           ),
           NavigationDestination(
             icon: Icon(Icons.groups_outlined),
@@ -7283,6 +7297,7 @@ class _Screen5ChatState extends State<Screen5Chat>
   final Map<Object, int> _pbase = {}; // اكبر رقم رسالة كان معروفا وقت ارسال كل رسالة معلّقة
   bool _forceFull = false;
   String _lastSig = '';
+  DateTime? _lastEditPoll;
   final Map<String, String> _names = {};
   bool _showPanel = false;
   bool _busy = false;
@@ -7482,6 +7497,7 @@ class _Screen5ChatState extends State<Screen5Chat>
               '(and(sender_number.eq.$me,receiver_number.eq.$peer),and(sender_number.eq.$peer,receiver_number.eq.$me))',
       };
       final List res;
+      var edited = false;
       if (!full) {
         // حالة الصديق (يكتب / متصل) دون انتظار: لا تؤخر وصول الرسائل
         if (!_isGroup) _refreshPeer();
@@ -7491,12 +7507,20 @@ class _Screen5ChatState extends State<Screen5Chat>
           final id = int.tryParse('${m['id']}') ?? 0;
           if (id > last) last = id;
         }
+        // نجلب الرسائل الجديدة (id اكبر) + الرسائل المعدّلة حديثاً (edited_at)
+        // في طلب واحد حتى يصل التعديل للطرف الآخر مع الدورة الخفيفة نفسها
+        final since =
+            (_lastEditPoll ?? DateTime.fromMillisecondsSinceEpoch(0)).toIso8601String();
+        final editOr = '(id.gt.$last,edited_at.gt.$since)';
         final nu = await ApiClient.getRows('messages', {
           'select': '*',
-          ...convFilter,
-          'id': 'gt.$last',
           'order': 'id.asc',
+          if (_isGroup) ...convFilter,
+          if (_isGroup) 'or': editOr,
+          if (!_isGroup)
+            'and': '(${convFilter['or']!},$editOr)',
         });
+        _lastEditPoll = DateTime.now().toUtc();
         if (nu.isEmpty) {
           _busy = false;
           return;
@@ -7504,7 +7528,28 @@ class _Screen5ChatState extends State<Screen5Chat>
         // رسالة ارسلتها الان قد تكون اضيفت للقائمة من رد الارسال (_mergeSent)
         // قبل وصول هذا الرد: لا نضيفها مرة ثانية (كانت تظهر مرتين ثانيتين)
         final seen = <String>{for (final m in _raw) '${m['id']}'};
-        final fresh = nu.where((m) => m['id'] == null || seen.add('${m['id']}'));
+        final fresh = <Map>[];
+        for (final row in nu) {
+          final key = '${row['id']}';
+          if (row['id'] != null && seen.contains(key)) {
+            // رسالة معروفة وصلت معدّلة: نحدّث حقولها في مكانها
+            // (نفس المرجع داخل _raw و_msgs فيتحدث العرض معاً)
+            for (final old in _raw) {
+              if ('${old['id']}' == key) {
+                if ('${old['content']}' != '${row['content']}' ||
+                    old['edited_at'] != row['edited_at']) {
+                  old['content'] = row['content'];
+                  old['edited_at'] = row['edited_at'];
+                  edited = true;
+                }
+                break;
+              }
+            }
+            continue;
+          }
+          seen.add(key);
+          fresh.add(row);
+        }
         final all = [..._raw, ...fresh];
         res = all.length > 150 ? all.sublist(all.length - 150) : all;
       } else {
@@ -7516,6 +7561,7 @@ class _Screen5ChatState extends State<Screen5Chat>
         }))
             .reversed
             .toList();
+        _lastEditPoll = DateTime.now().toUtc();
         if (!_isGroup) {
           // حالة الصديق: متصل/غير متصل + هل يكتب الان، بطلب واحد
           try {
@@ -7588,7 +7634,7 @@ class _Screen5ChatState extends State<Screen5Chat>
 
       if (hasNew) Alerts.ping();
       if (mounted) {
-        if (!same || changed) setState(() {});
+        if (!same || changed || edited) setState(() {});
         if (changed) _scrollToEnd();
       }
     } catch (_) {}
@@ -8138,23 +8184,83 @@ class _Screen5ChatState extends State<Screen5Chat>
     );
   }
 
+  // التعديل متاح للرسائل النصية الخاصة بي فقط، خلال 10 ثوانٍ من الارسال
+  // (وبشرط انها غير معدّلة سابقاً). النافذة تعتمد على وقت الخادم مع تصحيح الساعة.
+  bool _canEdit(Map m) {
+    if ((m['message_type'] ?? 'text').toString() != 'text') return false;
+    if (m['edited_at'] != null) return false;
+    final raw = m['created_at'];
+    if (raw == null) return false;
+    final d = DateTime.tryParse(raw.toString());
+    if (d == null) return false;
+    final age = DateTime.now()
+        .toUtc()
+        .add(ApiClient.clockOffset)
+        .difference(d.toUtc());
+    return age >= const Duration(seconds: -3) &&
+        age <= const Duration(seconds: 10);
+  }
+
+  Future<void> _editMessage(Map m) async {
+    final ctrl = TextEditingController(text: (m['content'] ?? '').toString());
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('تعديل الرسالة'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLines: 3,
+          decoration: const InputDecoration(hintText: 'اكتب النص الجديد'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('الغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('حفظ'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final t = ctrl.text.trim();
+    if (t.isEmpty || t == (m['content'] ?? '').toString()) return;
+    try {
+      final ts = DateTime.now().toUtc().toIso8601String();
+      await ApiClient.updateRows('messages', {
+        'id': 'eq.${m['id']}',
+      }, {
+        'content': t,
+        'edited_at': ts,
+      });
+      if (!mounted) return;
+      setState(() {
+        m['content'] = t;
+        m['edited_at'] = ts;
+      });
+    } catch (_) {
+      _snack('تعذر التعديل — ربما انتهت مدة الـ 10 ثوانٍ', seconds: 4);
+    }
+  }
+
   void _msgMenu(Map m) {
-    final isText = (m['message_type'] ?? 'text') == 'text';
+    final canEdit = _canEdit(m);
     showModalBottomSheet(
       context: context,
       builder: (c) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (isText)
+            if (canEdit)
               ListTile(
-                leading: const Icon(Icons.copy),
-                title: const Text('نسخ'),
+                leading: const Icon(Icons.edit, color: kRoyal),
+                title: const Text('تعديل'),
                 onTap: () {
-                  Clipboard.setData(
-                    ClipboardData(text: (m['content'] ?? '').toString()),
-                  );
                   Navigator.pop(c);
+                  _editMessage(m);
                 },
               ),
             ListTile(
@@ -8296,6 +8402,17 @@ class _Screen5ChatState extends State<Screen5Chat>
               time,
               style: const TextStyle(fontSize: 10, color: Colors.black45),
             ),
+          if (m['edited_at'] != null) ...[
+            const SizedBox(width: 5),
+            const Text(
+              'معدّلة',
+              style: TextStyle(
+                fontSize: 10,
+                color: kRoyal,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
           if (time.isNotEmpty && icon is! SizedBox) const SizedBox(width: 4),
           icon,
           if ((m['message_type'] ?? 'text') == 'text')
@@ -10555,14 +10672,14 @@ class ServicesTab extends StatelessWidget {
   static const List<String> _names = [
     'حاسبة', 'حاسبة العمر', 'اتجاه القبلة', 'مواقيت الصلاة',
     'التقويم الهجري', 'سعر الصرف', 'الطقس', 'المترجم',
-    'برجك اليوم', 'ملاحظاتي', 'قرعة', 'حاسبة الحب',
+    'برجك اليوم', 'ملاحظاتي', 'قرعة', 'حاسبة الحب', 'خرائط العراق',
   ];
 
   static const List<IconData> _icons = [
     Icons.calculate, Icons.cake_outlined, Icons.explore, Icons.mosque,
     Icons.calendar_month, Icons.currency_exchange, Icons.wb_sunny_outlined,
     Icons.translate, Icons.auto_awesome, Icons.sticky_note_2_outlined,
-    Icons.casino_outlined, Icons.favorite_outline,
+    Icons.casino_outlined, Icons.favorite_outline, Icons.map_outlined,
   ];
 
   static const List<List<Color>> _colors = [
@@ -10578,10 +10695,15 @@ class ServicesTab extends StatelessWidget {
     [Color(0xFFFFE57F), Color(0xFFC9A91E)],
     [Color(0xFFFF8A80), Color(0xFFD0433A)],
     [Color(0xFFFF9EBB), Color(0xFFD4487B)],
+    [Color(0xFF6FCF97), Color(0xFF219653)],
   ];
 
   void _open(BuildContext c, int i) {
     Sfx.play(SfxKind.select);
+    if (i == _names.indexOf('خرائط العراق')) {
+      _launchIraqMaps(c);
+      return;
+    }
     final screens = <Widget>[
       const CalcToolScreen(),
       const AgeToolScreen(),
@@ -10598,6 +10720,30 @@ class ServicesTab extends StatelessWidget {
     ];
     Navigator.push(c, MaterialPageRoute(builder: (_) => screens[i]))
         .then((_) => GameAds.maybeShow());
+  }
+
+  // خرائط العراق: تفتح تطبيق الخرائط على الهاتف (بدون تحميل خرائط داخل التطبيق)
+  Future<void> _launchIraqMaps(BuildContext c) async {
+    try {
+      final ok = await launchUrl(
+        Uri.parse('geo:33.3152,44.3661?z=6'),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!ok) throw Exception('geo_unsupported');
+    } catch (_) {
+      try {
+        await launchUrl(
+          Uri.parse('https://www.google.com/maps/place/Iraq'),
+          mode: LaunchMode.externalApplication,
+        );
+      } catch (_) {
+        if (c.mounted) {
+          ScaffoldMessenger.of(c).showSnackBar(
+            const SnackBar(content: Text('لا يوجد تطبيق خرائط على الهاتف')),
+          );
+        }
+      }
+    }
   }
 
   @override
