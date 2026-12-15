@@ -23,6 +23,9 @@ import 'package:record/record.dart' as rec;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:adhan/adhan.dart';
+import 'package:flutter_compass/flutter_compass.dart';
+import 'package:hijri/hijri_calendar.dart';
 import 'package:vibration/vibration.dart';
 import 'package:video_player/video_player.dart';
 
@@ -3584,7 +3587,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   @override
   void initState() {
     super.initState();
-    _tab = TabController(length: 3, vsync: this);
+    _tab = TabController(length: 4, vsync: this);
     _tab.addListener(() {
       if (mounted) setState(() {});
     });
@@ -4212,9 +4215,63 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   Widget _friendsList() {
     return Column(
       children: [
+        _dateStrip(),
         _assistantCard(),
         Expanded(child: _friendsListBody()),
       ],
+    );
+  }
+
+  Widget _dateStrip() {
+    final now = DateTime.now();
+    const days = [
+      'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت', 'الاحد'
+    ];
+    const months = [
+      'كانون الثاني', 'شباط', 'آذار', 'نيسان', 'ايار', 'حزيران',
+      'تموز', 'آب', 'ايلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول'
+    ];
+    const hMonths = [
+      'محرم', 'صفر', 'ربيع الاول', 'ربيع الاخر', 'جمادى الأولى', 'جمادى الاخرة',
+      'رجب', 'شعبان', 'رمضان', 'شوال', 'ذو القعدة', 'ذو الحجة'
+    ];
+    final greg = '${days[now.weekday - 1]} ${now.day} ${months[now.month - 1]} ${now.year}م';
+    String hijri = '';
+    try {
+      final h = HijriCalendar.fromDate(now);
+      hijri = '  •  ${h.hDay} ${hMonths[h.hMonth - 1]} ${h.hYear}هـ';
+    } catch (_) {}
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        gradient: kGoldGradient,
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [
+          BoxShadow(
+              color: Color(0x33000000), blurRadius: 6, offset: Offset(0, 2)),
+        ],
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.event, color: kNight, size: 16),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              '$greg$hijri',
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: kNight,
+                fontWeight: FontWeight.w800,
+                fontSize: 12.5,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -4862,7 +4919,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   @override
   Widget build(BuildContext context) {
     final onFriends = _tab.index == 0;
-    final onGames = _tab.index == 2;
+    final onGames = _tab.index == 2 || _tab.index == 3;
     return Scaffold(
       backgroundColor: const Color(0xFFF6F7FB),
       appBar: onGames
@@ -4932,7 +4989,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
               ? const Center(child: CircularProgressIndicator(color: kRoyal))
               : TabBarView(
                   controller: _tab,
-                  children: [_friendsList(), _groupsList(), const GamesTab()],
+                  children: [_friendsList(), _groupsList(), const GamesTab(), const ServicesTab()],
                 ),
         ],
       ),
@@ -4944,7 +5001,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         indicatorColor: kGold.withOpacity(0.28),
         selectedIndex: _tab.index,
         onDestinationSelected: (i) {
-          if (i == 3) {
+          if (i == 4) {
             Navigator.push(
               context,
               MaterialPageRoute(
@@ -4971,9 +5028,14 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             label: 'ألعاب',
           ),
           NavigationDestination(
+            icon: Icon(Icons.widgets_outlined),
+            selectedIcon: Icon(Icons.widgets, color: kNight),
+            label: 'خدمات',
+          ),
+          NavigationDestination(
             icon: Icon(Icons.person_outline),
             selectedIcon: Icon(Icons.person, color: kNight),
-            label: 'حسابي',
+            label: 'ملفي',
           ),
         ],
       ),
@@ -10445,6 +10507,1980 @@ class Ads {
     try {
       await ConsentForm.showPrivacyOptionsForm((FormError? e) {});
     } catch (_) {}
+  }
+}
+
+// ---------------------- الخدمات ----------------------
+
+class ServicesTab extends StatelessWidget {
+  const ServicesTab({super.key});
+
+  static const List<String> _names = [
+    'حاسبة', 'حاسبة العمر', 'اتجاه القبلة', 'مواقيت الصلاة',
+    'التقويم الهجري', 'سعر الصرف', 'الطقس', 'المترجم',
+    'برجك اليوم', 'ملاحظاتي', 'قرعة', 'حاسبة الحب',
+  ];
+
+  static const List<IconData> _icons = [
+    Icons.calculate, Icons.cake_outlined, Icons.explore, Icons.mosque,
+    Icons.calendar_month, Icons.currency_exchange, Icons.wb_sunny_outlined,
+    Icons.translate, Icons.auto_awesome, Icons.sticky_note_2_outlined,
+    Icons.casino_outlined, Icons.favorite_outline,
+  ];
+
+  void _open(BuildContext c, int i) {
+    Sfx.play(SfxKind.select);
+    final screens = <Widget>[
+      const CalcToolScreen(),
+      const AgeToolScreen(),
+      const QiblaToolScreen(),
+      const PrayerToolScreen(),
+      const HijriToolScreen(),
+      const ExchangeToolScreen(),
+      const WeatherToolScreen(),
+      const TranslatorToolScreen(),
+      const HoroscopeToolScreen(),
+      const NotesToolScreen(),
+      const DrawToolScreen(),
+      const LoveToolScreen(),
+    ];
+    Navigator.push(c, MaterialPageRoute(builder: (_) => screens[i]))
+        .then((_) => GameAds.maybeShow());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFF9F8F3), Color(0xFFEEF1F8)],
+        ),
+      ),
+      child: GridView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 3,
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 12,
+          childAspectRatio: 0.92,
+        ),
+        itemCount: _names.length,
+        itemBuilder: (c, i) {
+          return GestureDetector(
+            onTap: () => _open(c, i),
+            child: Container(
+              decoration: BoxDecoration(
+                gradient: kGoldGradient,
+                borderRadius: BorderRadius.circular(18),
+                boxShadow: const [
+                  BoxShadow(
+                      color: Color(0x22000000),
+                      blurRadius: 6,
+                      offset: Offset(0, 3)),
+                ],
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(_icons[i], color: kNight, size: 34),
+                  const SizedBox(height: 8),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Text(
+                      _names[i],
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: kNight,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ---------- حاسبة ----------
+
+class _CalcParser {
+  final String s;
+  int i = 0;
+  _CalcParser(this.s);
+  double? parse() => _expr();
+  double? _expr() {
+    double? v = _term();
+    while (i < s.length && (s[i] == '+' || s[i] == '-')) {
+      final op = s[i++];
+      final r = _term();
+      if (r == null || v == null) return null;
+      v = op == '+' ? v! + r : v! - r;
+    }
+    return v;
+  }
+
+  double? _term() {
+    double? v = _num();
+    while (i < s.length && (s[i] == '*' || s[i] == '/')) {
+      final op = s[i++];
+      final r = _num();
+      if (r == null || v == null) return null;
+      if (op == '/' && r == 0) return null;
+      v = op == '*' ? v! * r : v! / r;
+    }
+    return v;
+  }
+
+  double? _num() {
+    if (i < s.length && (s[i] == '-' || s[i] == '+')) {
+      final neg = s[i] == '-';
+      i++;
+      final v = _num();
+      if (v == null) return null;
+      return neg ? -v : v;
+    }
+    final start = i;
+    while (i < s.length &&
+        (s.codeUnitAt(i) >= 48 && s.codeUnitAt(i) <= 57 || s[i] == '.')) {
+      i++;
+    }
+    if (start == i) return null;
+    return double.tryParse(s.substring(start, i));
+  }
+}
+
+class CalcToolScreen extends StatefulWidget {
+  const CalcToolScreen({super.key});
+  @override
+  State<CalcToolScreen> createState() => _CalcToolScreenState();
+}
+
+class _CalcToolScreenState extends State<CalcToolScreen> {
+  String _expr = '';
+  String _result = '';
+
+  void _press(String t) {
+    setState(() {
+      if (t == 'C') {
+        _expr = '';
+        _result = '';
+        return;
+      }
+      if (t == '⌫') {
+        if (_expr.isNotEmpty) _expr = _expr.substring(0, _expr.length - 1);
+        return;
+      }
+      if (t == '=') {
+        _result = _eval(_expr);
+        return;
+      }
+      _expr += t;
+      _result = '';
+    });
+  }
+
+  String _eval(String e) {
+    if (e.trim().isEmpty) return '';
+    final p = _CalcParser(e.replaceAll('×', '*').replaceAll('÷', '/'));
+    final v = p.parse();
+    if (v == null || p.i < p.s.length || v.isNaN || v.isInfinite) return 'خطأ';
+    final r = v.roundToDouble();
+    if ((v - r).abs() < 1e-10) return r.toInt().toString();
+    return v
+        .toStringAsFixed(6)
+        .replaceAll(RegExp(r'0+$'), '')
+        .replaceAll(RegExp(r'\.$'), '');
+  }
+
+  Widget _key(String t, {bool gold = false}) {
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.all(5),
+        child: Material(
+          color: gold ? const Color(0x33F3D98B) : const Color(0x22FFFFFF),
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => _press(t),
+            child: Container(
+              height: 58,
+              alignment: Alignment.center,
+              child: Text(
+                t,
+                style: TextStyle(
+                  color: gold ? const Color(0xFFF3D98B) : Colors.white,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GameScaffold(
+      title: 'حاسبة',
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: const Color(0x22FFFFFF),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    _expr.isEmpty ? '0' : _expr,
+                    style: const TextStyle(color: Colors.white70, fontSize: 22),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _result,
+                    style: const TextStyle(
+                      color: Color(0xFFF3D98B),
+                      fontSize: 34,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Spacer(),
+            Row(children: [
+              _key('C', gold: true),
+              _key('⌫', gold: true),
+              _key('÷', gold: true),
+              _key('×', gold: true),
+            ]),
+            Row(children: [
+              _key('7'), _key('8'), _key('9'), _key('-', gold: true)
+            ]),
+            Row(children: [
+              _key('4'), _key('5'), _key('6'), _key('+', gold: true)
+            ]),
+            Row(children: [
+              _key('1'), _key('2'), _key('3'), _key('=', gold: true)
+            ]),
+            Row(children: [_key('0'), _key('.')]),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---------- حاسبة العمر ----------
+
+class AgeToolScreen extends StatefulWidget {
+  const AgeToolScreen({super.key});
+  @override
+  State<AgeToolScreen> createState() => _AgeToolScreenState();
+}
+
+class _AgeToolScreenState extends State<AgeToolScreen> {
+  DateTime? _birth;
+
+  Future<void> _pick() async {
+    final d = await showDatePicker(
+      context: context,
+      initialDate: DateTime(2000, 1, 1),
+      firstDate: DateTime(1930),
+      lastDate: DateTime.now(),
+      builder: (c, child) => Theme(
+        data: Theme.of(c)
+            .copyWith(colorScheme: const ColorScheme.light(primary: kRoyal)),
+        child: child!,
+      ),
+    );
+    if (d != null) setState(() => _birth = d);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    int? years, months, days;
+    int totalDays = 0;
+    int nextDays = 0;
+    String bornDay = '';
+    if (_birth != null) {
+      final b = _birth!;
+      years = now.year - b.year;
+      months = now.month - b.month;
+      days = now.day - b.day;
+      if (days < 0) {
+        months--;
+        days += DateTime(now.year, now.month, 0).day;
+      }
+      if (months < 0) {
+        years--;
+        months += 12;
+      }
+      totalDays = now.difference(b).inDays;
+      final next = DateTime(now.year, b.month, b.day);
+      final nextDate =
+          next.isBefore(now) ? DateTime(now.year + 1, b.month, b.day) : next;
+      nextDays = nextDate.difference(now).inDays;
+      const daysAr = [
+        'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت', 'الاحد'
+      ];
+      bornDay = daysAr[b.weekday - 1];
+    }
+
+    Widget card(String label, String value) => Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: const Color(0x22FFFFFF),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            children: [
+              Text(value,
+                  style: const TextStyle(
+                      color: Color(0xFFF3D98B),
+                      fontSize: 30,
+                      fontWeight: FontWeight.w900)),
+              const SizedBox(height: 4),
+              Text(label,
+                  style: const TextStyle(color: Colors.white70, fontSize: 14)),
+            ],
+          ),
+        );
+
+    return GameScaffold(
+      title: 'حاسبة العمر',
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Material(
+            color: kGold,
+            borderRadius: BorderRadius.circular(16),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: _pick,
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.cake, color: kNight),
+                    const SizedBox(width: 10),
+                    Text(
+                      _birth == null
+                          ? 'اختر تاريخ ميلادك'
+                          : 'تاريخ الميلاد: ${_birth!.year}/${_birth!.month}/${_birth!.day}',
+                      style: const TextStyle(
+                          color: kNight,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 16),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (_birth != null) ...[
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(child: card('سنة', '$years')),
+                Expanded(child: card('شهر', '$months')),
+                Expanded(child: card('يوم', '$days')),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0x22FFFFFF),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                children: [
+                  _row('⏳ إجمالي أيام حياتك', '$totalDays يوم'),
+                  _row('🗓️ وُلدت يوم', bornDay),
+                  _row('🎂 عيد ميلادك القادم بعد', '$nextDays يوم'),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _row(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label,
+              style: const TextStyle(color: Colors.white70, fontSize: 15)),
+          Text(value,
+              style: const TextStyle(
+                  color: Color(0xFFF3D98B),
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15)),
+        ],
+      ),
+    );
+  }
+}
+
+
+// ---------- اتجاه القبلة ----------
+
+double _qiblaBearing(double lat, double lng) {
+  const kLat = 21.4224779, kLng = 39.8261836;
+  final phiK = kLat * pi / 180, lamK = kLng * pi / 180;
+  final phi = lat * pi / 180, lam = lng * pi / 180;
+  final dl = lamK - lam;
+  final y = sin(dl);
+  final x = cos(phi) * tan(phiK) - sin(phi) * cos(dl);
+  return (atan2(y, x) * 180 / pi + 360) % 360;
+}
+
+class QiblaToolScreen extends StatefulWidget {
+  const QiblaToolScreen({super.key});
+  @override
+  State<QiblaToolScreen> createState() => _QiblaToolScreenState();
+}
+
+class _QiblaToolScreenState extends State<QiblaToolScreen> {
+  StreamSubscription<CompassEvent>? _sub;
+  double _heading = 0;
+  double? _qibla;
+  String? _err;
+
+  @override
+  void initState() {
+    super.initState();
+    _sub = FlutterCompass.events?.listen((e) {
+      if (mounted && e.heading != null) setState(() => _heading = e.heading!);
+    });
+    _locate();
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _locate() async {
+    try {
+      final pos = await Geolocator.getCurrentPosition();
+      if (!mounted) return;
+      setState(() => _qibla = _qiblaBearing(pos.latitude, pos.longitude));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() =>
+          _err = 'تعذر تحديد موقعك — اسمح بالوصول للموقع ثم أعد المحاولة');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final diff = _qibla == null ? 999.0 : (_qibla! - _heading + 360) % 360;
+    final aligned = diff < 6 || diff > 354;
+    return GameScaffold(
+      title: 'اتجاه القبلة',
+      actions: [
+        IconButton(icon: const Icon(Icons.refresh), onPressed: _locate),
+      ],
+      child: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (_err != null)
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Text(_err!,
+                    textAlign: TextAlign.center,
+                    style:
+                        const TextStyle(color: Colors.white70, fontSize: 16)),
+              )
+            else ...[
+              Transform.rotate(
+                angle: -_heading * pi / 180,
+                child: CustomPaint(
+                  size: const Size(260, 260),
+                  painter: _QiblaPainter(_qibla ?? 0),
+                ),
+              ),
+              const SizedBox(height: 22),
+              if (_qibla != null) ...[
+                Text(
+                  aligned
+                      ? '🧭 أنت الآن باتجاه القبلة'
+                      : 'اتجاه القبلة: ${_qibla!.round()}° من الشمال',
+                  style: TextStyle(
+                    color: aligned
+                        ? Colors.greenAccent
+                        : const Color(0xFFF3D98B),
+                    fontSize: 18,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text('وجّه أعلى الهاتف نحو السهم الذهبي',
+                    style: TextStyle(color: Colors.white60, fontSize: 13)),
+              ] else
+                const CircularProgressIndicator(color: Color(0xFFF3D98B)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QiblaPainter extends CustomPainter {
+  final double qibla;
+  _QiblaPainter(this.qibla);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final r = size.width / 2 - 8;
+    canvas.drawCircle(
+        c,
+        r,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3);
+    final tick = Paint()
+      ..color = Colors.white54
+      ..strokeWidth = 2;
+    for (int a = 0; a < 360; a += 30) {
+      final rad = a * pi / 180 - pi / 2;
+      canvas.drawLine(
+          Offset(c.dx + cos(rad) * (r - 10), c.dy + sin(rad) * (r - 10)),
+          Offset(c.dx + cos(rad) * r, c.dy + sin(rad) * r),
+          tick);
+    }
+    final tp = TextPainter(
+      text: const TextSpan(
+          text: 'ش',
+          style: TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.bold)),
+      textDirection: TextDirection.rtl,
+    )..layout();
+    tp.paint(canvas, Offset(c.dx - tp.width / 2, c.dy - r - tp.height - 4));
+    if (qibla > 0) {
+      final qrad = qibla * pi / 180 - pi / 2;
+      final tip = Offset(
+          c.dx + cos(qrad) * (r - 30), c.dy + sin(qrad) * (r - 30));
+      canvas.drawLine(
+          c,
+          tip,
+          Paint()
+            ..color = const Color(0xFFF3D98B)
+            ..strokeWidth = 5
+            ..strokeCap = StrokeCap.round);
+      canvas.drawCircle(tip, 8, Paint()..color = const Color(0xFFF3D98B));
+      canvas.drawCircle(tip, 4, Paint()..color = kNight);
+    }
+    canvas.drawCircle(c, 6, Paint()..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(covariant _QiblaPainter old) => old.qibla != qibla;
+}
+
+// ---------- مواقيت الصلاة ----------
+
+class PrayerToolScreen extends StatefulWidget {
+  const PrayerToolScreen({super.key});
+  @override
+  State<PrayerToolScreen> createState() => _PrayerToolScreenState();
+}
+
+class _PrayerToolScreenState extends State<PrayerToolScreen> {
+  bool _loading = true;
+  String? _err;
+  List<List<dynamic>> _times = [];
+  String _hijri = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  String _fmt(DateTime t) {
+    final h12 = t.hour % 12 == 0 ? 12 : t.hour % 12;
+    final ap = t.hour < 12 ? 'ص' : 'م';
+    return '$h12:${t.minute.toString().padLeft(2, '0')} $ap';
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _err = null;
+    });
+    try {
+      final pos = await Geolocator.getCurrentPosition();
+      final coords = Coordinates(pos.latitude, pos.longitude);
+      final params = CalculationMethod.muslim_world_league.getParameters();
+      final now = DateTime.now();
+      final pt = PrayerTimes(coords, DateComponents.from(now), params);
+      final list = <List<dynamic>>[
+        ['الفجر', pt.fajr, Icons.dark_mode_outlined],
+        ['الشروق', pt.sunrise, Icons.wb_twilight],
+        ['الظهر', pt.dhuhr, Icons.wb_sunny],
+        ['العصر', pt.asr, Icons.filter_drama],
+        ['المغرب', pt.maghrib, Icons.brightness_4_outlined],
+        ['العشاء', pt.isha, Icons.nights_stay_outlined],
+      ];
+      const hMonths = [
+        'محرم', 'صفر', 'ربيع الاول', 'ربيع الاخر', 'جمادى الأولى', 'جمادى الاخرة',
+        'رجب', 'شعبان', 'رمضان', 'شوال', 'ذو القعدة', 'ذو الحجة'
+      ];
+      final h = HijriCalendar.fromDate(now);
+      if (!mounted) return;
+      setState(() {
+        _hijri = '${h.hDay} ${hMonths[h.hMonth - 1]} ${h.hYear}هـ';
+        _times = list;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _err = 'تعذر حساب المواقيت — تأكد من السماح بالوصول للموقع';
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    int nextIdx = -1;
+    for (int i = 0; i < _times.length; i++) {
+      if ((_times[i][1] as DateTime).isAfter(now)) {
+        nextIdx = i;
+        break;
+      }
+    }
+    return GameScaffold(
+      title: 'مواقيت الصلاة',
+      actions: [
+        IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+      ],
+      child: _loading
+          ? const Center(
+              child:
+                  CircularProgressIndicator(color: Color(0xFFF3D98B)))
+          : _err != null
+              ? Center(
+                  child: Text(_err!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          color: Colors.white70, fontSize: 16)))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        gradient: kGoldGradient,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        _hijri,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: kNight,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 15),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    ..._times.asMap().entries.map((e) {
+                      final i = e.key;
+                      final isNext = i == nextIdx;
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: isNext
+                              ? const Color(0x40F3D98B)
+                              : const Color(0x22FFFFFF),
+                          borderRadius: BorderRadius.circular(14),
+                          border: isNext
+                              ? Border.all(
+                                  color: const Color(0xFFF3D98B),
+                                  width: 1.5)
+                              : null,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(e.value[2] as IconData,
+                                color: isNext
+                                    ? const Color(0xFFF3D98B)
+                                    : Colors.white70,
+                                size: 22),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                '${e.value[0]}${isNext ? '  (الصلاة القادمة)' : ''}',
+                                style: TextStyle(
+                                  color: isNext
+                                      ? const Color(0xFFF3D98B)
+                                      : Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 16,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              _fmt(e.value[1] as DateTime),
+                              style: TextStyle(
+                                color: isNext
+                                    ? const Color(0xFFF3D98B)
+                                    : Colors.white70,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+    );
+  }
+}
+
+
+// ---------- التقويم الهجري ----------
+
+class HijriToolScreen extends StatefulWidget {
+  const HijriToolScreen({super.key});
+  @override
+  State<HijriToolScreen> createState() => _HijriToolScreenState();
+}
+
+class _HijriToolScreenState extends State<HijriToolScreen> {
+  DateTime? _picked;
+
+  static const hMonths = [
+    'محرم', 'صفر', 'ربيع الاول', 'ربيع الاخر', 'جمادى الأولى', 'جمادى الاخرة',
+    'رجب', 'شعبان', 'رمضان', 'شوال', 'ذو القعدة', 'ذو الحجة'
+  ];
+
+  String _hOf(DateTime d) {
+    final h = HijriCalendar.fromDate(d);
+    return '${h.hDay} ${hMonths[h.hMonth - 1]} ${h.hYear}هـ';
+  }
+
+  Future<void> _pick() async {
+    final d = await showDatePicker(
+      context: context,
+      initialDate: DateTime.now(),
+      firstDate: DateTime(1930),
+      lastDate: DateTime(2075),
+      builder: (c, child) => Theme(
+        data: Theme.of(c)
+            .copyWith(colorScheme: const ColorScheme.light(primary: kRoyal)),
+        child: child!,
+      ),
+    );
+    if (d != null) setState(() => _picked = d);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const gMonths = [
+      'كانون الثاني', 'شباط', 'آذار', 'نيسان', 'ايار', 'حزيران',
+      'تموز', 'آب', 'ايلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول'
+    ];
+    const daysAr = [
+      'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت', 'الاحد'
+    ];
+    final now = DateTime.now();
+    return GameScaffold(
+      title: 'التقويم الهجري',
+      actions: [
+        IconButton(icon: const Icon(Icons.event), onPressed: _pick),
+      ],
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              gradient: kGoldGradient,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Column(
+              children: [
+                Text(daysAr[now.weekday - 1],
+                    style: const TextStyle(
+                        color: kNight,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800)),
+                const SizedBox(height: 6),
+                Text(_hOf(now),
+                    style: const TextStyle(
+                        color: kNight,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w900)),
+                const SizedBox(height: 4),
+                Text('${now.day} ${gMonths[now.month - 1]} ${now.year}م',
+                    style: const TextStyle(color: kNight, fontSize: 15)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (_picked != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: const Color(0x22FFFFFF),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                children: [
+                  const Text('التاريخ الذي اخترته',
+                      style: TextStyle(color: Colors.white70, fontSize: 14)),
+                  const SizedBox(height: 6),
+                  Text(_hOf(_picked!),
+                      style: const TextStyle(
+                          color: Color(0xFFF3D98B),
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900)),
+                ],
+              ),
+            )
+          else
+            const Center(
+              child: Text('اضغط أيقونة التقويم بالأعلى لتحويل أي تاريخ',
+                  style: TextStyle(color: Colors.white60, fontSize: 14)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------- سعر الصرف ----------
+
+class ExchangeToolScreen extends StatefulWidget {
+  const ExchangeToolScreen({super.key});
+  @override
+  State<ExchangeToolScreen> createState() => _ExchangeToolScreenState();
+}
+
+class _ExchangeToolScreenState extends State<ExchangeToolScreen> {
+  bool _loading = true;
+  String? _err;
+  Map<String, double> _rates = {};
+  final _usdCtrl = TextEditingController();
+  final _iqdCtrl = TextEditingController();
+  bool _lockUsd = false, _lockIqd = false;
+
+  static const names = {
+    'IQD': 'الدينار العراقي',
+    'SAR': 'الريال السعودي',
+    'AED': 'الدرهم الاماراتي',
+    'EUR': 'اليورو',
+    'GBP': 'الجنيه الاسترليني',
+    'TRY': 'الليرة التركية',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _err = null;
+    });
+    try {
+      final r = await http
+          .get(Uri.parse('https://open.er-api.com/v6/latest/USD'))
+          .timeout(const Duration(seconds: 15));
+      final d = jsonDecode(r.body);
+      if (d['result'] != 'success') throw Exception();
+      final rates = (d['rates'] as Map)
+          .map((k, v) => MapEntry(k.toString(), (v as num).toDouble()));
+      if (!mounted) return;
+      setState(() {
+        _rates = rates;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _err = 'تعذر جلب الأسعار — تحقق من اتصالك بالانترنت';
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GameScaffold(
+      title: 'سعر الصرف',
+      actions: [
+        IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+      ],
+      child: _loading
+          ? const Center(
+              child:
+                  CircularProgressIndicator(color: Color(0xFFF3D98B)))
+          : _err != null
+              ? Center(
+                  child: Text(_err!,
+                      style: const TextStyle(
+                          color: Colors.white70, fontSize: 16)))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        gradient: kGoldGradient,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Column(
+                        children: [
+                          const Text('💵 1 دولار أمريكي =',
+                              style:
+                                  TextStyle(color: kNight, fontSize: 15)),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${(_rates['IQD'] ?? 0).toStringAsFixed(0)} دينار عراقي',
+                            style: const TextStyle(
+                                color: kNight,
+                                fontSize: 26,
+                                fontWeight: FontWeight.w900),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0x22FFFFFF),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Column(
+                        children: [
+                          TextField(
+                            controller: _usdCtrl,
+                            keyboardType: TextInputType.number,
+                            style: const TextStyle(color: Colors.white),
+                            decoration: const InputDecoration(
+                              labelText: 'دولار أمريكي',
+                              labelStyle:
+                                  TextStyle(color: Colors.white60),
+                              enabledBorder: OutlineInputBorder(
+                                  borderSide: BorderSide(
+                                      color: Colors.white24)),
+                              prefixIcon: Icon(Icons.attach_money,
+                                  color: Color(0xFFF3D98B)),
+                            ),
+                            onChanged: (v) {
+                              if (_lockIqd) return;
+                              _lockUsd = true;
+                              final usd = double.tryParse(v) ?? 0;
+                              _iqdCtrl.text = _rates['IQD'] == null
+                                  ? ''
+                                  : (usd * _rates['IQD']!)
+                                      .round()
+                                      .toString();
+                              _lockUsd = false;
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _iqdCtrl,
+                            keyboardType: TextInputType.number,
+                            style: const TextStyle(color: Colors.white),
+                            decoration: const InputDecoration(
+                              labelText: 'دينار عراقي',
+                              labelStyle:
+                                  TextStyle(color: Colors.white60),
+                              enabledBorder: OutlineInputBorder(
+                                  borderSide: BorderSide(
+                                      color: Colors.white24)),
+                              prefixIcon: Icon(Icons.currency_exchange,
+                                  color: Color(0xFFF3D98B)),
+                            ),
+                            onChanged: (v) {
+                              if (_lockUsd) return;
+                              _lockIqd = true;
+                              final iqd = double.tryParse(v) ?? 0;
+                              _usdCtrl.text = _rates['IQD'] == null ||
+                                      _rates['IQD']! == 0
+                                  ? ''
+                                  : (iqd / _rates['IQD']!)
+                                      .toStringAsFixed(2);
+                              _lockIqd = false;
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    ...names.entries.map((e) {
+                      final rate = _rates[e.key];
+                      if (rate == null) return const SizedBox.shrink();
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0x22FFFFFF),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(e.value,
+                                  style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 15)),
+                            ),
+                            Text(
+                                '1\$ = ${rate.toStringAsFixed(rate < 10 ? 4 : 0)}',
+                                style: const TextStyle(
+                                    color: Color(0xFFF3D98B),
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 15)),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+                ),
+    );
+  }
+}
+
+// ---------- الطقس ----------
+
+class WeatherToolScreen extends StatefulWidget {
+  const WeatherToolScreen({super.key});
+  @override
+  State<WeatherToolScreen> createState() => _WeatherToolScreenState();
+}
+
+class _WeatherToolScreenState extends State<WeatherToolScreen> {
+  bool _loading = true;
+  String? _err;
+  Map<String, dynamic>? _d;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  String _wc(int code) {
+    if (code == 0) return '☀️ صافي';
+    if (code <= 2) return '⛅ غائم جزئياً';
+    if (code == 3) return '☁️ غائم';
+    if (code == 45 || code == 48) return '🌫️ ضباب';
+    if (code >= 51 && code <= 57) return '🌦️ رذاذ';
+    if (code >= 61 && code <= 67) return '🌧️ ممطر';
+    if (code >= 71 && code <= 77) return '❄️ ثلوج';
+    if (code >= 80 && code <= 82) return '🌧️ زخات';
+    if (code == 85 || code == 86) return '🌨️ ثلوج خفيفة';
+    if (code >= 95) return '⛈️ عاصفة رعدية';
+    return '🌤️';
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _err = null;
+    });
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+          locationSettings:
+              const LocationSettings(accuracy: LocationAccuracy.low));
+      final url = 'https://api.open-meteo.com/v1/forecast'
+          '?latitude=${pos.latitude.toStringAsFixed(4)}'
+          '&longitude=${pos.longitude.toStringAsFixed(4)}'
+          '&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m'
+          '&daily=weather_code,temperature_2m_max,temperature_2m_min'
+          '&timezone=auto&forecast_days=5';
+      final r = await http
+          .get(Uri.parse(url), headers: {'Accept': 'application/json'})
+          .timeout(const Duration(seconds: 20));
+      final d = jsonDecode(r.body) as Map<String, dynamic>;
+      if (!d.containsKey('current')) throw Exception();
+      if (!mounted) return;
+      setState(() {
+        _d = d;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _err = 'تعذر جلب حالة الطقس — تأكد من تفعيل الموقع والاتصال';
+        _loading = false;
+      });
+    }
+  }
+
+  String _dayName(String iso) {
+    const days = [
+      'الاثنين', 'الثلاثاء', 'الاربعاء', 'الخميس', 'الجمعة', 'السبت', 'الاحد'
+    ];
+    final dt = DateTime.tryParse(iso);
+    if (dt == null) return '';
+    return days[dt.weekday - 1];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cur = _d?['current'] as Map<String, dynamic>?;
+    final daily = _d?['daily'] as Map<String, dynamic>?;
+    return GameScaffold(
+      title: 'الطقس',
+      actions: [
+        IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+      ],
+      child: _loading
+          ? const Center(
+              child: CircularProgressIndicator(color: Color(0xFFF3D98B)))
+          : _err != null
+              ? Center(
+                  child: Text(_err!,
+                      style: const TextStyle(
+                          color: Colors.white70, fontSize: 16)))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        gradient: kGoldGradient,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Column(
+                        children: [
+                          Text(_wc((cur!['weather_code'] as num).toInt()),
+                              style: const TextStyle(
+                                  color: kNight,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 6),
+                          Text(
+                              '${(cur['temperature_2m'] as num).toStringAsFixed(0)}°',
+                              style: const TextStyle(
+                                  color: kNight,
+                                  fontSize: 52,
+                                  fontWeight: FontWeight.w900)),
+                          const SizedBox(height: 6),
+                          Text(
+                              '💧 رطوبة ${(cur['relative_humidity_2m'] as num).toStringAsFixed(0)}%   🌬️ ريح ${(cur['wind_speed_10m'] as num).toStringAsFixed(0)} كم/س',
+                              style: const TextStyle(
+                                  color: kNight,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    ...List.generate(
+                      (daily?['time'] as List? ?? []).length,
+                      (i) {
+                        final codes = daily!['weather_code'] as List;
+                        final maxT = daily['temperature_2m_max'] as List;
+                        final minT = daily['temperature_2m_min'] as List;
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: const Color(0x22FFFFFF),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  i == 0 ? 'اليوم' : _dayName(
+                                      (daily['time'] as List)[i].toString()),
+                                  style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 15),
+                                ),
+                              ),
+                              Text(_wc((codes[i] as num).toInt()),
+                                  style: const TextStyle(
+                                      color: Colors.white70, fontSize: 13)),
+                              const SizedBox(width: 12),
+                              Text(
+                                  '${(maxT[i] as num).toStringAsFixed(0)}° / ${(minT[i] as num).toStringAsFixed(0)}°',
+                                  style: const TextStyle(
+                                      color: Color(0xFFF3D98B),
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 15)),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+    );
+  }
+}
+
+// ---------- المترجم ----------
+
+class TranslatorToolScreen extends StatefulWidget {
+  const TranslatorToolScreen({super.key});
+  @override
+  State<TranslatorToolScreen> createState() => _TranslatorToolScreenState();
+}
+
+class _TranslatorToolScreenState extends State<TranslatorToolScreen> {
+  static const List<String> _codes = [
+    'ar', 'en', 'tr', 'fa', 'fr', 'de', 'ru', 'es', 'zh-CN'
+  ];
+  static const Map<String, String> _names = {
+    'ar': 'العربية', 'en': 'الانكليزية', 'tr': 'التركية',
+    'fa': 'الفارسية', 'fr': 'الفرنسية', 'de': 'الالمانية',
+    'ru': 'الروسية', 'es': 'الاسبانية', 'zh-CN': 'الصينية',
+  };
+
+  String _from = 'ar';
+  String _to = 'en';
+  bool _busy = false;
+  String _out = '';
+  final _inCtrl = TextEditingController();
+
+  Future<void> _go() async {
+    final text = _inCtrl.text.trim();
+    if (text.isEmpty || _busy) return;
+    setState(() {
+      _busy = true;
+      _out = '';
+    });
+    try {
+      final url = 'https://translate.googleapis.com/translate_a/single'
+          '?client=gtx&sl=$_from&tl=$_to&dt=t&q=${Uri.encodeComponent(text)}';
+      final r = await http.get(Uri.parse(url), headers: {
+        'User-Agent': 'Mozilla/5.0',
+      }).timeout(const Duration(seconds: 20));
+      final d = jsonDecode(r.body);
+      final segs = (d[0] as List)
+          .map((p) => (p as List)[0].toString())
+          .join();
+      if (!mounted) return;
+      setState(() {
+        _out = segs;
+        _busy = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _out = '';
+        _busy = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تعذر الترجمة — تحقق من الاتصال')),
+      );
+    }
+  }
+
+  DropdownButtonFormField<String> _dd(String value, void Function(String) on) {
+    return DropdownButtonFormField<String>(
+      value: value,
+      dropdownColor: const Color(0xFF14307F),
+      iconEnabledColor: const Color(0xFFF3D98B),
+      decoration: InputDecoration(
+        filled: true,
+        fillColor: const Color(0x22FFFFFF),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      ),
+      style: const TextStyle(color: Colors.white, fontSize: 15),
+      items: _codes
+          .map((c) => DropdownMenuItem(
+                value: c,
+                child: Text(_names[c]!,
+                    style: const TextStyle(color: Colors.white)),
+              ))
+          .toList(),
+      onChanged: (v) {
+        if (v != null) on(v);
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GameScaffold(
+      title: 'المترجم',
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Row(
+            children: [
+              Expanded(child: _dd(_from, (v) => setState(() => _from = v))),
+              IconButton(
+                onPressed: () => setState(() {
+                  final t = _from;
+                  _from = _to;
+                  _to = t;
+                  final txt = _inCtrl.text;
+                  _inCtrl.text = _out;
+                  _out = txt;
+                }),
+                icon: const Icon(Icons.swap_horiz,
+                    color: Color(0xFFF3D98B), size: 28),
+              ),
+              Expanded(child: _dd(_to, (v) => setState(() => _to = v))),
+            ],
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _inCtrl,
+            maxLines: 4,
+            style: const TextStyle(color: Colors.white, fontSize: 16),
+            decoration: InputDecoration(
+              hintText: 'اكتب النص هنا...',
+              hintStyle: const TextStyle(color: Colors.white38),
+              filled: true,
+              fillColor: const Color(0x22FFFFFF),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Material(
+            color: kGold,
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: _go,
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                alignment: Alignment.center,
+                child: _busy
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: kNight))
+                    : const Text('ترجم',
+                        style: TextStyle(
+                            color: kNight,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 16)),
+              ),
+            ),
+          ),
+          if (_out.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0x22FFFFFF),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(_out,
+                      style: const TextStyle(
+                          color: Color(0xFFF3D98B),
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 10),
+                  GestureDetector(
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: _out));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('تم النسخ ✅')),
+                      );
+                    },
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.copy,
+                            size: 14, color: Colors.white54),
+                        SizedBox(width: 6),
+                        Text('نسخ',
+                            style: TextStyle(
+                                color: Colors.white54, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ---------- برجك اليوم ----------
+
+class HoroscopeToolScreen extends StatelessWidget {
+  const HoroscopeToolScreen({super.key});
+
+  static const List<List<String>> _signs = [
+    ['الحمل', '♈'], ['الثور', '♉'], ['الجوزاء', '♊'], ['السرطان', '♋'],
+    ['الاسد', '♌'], ['العذراء', '♍'], ['الميزان', '♎'], ['العقرب', '♏'],
+    ['القوس', '♐'], ['الجدي', '♑'], ['الدلو', '♒'], ['الحوت', '♓'],
+  ];
+
+  static const List<String> _pool = [
+    'يوم مناسب لاتخاذ قرار مهم كنت تؤجله.',
+    'تجاهل الآراء الجانبية اليوم وثق بحدسك.',
+    'فرصة صغيرة قد تمر من أمامك، انتبه لها.',
+    'اتصل بقديم عزيز، سيسعدك ذلك كثيراً.',
+    'أمسك نفسك قبل الرد على أي استفزاز اليوم.',
+    'خطة مرتبة اليوم أفضل من عشرة أفكار متسرعة.',
+    'اليوم مناسب لترتيب شؤونك المالية.',
+    'خبر سار قد يصلك قبل نهاية اليوم.',
+    'لا تقارن نفسك بأحد، كل واحد له مساره.',
+    'ابدأ اليوم بكوب ماء وابتسامة، سيرتاح قلبك.',
+    'الصراحة بأسلوب لطيف تحل لك مشكلة عالقة.',
+    'أعط وقتك الحقيقي لمن يستحقه اليوم فقط.',
+    'مشروع صغير تبدأه اليوم سيكبر لاحقاً.',
+    'ابتعد قليلاً عن الضجيج، الصفاء يأتي بالهدوء.',
+    'من يطلب رأيك اليوم فعلاً يقدّر وجهة نظرك.',
+    'لا ترهبك كثرة الأعمال، رتبها وابدأ بواحدة.',
+    'مغامرة صغيرة اليوم ستضيف لك طاقة كبيرة.',
+    'وجبة مع العائلة أرقى من أي متعة اليوم.',
+    'ما فات رجع وما يأتي أفضل، طمّ قلبك.',
+    'مغفلة صغيرة اليوم تريح صدرك أكثر من انتصار.',
+    'اكتب فكرتك المزعجة على ورقة وستخف.',
+    'خطوة رياضية صغيرة اليوم تصنع لك عادة.',
+    'اللحظة الحالية تستحق أن تعيشها بدون قلق الغد.',
+    'قسط من النوم المبكر يعيد لك تركيزك غداً.',
+  ];
+
+  void _show(BuildContext c, int idx) {
+    final now = DateTime.now();
+    final dayOfYear = now.difference(DateTime(now.year, 1, 1)).inDays;
+    final msg = _pool[(dayOfYear + idx * 5) % _pool.length];
+    showDialog(
+      context: c,
+      builder: (_) => AlertDialog(
+        backgroundColor: const Color(0xFF14307F),
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(_signs[idx][1],
+                style: const TextStyle(fontSize: 30, color: kGold)),
+            const SizedBox(width: 8),
+            Text('برج ${_signs[idx][0]}',
+                style: const TextStyle(
+                    color: kGold, fontWeight: FontWeight.w900)),
+          ],
+        ),
+        content: Text(
+          msg,
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.white, fontSize: 16, height: 1.6),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('تم',
+                style: TextStyle(
+                    color: Color(0xFFF3D98B),
+                    fontWeight: FontWeight.w800)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GameScaffold(
+      title: 'برجك اليوم',
+      child: GridView.builder(
+        padding: const EdgeInsets.all(16),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 3,
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 12,
+          childAspectRatio: 1.0,
+        ),
+        itemCount: _signs.length,
+        itemBuilder: (c, i) => GestureDetector(
+          onTap: () => _show(c, i),
+          child: Container(
+            decoration: BoxDecoration(
+              color: const Color(0x22FFFFFF),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0x33F3D98B)),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(_signs[i][1],
+                    style: const TextStyle(
+                        fontSize: 30, color: Color(0xFFF3D98B))),
+                const SizedBox(height: 6),
+                Text(_signs[i][0],
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------- ملاحظاتي ----------
+
+class NotesToolScreen extends StatefulWidget {
+  const NotesToolScreen({super.key});
+  @override
+  State<NotesToolScreen> createState() => _NotesToolScreenState();
+}
+
+class _NotesToolScreenState extends State<NotesToolScreen> {
+  List<Map<String, dynamic>> _notes = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final sp = await SharedPreferences.getInstance();
+    final raw = sp.getString('iq_notes_list');
+    if (!mounted) return;
+    try {
+      final list = raw == null
+          ? <dynamic>[]
+          : (jsonDecode(raw) as List).toList();
+      setState(() => _notes = list
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList());
+    } catch (_) {
+      setState(() => _notes = []);
+    }
+  }
+
+  Future<void> _save() async {
+    final sp = await SharedPreferences.getInstance();
+    await sp.setString('iq_notes_list', jsonEncode(_notes));
+  }
+
+  Future<void> _editNote([int? index]) async {
+    final ctrl = TextEditingController(
+        text: index == null ? '' : _notes[index]['t'].toString());
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        backgroundColor: const Color(0xFF14307F),
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(index == null ? 'ملاحظة جديدة' : 'تعديل الملاحظة',
+            style: const TextStyle(
+                color: kGold, fontWeight: FontWeight.w900)),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 5,
+          autofocus: true,
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+            hintText: 'اكتب ملاحظتك...',
+            hintStyle: TextStyle(color: Colors.white38),
+          ),
+        ),
+        actions: [
+          if (index != null)
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('حذف',
+                  style: TextStyle(color: Colors.redAccent)),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('حفظ',
+                style: TextStyle(
+                    color: Color(0xFFF3D98B),
+                    fontWeight: FontWeight.w800)),
+          ),
+        ],
+      ),
+    );
+    if (res == null) return;
+    setState(() {
+      if (res == false && index != null) {
+        _notes.removeAt(index);
+      } else if (res == true) {
+        final text = ctrl.text.trim();
+        if (text.isEmpty) return;
+        if (index == null) {
+          _notes.insert(0, {'t': text, 'd': DateTime.now().toIso8601String()});
+        } else {
+          _notes[index] = {'t': text, 'd': _notes[index]['d']};
+        }
+      }
+    });
+    await _save();
+  }
+
+  String _fmtDate(String iso) {
+    final dt = DateTime.tryParse(iso);
+    if (dt == null) return '';
+    return '${dt.year}/${dt.month}/${dt.day} - ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GameScaffold(
+      title: 'ملاحظاتي',
+      actions: [
+        IconButton(icon: const Icon(Icons.add), onPressed: () => _editNote()),
+      ],
+      child: _notes.isEmpty
+          ? const Center(
+              child: Text('لا توجد ملاحظات بعد',
+                  style: TextStyle(color: Colors.white54, fontSize: 16)))
+          : ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: _notes.length,
+              itemBuilder: (c, i) => GestureDetector(
+                onTap: () => _editNote(i),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0x22FFFFFF),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0x33F3D98B)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(_notes[i]['t'].toString(),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 15, height: 1.5)),
+                      const SizedBox(height: 6),
+                      Text(_fmtDate(_notes[i]['d'].toString()),
+                          style: const TextStyle(
+                              color: Colors.white38, fontSize: 11)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+// ---------- قرعة ----------
+
+class DrawToolScreen extends StatefulWidget {
+  const DrawToolScreen({super.key});
+  @override
+  State<DrawToolScreen> createState() => _DrawToolScreenState();
+}
+
+class _DrawToolScreenState extends State<DrawToolScreen> {
+  final _namesCtrl = TextEditingController();
+  bool _running = false;
+  String _display = '';
+  String? _winner;
+
+  Future<void> _draw() async {
+    final names = _namesCtrl.text
+        .split('\n')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (names.length < 2 || _running) {
+      if (names.length < 2) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('اكتب اسمين على الأقل، كل اسم بسطر')));
+      }
+      return;
+    }
+    setState(() {
+      _running = true;
+      _winner = null;
+    });
+    final r = Random();
+    for (int i = 0; i < 12; i++) {
+      await Future.delayed(const Duration(milliseconds: 90));
+      if (!mounted) return;
+      setState(() => _display = names[r.nextInt(names.length)]);
+    }
+    final w = names[r.nextInt(names.length)];
+    setState(() {
+      _display = w;
+      _winner = w;
+      _running = false;
+    });
+    Sfx.play(SfxKind.select);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GameScaffold(
+      title: 'قرعة',
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          TextField(
+            controller: _namesCtrl,
+            maxLines: 6,
+            style: const TextStyle(color: Colors.white),
+            decoration: InputDecoration(
+              hintText: 'اكتب اسم المشاركين، كل اسم بسطر',
+              hintStyle: const TextStyle(color: Colors.white38),
+              filled: true,
+              fillColor: const Color(0x22FFFFFF),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Material(
+            color: kGold,
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: _draw,
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                alignment: Alignment.center,
+                child: Text(_running ? '...جرى القرعة' : 'اسحب الفائز 🎉',
+                    style: const TextStyle(
+                        color: kNight,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 16)),
+              ),
+            ),
+          ),
+          if (_display.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(22),
+              decoration: BoxDecoration(
+                gradient: _winner != null ? kGoldGradient : null,
+                color: _winner != null
+                    ? null
+                    : const Color(0x22FFFFFF),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Column(
+                children: [
+                  Text(_winner != null ? 'النتيجة 🎉' : _display,
+                      style: TextStyle(
+                          color: _winner != null ? kNight : Colors.white70,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700)),
+                  if (_winner != null) ...[
+                    const SizedBox(height: 8),
+                    Text(_winner!,
+                        style: const TextStyle(
+                            color: kNight,
+                            fontSize: 30,
+                            fontWeight: FontWeight.w900)),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ---------- حاسبة الحب ----------
+
+class LoveToolScreen extends StatefulWidget {
+  const LoveToolScreen({super.key});
+  @override
+  State<LoveToolScreen> createState() => _LoveToolScreenState();
+}
+
+class _LoveToolScreenState extends State<LoveToolScreen> {
+  final _aCtrl = TextEditingController();
+  final _bCtrl = TextEditingController();
+  int? _pct;
+  String _msg = '';
+
+  void _calc() {
+    final a = _aCtrl.text.trim().toLowerCase();
+    final b = _bCtrl.text.trim().toLowerCase();
+    if (a.isEmpty || b.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('اكتب الاسمين اولاً')));
+      return;
+    }
+    final pair = (a.compareTo(b) <= 0 ? a + b : b + a);
+    int h = 7;
+    for (final cu in pair.codeUnits) {
+      h = (h * 31 + cu) % 100003;
+    }
+    setState(() {
+      _pct = h % 101;
+      if (_pct! >= 80) {
+        _msg = 'تطابق رائع! ❤️‍🔥';
+      } else if (_pct! >= 60) {
+        _msg = 'توافق جيد جداً 💕';
+      } else if (_pct! >= 40) {
+        _msg = 'احتمالات معقولة 💫';
+      } else {
+        _msg = 'تحتاجون عمل فريق 😉';
+      }
+    });
+    Sfx.play(SfxKind.select);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget field(TextEditingController c, String hint) => TextField(
+          controller: c,
+          style: const TextStyle(color: Colors.white),
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: const TextStyle(color: Colors.white38),
+            filled: true,
+            fillColor: const Color(0x22FFFFFF),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        );
+    return GameScaffold(
+      title: 'حاسبة الحب',
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const Center(
+              child: Text('💗',
+                  style: TextStyle(fontSize: 56))),
+          const SizedBox(height: 16),
+          field(_aCtrl, 'اسم الشخص الأول'),
+          const SizedBox(height: 10),
+          const Center(
+              child: Icon(Icons.favorite,
+                  color: Color(0xFFF3D98B), size: 26)),
+          const SizedBox(height: 10),
+          field(_bCtrl, 'اسم الشخص الثاني'),
+          const SizedBox(height: 16),
+          Material(
+            color: kGold,
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: _calc,
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                alignment: Alignment.center,
+                child: const Text('احسب التوافق',
+                    style: TextStyle(
+                        color: kNight,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 16)),
+              ),
+            ),
+          ),
+          if (_pct != null) ...[
+            const SizedBox(height: 22),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(22),
+              decoration: BoxDecoration(
+                gradient: kGoldGradient,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Column(
+                children: [
+                  Text('$_pct%',
+                      style: const TextStyle(
+                          color: kNight,
+                          fontSize: 44,
+                          fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 6),
+                  Text(_msg,
+                      style: const TextStyle(
+                          color: kNight,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Center(
+              child: Text('للترفيه فقط 😄',
+                  style: TextStyle(color: Colors.white38, fontSize: 12)),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }
 
