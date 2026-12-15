@@ -5026,6 +5026,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
       if (raw != null && raw.isNotEmpty) {
         final d = jsonDecode(raw) as List;
         msgs = d.map((e) => Map<String, String>.from(e as Map)).toList();
+        // يختفي سجل المحادثة تلقائياً بعد 24 ساعة
+        final cutoff = DateTime.now().subtract(const Duration(hours: 24));
+        msgs = msgs.where((m) {
+          final t = DateTime.tryParse(m['ts'] ?? '');
+          return t != null && t.isAfter(cutoff);
+        }).toList();
       }
       var coins = p.getInt(_coinsKey) ?? kDailyCoins;
       if (p.getString(_dayKey) != _today) coins = kDailyCoins;
@@ -5034,6 +5040,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
         _msgs = msgs;
         _coins = coins;
       });
+      if (raw != null && raw.isNotEmpty) await _saveLocal();
       _jumpEnd();
     } catch (_) {}
   }
@@ -5071,7 +5078,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
     }
     _ctrl.clear();
     setState(() {
-      _msgs.add({'role': 'user', 'text': q});
+      _msgs.add({
+        'role': 'user',
+        'text': q,
+        'ts': DateTime.now().toIso8601String(),
+      });
       _busy = true;
     });
     _jumpEnd();
@@ -5080,7 +5091,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
       final left = int.tryParse('${r['coins_left']}') ?? (_coins - 1);
       if (!mounted) return;
       setState(() {
-        _msgs.add({'role': 'ai', 'text': '${r['reply'] ?? '...'}'});
+        _msgs.add({
+          'role': 'ai',
+          'text': '${r['reply'] ?? '...'}',
+          'ts': DateTime.now().toIso8601String(),
+        });
         _coins = left < 0 ? 0 : left;
         _busy = false;
       });
@@ -5092,6 +5107,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
         _busy = false;
         _msgs.add({
           'role': 'ai',
+          'ts': DateTime.now().toIso8601String(),
           'text': e.message == 'no_coins'
               ? '😮 انتهت عملات اليوم العشر! عد غداً وسأنتظر أسئلتك 🧞'
               : 'عذراً، صار خلل بسيط عندي. جرب مرة ثانية 🙏',
@@ -5105,6 +5121,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
         _busy = false;
         _msgs.add({
           'role': 'ai',
+          'ts': DateTime.now().toIso8601String(),
           'text': 'تعذر الاتصال بالمساعد، تأكد من الشبكة وجرب مرة ثانية 🙏',
         });
       });
