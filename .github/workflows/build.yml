@@ -50,13 +50,15 @@ jobs:
         run: |
           sed -i 's/android:label="[^"]*"/android:label="شلونكم چات - IQ"/' android/app/src/main/AndroidManifest.xml
 
-      - name: Add permissions (internet, vibrate, notifications, microphone)
+      - name: Add permissions (internet, vibrate, notifications, microphone, location)
         run: |
           M=android/app/src/main/AndroidManifest.xml
           grep -q "android.permission.INTERNET" $M || sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' $M
           grep -q "android.permission.VIBRATE" $M || sed -i 's|<application|<uses-permission android:name="android.permission.VIBRATE"/>\n    <application|' $M
           grep -q "android.permission.POST_NOTIFICATIONS" $M || sed -i 's|<application|<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application|' $M
           grep -q "android.permission.RECORD_AUDIO" $M || sed -i 's|<application|<uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <application|' $M
+          grep -q "android.permission.ACCESS_FINE_LOCATION" $M || sed -i 's|<application|<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n    <application|' $M
+          grep -q "android.permission.ACCESS_COARSE_LOCATION" $M || sed -i 's|<application|<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>\n    <application|' $M
           grep -n "uses-permission" $M
 
       - name: Add AdMob application id
