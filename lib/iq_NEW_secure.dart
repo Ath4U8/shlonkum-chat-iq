@@ -10392,7 +10392,7 @@ class Ads {
       ConsentRequestParameters(),
       () async {
         try {
-          await ConsentInformation.instance.loadAndShowConsentFormIfRequired();
+          await ConsentForm.loadAndShowConsentFormIfRequired((FormError? e) {});
         } catch (_) {}
         if (!c.isCompleted) c.complete();
       },
@@ -10406,7 +10406,7 @@ class Ads {
   // خيارات خصوصية الإعلانات (متطلب من قوقل عند وجوبه)
   static Future<void> showPrivacyOptions() async {
     try {
-      await ConsentInformation.instance.showPrivacyOptionsForm();
+      await ConsentForm.showPrivacyOptionsForm((FormError? e) {});
     } catch (_) {}
   }
 }
