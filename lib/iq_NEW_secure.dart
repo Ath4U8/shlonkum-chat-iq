@@ -913,6 +913,44 @@ class ApiClient {
 
   // يجدد جلسة الدخول. false فقط اذا قال الخادم صراحة ان الجلسة غير صالحة.
   // عند تعذر الاتصال نعتبرها صالحة حتى لا نخرج المستخدم بسبب الشبكة.
+  // سؤال "مساعد شلونكم الشخصي": POST /ai على الـ Worker (أداة — ليست جهة اتصال).
+  // يرجع {reply, coins_left} او يرمي FormatException برسالة الخادم (مثل no_coins).
+  static Future<Map<String, dynamic>> askAssistant(String question) async {
+    final errors = <String>[];
+    for (final i in _order) {
+      final base = kApiBaseUrls[i];
+      try {
+        final res = await _http
+            .post(
+              Uri.parse('$base/ai'),
+              headers: _headers,
+              body: jsonEncode({'question': question}),
+            )
+            .timeout(const Duration(seconds: 40));
+        final body = utf8.decode(res.bodyBytes);
+        Object? d;
+        try {
+          d = jsonDecode(body);
+        } catch (_) {
+          d = null;
+        }
+        if (res.statusCode >= 200 && res.statusCode < 300 && d is Map) {
+          _preferred = i;
+          return Map<String, dynamic>.from(d);
+        }
+        if (d is Map && d['error'] != null) {
+          throw FormatException('${d['error']}');
+        }
+        errors.add('[$base] HTTP ${res.statusCode}');
+      } on FormatException {
+        rethrow;
+      } catch (e) {
+        errors.add('[$base] $e');
+      }
+    }
+    throw Exception(errors.join('\n'));
+  }
+
   static Future<bool> renewSession() async {
     try {
       final r = await rpc('iq_renew', {});
@@ -4172,6 +4210,15 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       );
 
   Widget _friendsList() {
+    return Column(
+      children: [
+        _assistantCard(),
+        Expanded(child: _friendsListBody()),
+      ],
+    );
+  }
+
+  Widget _friendsListBody() {
     if (_contacts.isEmpty) {
       return _emptyNote('لا توجد جهات اتصال بعد - اضغط + وأضف جهة اتصال برقمها الشخصي');
     }
@@ -4237,6 +4284,74 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         ),
         );
       },
+    );
+  }
+
+  // بطاقة المساعد الذكي — أداة وليست جهة اتصال (بدون رقم شخصي)
+  Widget _assistantCard() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () async {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AssistantScreen()),
+          );
+          if (mounted) setState(() {});
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFFFFE29A), Color(0xFFE6B143)],
+            ),
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: const [
+              BoxShadow(
+                  color: Color(0x33E6B143),
+                  blurRadius: 8,
+                  offset: Offset(0, 3)),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                alignment: Alignment.center,
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                ),
+                child: const Text('🧞', style: TextStyle(fontSize: 26)),
+              ),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'مساعد شلونكم الشخصي',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 16,
+                        color: kNight,
+                      ),
+                    ),
+                    SizedBox(height: 2),
+                    Text(
+                      'اسألني أي شي يحيرك — 10 عملات يومياً 🪙',
+                      style: TextStyle(fontSize: 12, color: kNight),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.arrow_back_ios_new, size: 16, color: kNight),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -4868,6 +4983,345 @@ class _Screen4ContactsState extends State<Screen4Contacts>
 
 // ===================== المرفقات (مستندات / صوت / فيديو) =====================
 // ===================== شاشة حذف جهات الاتصال =====================
+// ===================== المساعد الذكي (أداة — ليست جهة اتصال) =====================
+// سجل المحادثة يُحفظ محلياً على الجهاز فقط (وليس في جدول الرسائل).
+class AssistantScreen extends StatefulWidget {
+  const AssistantScreen({super.key});
+
+  @override
+  State<AssistantScreen> createState() => _AssistantScreenState();
+}
+
+class _AssistantScreenState extends State<AssistantScreen> {
+  static const int kDailyCoins = 10;
+  final TextEditingController _ctrl = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+  List<Map<String, String>> _msgs = [];
+  int _coins = kDailyCoins;
+  bool _busy = false;
+
+  String get _histKey => 'ai_chat_${LocalStore.personalNumber}';
+  String get _coinsKey => 'ai_coins_${LocalStore.personalNumber}';
+  String get _dayKey => 'ai_coins_day_${LocalStore.personalNumber}';
+  String get _today => DateTime.now().toIso8601String().substring(0, 10);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLocal();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadLocal() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      List<Map<String, String>> msgs = [];
+      final raw = p.getString(_histKey);
+      if (raw != null && raw.isNotEmpty) {
+        final d = jsonDecode(raw) as List;
+        msgs = d.map((e) => Map<String, String>.from(e as Map)).toList();
+        // يختفي سجل المحادثة تلقائياً بعد 24 ساعة
+        final cutoff = DateTime.now().subtract(const Duration(hours: 24));
+        msgs = msgs.where((m) {
+          final t = DateTime.tryParse(m['ts'] ?? '');
+          return t != null && t.isAfter(cutoff);
+        }).toList();
+      }
+      var coins = p.getInt(_coinsKey) ?? kDailyCoins;
+      if (p.getString(_dayKey) != _today) coins = kDailyCoins;
+      if (!mounted) return;
+      setState(() {
+        _msgs = msgs;
+        _coins = coins;
+      });
+      if (raw != null && raw.isNotEmpty) await _saveLocal();
+      _jumpEnd();
+    } catch (_) {}
+  }
+
+  Future<void> _saveLocal() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final trimmed =
+          _msgs.length > 200 ? _msgs.sublist(_msgs.length - 200) : _msgs;
+      await p.setString(_histKey, jsonEncode(trimmed));
+      await p.setInt(_coinsKey, _coins);
+      await p.setString(_dayKey, _today);
+    } catch (_) {}
+  }
+
+  void _jumpEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+    });
+  }
+
+  void _snack(String t) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
+  }
+
+  Future<void> _send() async {
+    final q = _ctrl.text.trim();
+    if (q.isEmpty || _busy) return;
+    if (_coins <= 0) {
+      _snack('🪙 انتهت عملات اليوم العشر! عد غداً');
+      return;
+    }
+    _ctrl.clear();
+    setState(() {
+      _msgs.add({
+        'role': 'user',
+        'text': q,
+        'ts': DateTime.now().toIso8601String(),
+      });
+      _busy = true;
+    });
+    _jumpEnd();
+    try {
+      final r = await ApiClient.askAssistant(q);
+      final left = int.tryParse('${r['coins_left']}') ?? (_coins - 1);
+      if (!mounted) return;
+      setState(() {
+        _msgs.add({
+          'role': 'ai',
+          'text': '${r['reply'] ?? '...'}',
+          'ts': DateTime.now().toIso8601String(),
+        });
+        _coins = left < 0 ? 0 : left;
+        _busy = false;
+      });
+      _jumpEnd();
+      await _saveLocal();
+    } on FormatException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _msgs.add({
+          'role': 'ai',
+          'ts': DateTime.now().toIso8601String(),
+          'text': e.message == 'no_coins'
+              ? '😮 انتهت عملات اليوم العشر! عد غداً وسأنتظر أسئلتك 🧞'
+              : 'عذراً، صار خلل بسيط عندي. جرب مرة ثانية 🙏',
+        });
+      });
+      _jumpEnd();
+      await _saveLocal();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _msgs.add({
+          'role': 'ai',
+          'ts': DateTime.now().toIso8601String(),
+          'text': 'تعذر الاتصال بالمساعد، تأكد من الشبكة وجرب مرة ثانية 🙏',
+        });
+      });
+      _jumpEnd();
+      await _saveLocal();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF6F7FB),
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        elevation: 0.5,
+        iconTheme: const IconThemeData(color: kNight),
+        titleSpacing: 0,
+        title: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              alignment: Alignment.center,
+              decoration: const BoxDecoration(
+                gradient: kGoldGradient,
+                shape: BoxShape.circle,
+              ),
+              child: const Text('🧞', style: TextStyle(fontSize: 22)),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                'مساعد شلونكم الشخصي',
+                style: TextStyle(
+                  color: kNight,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 17,
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          Container(
+            margin: const EdgeInsets.only(left: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              gradient: kGoldGradient,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('🪙', style: TextStyle(fontSize: 14)),
+                const SizedBox(width: 4),
+                Text(
+                  '$_coins',
+                  style: const TextStyle(
+                    color: kNight,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 14,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFFF9F8F3), Color(0xFFEEF1F8)],
+          ),
+        ),
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView.builder(
+                controller: _scroll,
+                padding: const EdgeInsets.all(14),
+                itemCount: _msgs.length + (_busy ? 1 : 0),
+                itemBuilder: (c, i) {
+                  if (i == _msgs.length) return _typingBubble();
+                  final m = _msgs[i];
+                  final mine = m['role'] == 'user';
+                  return Align(
+                    alignment: mine
+                        ? AlignmentDirectional.centerEnd
+                        : AlignmentDirectional.centerStart,
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(vertical: 5),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      constraints: BoxConstraints(
+                          maxWidth: MediaQuery.of(context).size.width * 0.78),
+                      decoration: BoxDecoration(
+                        color: mine ? null : Colors.white,
+                        gradient: mine ? kGoldGradient : null,
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: const [
+                          BoxShadow(
+                              color: Color(0x11091A55),
+                              blurRadius: 4,
+                              offset: Offset(0, 2)),
+                        ],
+                      ),
+                      child: Text(
+                        m['text'] ?? '',
+                        style: const TextStyle(
+                            color: kNight, fontSize: 15, height: 1.5),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            Container(
+              color: Colors.white,
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _ctrl,
+                      minLines: 1,
+                      maxLines: 4,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _send(),
+                      decoration: InputDecoration(
+                        hintText: 'اسأل المساعد...',
+                        hintStyle: const TextStyle(color: Colors.black38),
+                        filled: true,
+                        fillColor: const Color(0xFFF6F7FB),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(24),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _busy
+                      ? const SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: Center(
+                            child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                  color: kGold, strokeWidth: 2),
+                            ),
+                          ),
+                        )
+                      : CircleAvatar(
+                          radius: 22,
+                          backgroundColor: kGold,
+                          child: IconButton(
+                            padding: EdgeInsets.zero,
+                            icon: Icon(
+                              _coins > 0 ? Icons.send : Icons.block,
+                              color: kNight,
+                              size: 20,
+                            ),
+                            onPressed: _send,
+                          ),
+                        ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _typingBubble() {
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: const Text(
+          '🧞 يفكر...',
+          style: TextStyle(color: kNight, fontSize: 14),
+        ),
+      ),
+    );
+  }
+}
+
 class ContactsDeleteScreen extends StatefulWidget {
   final List contacts;
   const ContactsDeleteScreen({super.key, required this.contacts});
