@@ -5035,12 +5035,22 @@ class _AssistantScreenState extends State<AssistantScreen> {
       }
       var coins = p.getInt(_coinsKey) ?? kDailyCoins;
       if (p.getString(_dayKey) != _today) coins = kDailyCoins;
+      // ترحيب أول فتح للمساعد (يختفي مع السجل بعد 24 ساعة)
+      if (msgs.isEmpty) {
+        final myName = LocalStore.name.isEmpty ? 'صديقي' : LocalStore.name;
+        msgs.add({
+          'role': 'ai',
+          'text':
+              'أهلاً $myName، شلونك؟ 🧞 أنا مساعدك الشخصي — اسألني أي شي يحيرك',
+          'ts': DateTime.now().toIso8601String(),
+        });
+      }
       if (!mounted) return;
       setState(() {
         _msgs = msgs;
         _coins = coins;
       });
-      if (raw != null && raw.isNotEmpty) await _saveLocal();
+      await _saveLocal();
       _jumpEnd();
     } catch (_) {}
   }
@@ -5241,60 +5251,85 @@ class _AssistantScreenState extends State<AssistantScreen> {
                 },
               ),
             ),
-            Container(
-              color: Colors.white,
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _ctrl,
-                      minLines: 1,
-                      maxLines: 4,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _send(),
-                      decoration: InputDecoration(
-                        hintText: 'اسأل المساعد...',
-                        hintStyle: const TextStyle(color: Colors.black38),
-                        filled: true,
-                        fillColor: const Color(0xFFF6F7FB),
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 10),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
+            SafeArea(
+              top: false,
+              child: Container(
+                color: Colors.white,
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _ctrl,
+                            minLines: 1,
+                            maxLines: 4,
+                            textInputAction: TextInputAction.send,
+                            onSubmitted: (_) => _send(),
+                            decoration: InputDecoration(
+                              hintText: 'اسأل المساعد...',
+                              hintStyle:
+                                  const TextStyle(color: Colors.black38),
+                              filled: true,
+                              fillColor: const Color(0xFFF6F7FB),
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 10),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(24),
+                                borderSide: BorderSide.none,
+                              ),
+                            ),
+                          ),
                         ),
+                        const SizedBox(width: 8),
+                        _busy
+                            ? const SizedBox(
+                                width: 44,
+                                height: 44,
+                                child: Center(
+                                  child: SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                        color: kGold, strokeWidth: 2),
+                                  ),
+                                ),
+                              )
+                            : CircleAvatar(
+                                radius: 22,
+                                backgroundColor: kGold,
+                                child: IconButton(
+                                  padding: EdgeInsets.zero,
+                                  icon: Icon(
+                                    _coins > 0 ? Icons.send : Icons.block,
+                                    color: kNight,
+                                    size: 20,
+                                  ),
+                                  onPressed: _send,
+                                ),
+                              ),
+                      ],
+                    ),
+                    Text(
+                      'Made by: Atheer Sami',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontStyle: FontStyle.italic,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 1.2,
+                        shadows: [
+                          Shadow(
+                              color: Color(0x66000000),
+                              offset: Offset(0, 1),
+                              blurRadius: 3),
+                        ],
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  _busy
-                      ? const SizedBox(
-                          width: 44,
-                          height: 44,
-                          child: Center(
-                            child: SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(
-                                  color: kGold, strokeWidth: 2),
-                            ),
-                          ),
-                        )
-                      : CircleAvatar(
-                          radius: 22,
-                          backgroundColor: kGold,
-                          child: IconButton(
-                            padding: EdgeInsets.zero,
-                            icon: Icon(
-                              _coins > 0 ? Icons.send : Icons.block,
-                              color: kNight,
-                              size: 20,
-                            ),
-                            onPressed: _send,
-                          ),
-                        ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],
