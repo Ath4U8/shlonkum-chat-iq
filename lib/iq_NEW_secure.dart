@@ -10522,7 +10522,7 @@ class ServicesTab extends StatelessWidget {
   ];
 
   static const List<IconData> _icons = [
-    Icons.calculate, Icons.cake_outlined, Icons.kaaba, Icons.mosque,
+    Icons.calculate, Icons.cake_outlined, Icons.explore, Icons.mosque,
     Icons.calendar_month, Icons.currency_exchange, Icons.wb_sunny_outlined,
     Icons.translate, Icons.auto_awesome, Icons.sticky_note_2_outlined,
     Icons.casino_outlined, Icons.favorite_outline,
@@ -11143,7 +11143,7 @@ class _PrayerToolScreenState extends State<PrayerToolScreen> {
     try {
       final pos = await Geolocator.getCurrentPosition();
       final coords = Coordinates(pos.latitude, pos.longitude);
-      final params = CalculationMethod.muslim_world_league();
+      final params = CalculationMethod.muslim_world_league;
       final now = DateTime.now();
       final pt = PrayerTimes(coords, DateComponents.from(now), params);
       final list = <List<dynamic>>[
