@@ -11143,7 +11143,7 @@ class _PrayerToolScreenState extends State<PrayerToolScreen> {
     try {
       final pos = await Geolocator.getCurrentPosition();
       final coords = Coordinates(pos.latitude, pos.longitude);
-      final params = CalculationMethod.muslim_world_league;
+      final params = CalculationMethod.muslim_world_league.getParameters();
       final now = DateTime.now();
       final pt = PrayerTimes(coords, DateComponents.from(now), params);
       final list = <List<dynamic>>[
