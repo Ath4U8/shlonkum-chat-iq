@@ -4534,9 +4534,6 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             });
           } else if (v == 6) {
             _recoveryKeyDialog();
-          } else if (v == 7) {
-            launchUrl(Uri.parse(kPrivacyUrl),
-                mode: LaunchMode.externalApplication);
           } else if (v == 10) {
             Ads.showPrivacyOptions();
           } else {
@@ -4595,16 +4592,6 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 Icon(Icons.vpn_key, color: kRoyal, size: 20),
                 SizedBox(width: 10),
                 Text('مفتاح الاسترداد'),
-              ],
-            ),
-          ),
-          const PopupMenuItem<int>(
-            value: 7,
-            child: Row(
-              children: [
-                Icon(Icons.privacy_tip, color: kRoyal, size: 20),
-                SizedBox(width: 10),
-                Text('سياسة الخصوصية'),
               ],
             ),
           ),
