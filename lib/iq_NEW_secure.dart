@@ -33,6 +33,7 @@ part 'sfx.dart';
 part 'game_memory.dart';
 part 'game_dominoes.dart';
 part 'game_bubbles.dart';
+part 'game_snakes.dart';
 
 // عناوين الخادم بالترتيب: الوسيط (Cloudflare Worker) اولا ثم Supabase مباشرة
 const List<String> kApiBaseUrls = [
@@ -9286,6 +9287,8 @@ class _GamesTabState extends State<GamesTab>
         const [Color(0xFFFFA043), Color(0xFFB4501A)], () => const MemoryScreen()),
     _HallGameDef('🎯', 'قاذفة الكرات', '', 'جديد',
         const [Color(0xFFFF5FA8), Color(0xFF9A1E5E)], () => const BubbleShooterScreen()),
+    _HallGameDef('🎲', 'السلم والثعبان', '', 'جوال/صديق',
+        const [Color(0xFF43E0A0), Color(0xFF0E7A55)], () => const SnakesScreen()),
   ];
 
   @override
@@ -15225,7 +15228,9 @@ String gameTitleOf(String type) => type == 'trivia'
     ? 'بنك المعلومات'
     : (type == 'domino'
         ? 'الدومينو'
-        : (type == 'mehibes' ? 'محيبس' : 'X - O'));
+        : (type == 'mehibes'
+            ? 'محيبس'
+            : (type == 'snakes' ? 'السلم والثعبان' : 'X - O')));
 
 // رسالة دعوة اللعب: تصل كإشعار فقط ولا تظهر داخل صفحة المحادثة
 bool isGameInviteMsg(Map m) =>
@@ -15399,6 +15404,13 @@ Widget buildChallengeGame(
       oppName: oppName,
     );
   }
+  if ('${c['game_type']}' == 'snakes') {
+    return SnakesScreen(
+      challenge: c,
+      oppNumber: oppNumber,
+      oppName: oppName,
+    );
+  }
   return XoVsScreen(
     challenge: c,
     iAmChallenger: iAmChallenger,
@@ -15478,6 +15490,7 @@ Future<String?> pickGameSheet(BuildContext context) {
           tile(c, '🧠', 'بنك المعلومات', '10 اسئلة لكلاكما، والاعلى نقاطا يفوز', 'trivia'),
           tile(c, '🎲', 'الدومينو', 'دور بدور، اول من يخلص قطعه يفوز', 'domino'),
           tile(c, '💍', 'محيبس', 'تبادل تخبية والبحث، الاكثر نقاطا يفوز', 'mehibes'),
+          tile(c, '🎲', 'السلم والثعبان', 'نرد وسلالم وثعابين، اول من يصل 100 يفوز', 'snakes'),
           const SizedBox(height: 12),
         ],
       ),
