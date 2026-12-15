@@ -22,6 +22,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:record/record.dart' as rec;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:vibration/vibration.dart';
 import 'package:video_player/video_player.dart';
 
@@ -7151,6 +7152,7 @@ class _Screen5ChatState extends State<Screen5Chat>
             _attachTile(c, Icons.insert_drive_file, 'مستند او ملف', 'file'),
             _attachTile(c, Icons.audiotrack, 'ملف صوتي', 'audio'),
             _attachTile(c, Icons.videocam, 'فيديو', 'video'),
+            _attachTile(c, Icons.location_on, 'الموقع', 'location'),
             const SizedBox(height: 8),
           ],
         ),
@@ -7167,11 +7169,95 @@ class _Screen5ChatState extends State<Screen5Chat>
         title: Text(label),
         onTap: () {
           Navigator.pop(c);
-          _sendPicked(kind);
+          if (kind == 'location') {
+            _sendLocation();
+          } else {
+            _sendPicked(kind);
+          }
         },
       );
 
   // بدء التسجيل: اضغط الميكروفون ثم ✓ للارسال او ✕ للالغاء
+  Future<void> _sendLocation() async {
+    try {
+      var p = await Geolocator.checkPermission();
+      if (p == LocationPermission.denied) {
+        p = await Geolocator.requestPermission();
+      }
+      if (p == LocationPermission.denied ||
+          p == LocationPermission.deniedForever) {
+        _snack('لم يتم منح صلاحية الموقع');
+        return;
+      }
+      _snack('جارٍ تحديد الموقع...');
+      final pos = await Geolocator.getCurrentPosition();
+      await _send(
+        'location',
+        '${pos.latitude.toStringAsFixed(6)},${pos.longitude.toStringAsFixed(6)}',
+      );
+    } catch (e) {
+      _snack('تعذر تحديد الموقع\n$e', seconds: 5);
+    }
+  }
+
+  Widget _locationCard(double? lat, double? lng) {
+    final ok = lat != null && lng != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.location_on, size: 16, color: Color(0xFFC9890F)),
+            SizedBox(width: 4),
+            Text(
+              'الموقع',
+              style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black87),
+            ),
+          ],
+        ),
+        if (ok) ...[
+          const SizedBox(height: 4),
+          Text(
+            '${lat!.toStringAsFixed(5)}, ${lng!.toStringAsFixed(5)}',
+            style: const TextStyle(fontSize: 12, color: Colors.black54),
+          ),
+        ],
+        const SizedBox(height: 6),
+        TextButton.icon(
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            minimumSize: Size.zero,
+            backgroundColor: const Color(0xFFF6EEDC),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+          onPressed: ok
+              ? () async {
+                  final uri = Uri.parse('geo:$lat,$lng?q=$lat,$lng');
+                  try {
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  } catch (_) {
+                    _snack('لا يوجد تطبيق خرائط');
+                  }
+                }
+              : null,
+          icon: const Icon(Icons.map_outlined, size: 16, color: Color(0xFFC9890F)),
+          label: const Text(
+            'افتح في الخرائط',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFFC9890F),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Future<void> _startRecording() async {
     if (_recording || _recBusy) return;
     _recBusy = true;
@@ -7640,6 +7726,12 @@ class _Screen5ChatState extends State<Screen5Chat>
           child: _imageOf(m, w: 180, h: 140),
         ),
       );
+    }
+    if (type == 'location') {
+      final parts = (m['content'] ?? '').toString().split(',');
+      final lat = parts.isNotEmpty ? double.tryParse(parts[0]) : null;
+      final lng = parts.length > 1 ? double.tryParse(parts[1]) : null;
+      return _locationCard(lat, lng);
     }
     if (type == 'file' || type == 'audio' || type == 'video') {
       return AttachmentBubble(m: m, type: type, isMine: isMine);
