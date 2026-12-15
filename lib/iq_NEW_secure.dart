@@ -928,7 +928,7 @@ class ApiClient {
             )
             .timeout(const Duration(seconds: 40));
         final body = utf8.decode(res.bodyBytes);
-        final Object? d;
+        Object? d;
         try {
           d = jsonDecode(body);
         } catch (_) {
