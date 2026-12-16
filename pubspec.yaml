@@ -1,10 +1,12 @@
 name: shlonkum_chat_iq
 description: تطبيق شلونكم چات - IQ للتواصل الفوري بالرقم الشخصي.
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
-  sdk: '>=3.3.0 <4.0.0'
+  # Keep in step with FLUTTER_VERSION in .github/workflows/build.yml.
+  sdk: '>=3.9.0 <4.0.0'
+  flutter: '>=3.35.0 <4.0.0'
 
 dependencies:
   flutter:

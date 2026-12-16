@@ -1,0 +1,40 @@
+# Gradual analyzer configuration for the current monolith.
+#
+# CI runs:
+#   flutter analyze --no-fatal-infos --no-fatal-warnings lib test
+#
+# That means compile/analyzer errors block merges and releases, while the
+# existing warning/info debt is visible without making every change fail.
+# Tighten this in stages as lib/iq_NEW_secure.dart is split:
+#   1. Remove the disabled noisy style rules below.
+#   2. Make warnings fatal.
+#   3. Make infos fatal and consider strict casts/inference/raw types.
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - "build/**"
+    - "android/**"
+    - "ios/**"
+    - "assets/**"
+    - "**/*.g.dart"
+    - "**/*.freezed.dart"
+  errors:
+    # TODOs are tracked work, not build failures.
+    todo: ignore
+    # Keep these visible as warnings during the migration, but do not hide
+    # them completely.
+    dead_code: warning
+    deprecated_member_use: warning
+    unused_import: warning
+    unused_local_variable: warning
+
+linter:
+  rules:
+    # Temporarily disabled because they currently produce large amounts of
+    # mechanical noise in the monolith. Re-enable them file by file as code
+    # is extracted into feature modules.
+    avoid_print: false
+    prefer_const_constructors: false
+    prefer_const_literals_to_create_immutables: false
+    use_key_in_widget_constructors: false
