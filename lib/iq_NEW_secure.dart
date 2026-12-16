@@ -14900,7 +14900,7 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
                     height: cell,
                     child: Semantics(
                       button: true,
-                      label: 'خانة ${i + 1}${_board[i].isEmpty ? ' فارغة' : ' فيها ${_board[i]}'}',
+                      label: 'خانة ${i + 1}${_b[i].isEmpty ? ' فارغة' : ' فيها ${_b[i]}'}',
                       child: InkWell(
                         onTap: () => _tap(i),
                         child: _mark(i),
