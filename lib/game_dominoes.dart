@@ -228,7 +228,9 @@ class _DominoScreenState extends State<DominoScreen> {
       if (fin && !_over) {
         _over = true;
         _winner = '${c['winner_number'] ?? ''}';
-        Sfx.play(_winner == _me ? SfxKind.win : SfxKind.lose);
+        Sfx.play(_winner == _me
+            ? SfxKind.win
+            : (_winner == 'draw' ? SfxKind.click : SfxKind.lose));
       }
     });
     if (!first && _chain.length > oldLen) Sfx.play(SfxKind.tile);
@@ -249,8 +251,11 @@ class _DominoScreenState extends State<DominoScreen> {
     if (!_online) return;
     _sending = true;
     try {
-      // الخادم يتحقق من اللاعب والحالة قبل قبول اللوحة
-      await ApiClient.rpc('iq_domino_push', {
+      // الخادم يتحقق من الانتقال كاملًا قبل قبول اللوحة، ويرجع
+      // خطأً في جسم الرد عند الرفض (لا استثناء)، فنتحقق منه هنا.
+      // بلا رجوع للكتابة المباشرة: عند الرفض نعيد تحميل حالة
+      // الخادم بدل إبقاء لوحة محلية غير معتمدة.
+      final r = await ApiClient.rpc('iq_domino_push', {
         'p_token': LocalStore.token,
         'p_challenge':
             int.tryParse('${widget.challenge!['id']}') ?? widget.challenge!['id'],
@@ -258,26 +263,25 @@ class _DominoScreenState extends State<DominoScreen> {
         'p_turn': _turn,
         'p_winner': _winner,
       });
+      if (r is Map && r['error'] != null) {
+        throw FormatException('${r['error']}');
+      }
     } catch (_) {
-      // طريقة قديمة احتياطية اذا لم تكن دالة الخادم مثبتة بعد
-      final body = <String, dynamic>{
-        'game_data': _toMap(),
-        'current_turn': _turn,
-      };
-      if (_over) {
-        body['status'] = 'finished';
-        body['winner_number'] = _winner;
-        body['finished_at'] = DateTime.now().toUtc().toIso8601String();
+      _sending = false;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر ارسال الحركة، تأكد من الاتصال')),
+        );
       }
       try {
-        await Challenges.patch(widget.challenge!['id'], body);
-      } catch (_) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('تعذر ارسال الحركة، تأكد من الاتصال')),
-          );
+        final c = await Challenges.get(widget.challenge!['id']);
+        if (c != null && mounted) {
+          _over = false;
+          _winner = '';
+          _apply(c, first: true);
         }
-      }
+      } catch (_) {}
+      return;
     }
     _sending = false;
     if (_over) _poll?.cancel();
@@ -457,19 +461,22 @@ class _DominoScreenState extends State<DominoScreen> {
     );
     if (leave == true) {
       try {
-        await ApiClient.rpc('iq_game_forfeit', {
+        // بلا رجوع للكتابة المباشرة: الانسحاب عبر الخادم فقط
+        final r = await ApiClient.rpc('iq_game_forfeit', {
           'p_token': LocalStore.token,
           'p_challenge':
               int.tryParse('${widget.challenge!['id']}') ?? widget.challenge!['id'],
         });
+        if (r is Map && r['error'] != null) {
+          throw FormatException('${r['error']}');
+        }
       } catch (_) {
-        try {
-          await Challenges.patch(widget.challenge!['id'], {
-            'status': 'finished',
-            'winner_number': widget.oppNumber,
-            'finished_at': DateTime.now().toUtc().toIso8601String(),
-          });
-        } catch (_) {}
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('تعذر الانسحاب، تأكد من الاتصال')),
+          );
+        }
+        return;
       }
       if (mounted) Navigator.pop(context);
     }

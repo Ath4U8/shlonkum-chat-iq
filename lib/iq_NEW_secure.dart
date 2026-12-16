@@ -9,6 +9,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -28,6 +29,8 @@ import 'package:flutter_compass/flutter_compass.dart';
 import 'package:hijri/hijri_calendar.dart';
 import 'package:vibration/vibration.dart';
 import 'package:video_player/video_player.dart';
+
+import 'src/core/iq_core.dart';
 
 part 'sfx.dart';
 part 'game_memory.dart';
@@ -49,6 +52,57 @@ const String kSystemName = 'إدارة شلونكم چات-IQ';
 const String kApiAnonKey = 'sb_publishable_YR6CKxgZomq-bnH5bFRN4g_IC9Wecr8';
 // رابط سياسة الخصوصية (صفحة GitHub Pages). عدّله اذا استضفتها في مكان اخر
 const String kPrivacyUrl = 'https://ath4u8.github.io/shlonkum-privacy/';
+
+final GlobalKey<NavigatorState> iqNavigatorKey = GlobalKey<NavigatorState>();
+
+class IqApiException extends FormatException {
+  final String code;
+  final int? statusCode;
+  final bool ambiguous;
+  const IqApiException(this.code, {this.statusCode, this.ambiguous = false})
+      : super(code);
+}
+
+String iqErrorText(Object e) {
+  final raw = e is FormatException ? e.message : '$e';
+  final c = raw.toLowerCase();
+  if (c.contains('no_coins')) return 'انتهت عملات المساعد لهذا اليوم';
+  if (c.contains('wrong_password')) return 'كلمة السر غير صحيحة';
+  if (c.contains('too_many') || c.contains('rate_limit') || c.contains('429')) {
+    return 'محاولات كثيرة، انتظر قليلاً ثم حاول مرة أخرى';
+  }
+  if (c.contains('invalid_session') ||
+      c.contains('session_expired') ||
+      c.contains('not_logged_in') ||
+      c.contains('unauthorized')) {
+    return 'انتهت الجلسة، سجل الدخول مرة أخرى';
+  }
+  if (c.contains('ambiguous') || c.contains('timeout') || c.contains('socket')) {
+    return 'انقطع الاتصال أثناء التنفيذ؛ تحقق قبل إعادة المحاولة حتى لا يتكرر الطلب';
+  }
+  if (c.contains('not_found') || c.contains('404')) {
+    return 'هذه الميزة غير مفعلة على الخادم بعد';
+  }
+  if (c.contains('forbidden') || c.contains('403')) {
+    return 'لا تملك صلاحية تنفيذ هذا الإجراء';
+  }
+  if (c.contains('payload_too_large') || c.contains('413')) {
+    return 'الملف أو النص أكبر من الحد المسموح';
+  }
+  return 'تعذر إتمام الطلب، تحقق من الاتصال وحاول مرة أخرى';
+}
+
+String iqRelativeTime(Object? raw) {
+  final d = DateTime.tryParse('${raw ?? ''}');
+  if (d == null) return '';
+  final diff = DateTime.now().toUtc().add(ApiClient.clockOffset).difference(d.toUtc());
+  if (diff.inMinutes < 1) return 'الآن';
+  if (diff.inMinutes < 60) return 'قبل ${diff.inMinutes} دقيقة';
+  if (diff.inHours < 24) return 'قبل ${diff.inHours} ساعة';
+  if (diff.inDays < 7) return 'قبل ${diff.inDays} يوم';
+  final t = d.toLocal();
+  return '${t.day}/${t.month}/${t.year}';
+}
 
 const Color kRoyal = Color(0xFF2146C7);
 const Color kTurquoise = Color(0xFF00D4B8);
@@ -466,7 +520,11 @@ class _GradientButtonState extends State<GradientButton>
 
   @override
   Widget build(BuildContext context) {
-    return Opacity(
+    return Semantics(
+      button: true,
+      enabled: widget.onPressed != null,
+      label: widget.label,
+      child: Opacity(
       opacity: widget.onPressed == null ? 0.75 : 1,
       child: Listener(
         onPointerDown: (_) => setState(() => _down = true),
@@ -585,6 +643,7 @@ class _GradientButtonState extends State<GradientButton>
             ),
           ),
         ),
+      ),
       ),
     );
   }
@@ -724,39 +783,97 @@ Future<void> iqBackgroundHandler(RemoteMessage message) async {
 class Push {
   static bool _ready = false;
   static bool _starting = false;
+  static bool _listenersReady = false;
   static String lastError = '';
 
-  // يزداد كل مرة يصل اشعار والتطبيق مفتوح؛ الشاشات تستمع له وتحدّث نفسها فوراً
   static final ValueNotifier<int> inbox = ValueNotifier<int>(0);
+  static final ValueNotifier<Map<String, dynamic>?> pendingRoute =
+      ValueNotifier<Map<String, dynamic>?>(null);
+  static final Set<String> _seenRouteIds = <String>{};
 
-  // يهيئ Firebase ويطلب صلاحية الاشعارات ويسجل رمز هذا الجهاز على الخادم
+  static Map<String, dynamic>? _routeFrom(RemoteMessage message) {
+    final d = message.data;
+    if (d.isEmpty) return null;
+    String pick(List<String> keys) {
+      for (final k in keys) {
+        final v = '${d[k] ?? ''}'.trim();
+        if (v.isNotEmpty) return v;
+      }
+      return '';
+    }
+
+    final receiver = pick(['receiver_number', 'to']);
+    if (receiver.isNotEmpty &&
+        LocalStore.personalNumber.isNotEmpty &&
+        receiver != LocalStore.personalNumber) {
+      return null;
+    }
+    final type = pick(['type', 'kind']).toLowerCase();
+    final sender = pick(['sender_number', 'from', 'sender']);
+    final groupId = int.tryParse(pick(['group_id', 'gid']));
+    final challengeId = pick(['challenge_id', 'challenge']);
+    Map<String, dynamic>? route;
+    if (groupId != null && groupId > 0) {
+      route = {'kind': 'group', 'group_id': groupId};
+    } else if (challengeId.isNotEmpty || type.contains('challenge') || type.contains('game')) {
+      route = {'kind': 'challenge', 'challenge_id': challengeId, 'sender': sender};
+    } else if (iqIsPersonalNumber(sender)) {
+      route = {'kind': 'chat', 'sender': sender};
+    }
+    if (route == null) return null;
+    final mid = message.messageId ?? '';
+    if (mid.isNotEmpty) {
+      if (_seenRouteIds.contains(mid)) return null;
+      _seenRouteIds.add(mid);
+      if (_seenRouteIds.length > 100) _seenRouteIds.clear();
+    }
+    return route;
+  }
+
+  static void _queueRoute(RemoteMessage message) {
+    final route = _routeFrom(message);
+    if (route != null) pendingRoute.value = route;
+  }
+
   static Future<void> init() async {
-    if (_ready || _starting) return;
+    if (_starting) return;
+    if (_ready) {
+      await refresh();
+      return;
+    }
     _starting = true;
     try {
       await Firebase.initializeApp();
       FirebaseMessaging.onBackgroundMessage(iqBackgroundHandler);
       final fm = FirebaseMessaging.instance;
       await fm.requestPermission(alert: true, badge: true, sound: true);
-      // التطبيق مفتوح: النظام لا يعرض الاشعار بنفسه، فنشغّل الصوت ونحدّث الشاشات
-      FirebaseMessaging.onMessage.listen((m) {
-        Alerts.ping();
-        inbox.value++;
-      });
-      fm.onTokenRefresh.listen(_register);
+      if (!_listenersReady) {
+        _listenersReady = true;
+        FirebaseMessaging.onMessage.listen((m) {
+          final route = _routeFrom(m);
+          final conv = route?['kind'] == 'group'
+              ? 'g:${route?['group_id']}'
+              : (route?['sender'] != null ? 'u:${route?['sender']}' : null);
+          Alerts.ping(convId: conv);
+          inbox.value++;
+        });
+        FirebaseMessaging.onMessageOpenedApp.listen(_queueRoute);
+        fm.onTokenRefresh.listen(_register);
+      }
+      final initial = await fm.getInitialMessage();
+      if (initial != null) _queueRoute(initial);
       _ready = true;
-      _starting = false;
+      lastError = '';
       await refresh();
-      return;
     } catch (e) {
-      lastError = '$e';
+      lastError = e is FormatException ? e.message : 'push_init_failed';
+    } finally {
+      _starting = false;
     }
-    _starting = false;
   }
 
   static bool _refreshing = false;
 
-  // تقرير مفصّل عن حالة الاشعارات (للتشخيص)
   static Future<String> diagnose({bool retry = false}) async {
     final b = StringBuffer();
     b.writeln('الجلسة: ${LocalStore.token.isEmpty ? "❌ لا توجد" : "✔ موجودة"}');
@@ -764,10 +881,9 @@ class Push {
     b.writeln('تهيئة Firebase: ${_ready ? "✔" : "❌ لم تكتمل"}');
     if (retry) {
       _ready = false;
-      _starting = false;
       lastError = '';
       await init();
-      b.writeln('أعدنا المحاولة الان');
+      b.writeln('أعدنا المحاولة الآن');
     }
     try {
       final fm = FirebaseMessaging.instance;
@@ -776,23 +892,21 @@ class Push {
       String? t;
       try {
         t = await fm.getToken();
-      } catch (e) {
-        b.writeln('خطأ رمز الجهاز: $e');
+      } catch (_) {
+        b.writeln('رمز الجهاز: ❌ تعذر إصداره');
       }
-      b.writeln('رمز الجهاز: ${(t == null || t.isEmpty) ? "❌ لم يصدر" : "✔ ${t.substring(0, 8)}..."}');
+      b.writeln('رمز الجهاز: ${(t == null || t.isEmpty) ? "❌ لم يصدر" : "✔ موجود"}');
       if (t != null && t.isNotEmpty) {
         final ok = await _register(t);
         b.writeln('التسجيل في الخادم: ${ok ? "✔ نجح" : "❌ فشل"}');
       }
-    } catch (e) {
-      b.writeln('خطأ Firebase: $e');
+    } catch (_) {
+      b.writeln('حالة Firebase: ❌ تعذر الفحص');
     }
-    if (lastError.isNotEmpty) b.writeln('آخر خطأ: $lastError');
+    if (lastError.isNotEmpty) b.writeln('آخر خطأ: ${iqErrorText(lastError)}');
     return b.toString();
   }
 
-  // يسجل رمز الجهاز مع اعادة المحاولة (الشبكة او الجلسة قد لا تكونان جاهزتين
-  // لحظة الفتح). يُستدعى عند الفتح وعند العودة من الخلفية.
   static Future<void> refresh() async {
     if (_refreshing) return;
     _refreshing = true;
@@ -805,8 +919,8 @@ class Push {
         String? t;
         try {
           t = await FirebaseMessaging.instance.getToken();
-        } catch (e) {
-          lastError = '$e';
+        } catch (_) {
+          lastError = 'push_token_failed';
         }
         if (await _register(t)) break;
         await Future.delayed(Duration(seconds: 3 + i * 4));
@@ -818,51 +932,45 @@ class Push {
 
   static Future<bool> _register(String? token) async {
     if (token == null || token.isEmpty) return false;
-    final me = LocalStore.personalNumber;
-    if (me.isEmpty || LocalStore.token.isEmpty) return false;
+    if (LocalStore.personalNumber.isEmpty || LocalStore.token.isEmpty) {
+      return false;
+    }
     try {
-      await ApiClient.rpc('iq_register_device', {'p_token': token});
+      await ApiClient.rpc(
+        'iq_register_device',
+        {'p_token': token},
+        idempotent: true,
+      );
       lastError = '';
       return true;
     } catch (e) {
-      lastError = '$e';
+      lastError = e is FormatException ? e.message : 'device_register_failed';
+      return false;
     }
+  }
+
+  static Future<void> deleteTokenAndReset() async {
+    pendingRoute.value = null;
     try {
-      await ApiClient.insertRow('devices', {
-        'token': token,
-        'personal_number': me,
-      });
-      return true;
-    } catch (_) {
-      try {
-        await ApiClient.updateRows(
-          'devices',
-          {'token': 'eq.$token'},
-          {'personal_number': me},
-        );
-        return true;
-      } catch (_) {}
-    }
-    return false;
+      await FirebaseMessaging.instance.deleteToken();
+    } catch (_) {}
   }
 }
 
 class ApiClient {
-  // آخر عنوان نجح الاتصال به، يُجرَّب اولا في الطلبات التالية
   static int _preferred = 0;
   static int get preferredIndex => _preferred;
 
-  // فرق الوقت بين ساعة الخادم وساعة هذا الهاتف (من ترويسة Date)
   static Duration _clockOffset = Duration.zero;
   static Duration get clockOffset => _clockOffset;
 
-  // اتصال مشترك يُعاد استعماله بين الطلبات (بدل فتح اتصال آمن جديد لكل طلب).
-  // idleTimeout قصير حتى لا يُعاد استعمال اتصال ميت بعد تبدّل الشبكة.
   static final http.Client _http = IOClient(
     HttpClient()
       ..idleTimeout = const Duration(seconds: 4)
       ..connectionTimeout = const Duration(seconds: 8),
   );
+
+  static final Map<String, ({String url, DateTime until})> _signedCache = {};
 
   static List<int> get _order => [
         _preferred,
@@ -870,101 +978,165 @@ class ApiClient {
             .where((i) => i != _preferred),
       ];
 
-  static Map<String, String> get _headers => {
+  static Map<String, String> _headers({String? idempotencyKey}) => {
         'apikey': kApiAnonKey,
         'Authorization': 'Bearer $kApiAnonKey',
         'Content-Type': 'application/json',
         'Prefer': 'return=representation',
         if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
+        if (idempotencyKey != null && idempotencyKey.isNotEmpty)
+          'Idempotency-Key': idempotencyKey,
+        'X-Request-Id': iqSecureId(),
       };
 
-  // استدعاء دالة على الخادم (RPC). FormatException = رفض من الخادم برسالته
-  static Future<dynamic> rpc(String fn, Map<String, dynamic> args) async {
-    final errors = <String>[];
+  static void _noteResponse(int index, http.Response res) {
+    if (res.statusCode >= 200 && res.statusCode < 300) _preferred = index;
+    final d = res.headers['date'];
+    if (d != null) {
+      try {
+        _clockOffset = HttpDate.parse(d).difference(DateTime.now().toUtc());
+      } catch (_) {}
+    }
+  }
+
+  static String _errorCode(http.Response res) {
+    try {
+      final d = jsonDecode(utf8.decode(res.bodyBytes));
+      if (d is Map) {
+        for (final k in ['error', 'code', 'message', 'hint']) {
+          final v = '${d[k] ?? ''}'.trim();
+          if (v.isNotEmpty) return v;
+        }
+      }
+    } catch (_) {}
+    return 'http_${res.statusCode}';
+  }
+
+  static Future<dynamic> rpc(
+    String fn,
+    Map<String, dynamic> args, {
+    bool idempotent = false,
+    String? idempotencyKey,
+  }) async {
+    final key = idempotencyKey ?? (idempotent ? iqSecureId() : null);
+    IqApiException? last;
     for (final i in _order) {
       final base = kApiBaseUrls[i];
       try {
         final res = await _http
             .post(
               Uri.parse('$base/rest/v1/rpc/$fn'),
-              headers: _headers,
+              headers: _headers(idempotencyKey: key),
               body: jsonEncode(args),
             )
             .timeout(const Duration(seconds: 12));
-        if (res.statusCode == 404 || res.statusCode >= 500) {
-          errors.add('[$base] HTTP ${res.statusCode}');
+        _noteResponse(i, res);
+        if (res.statusCode == 404) {
+          last = const IqApiException('rpc_not_found', statusCode: 404);
           continue;
         }
-        _preferred = i;
+        if (res.statusCode >= 500 && idempotent) {
+          last = IqApiException('server_error', statusCode: res.statusCode);
+          continue;
+        }
         final body = utf8.decode(res.bodyBytes);
         if (res.statusCode < 200 || res.statusCode >= 300) {
-          var m = body;
-          try {
-            m = (jsonDecode(body) as Map)['message'].toString();
-          } catch (_) {}
-          throw FormatException(m);
+          throw IqApiException(
+            _errorCode(res),
+            statusCode: res.statusCode,
+            ambiguous: res.statusCode >= 500,
+          );
         }
         if (body.trim().isEmpty) return null;
-        return jsonDecode(body);
-      } on FormatException {
+        try {
+          return jsonDecode(body);
+        } catch (_) {
+          throw const IqApiException('bad_response');
+        }
+      } on IqApiException {
         rethrow;
       } catch (e) {
-        errors.add('[$base] $e');
+        last = IqApiException(
+          idempotent ? 'network_error' : 'ambiguous_network_error',
+          ambiguous: !idempotent,
+        );
+        if (!idempotent) throw last;
       }
     }
-    throw Exception(errors.join('\n'));
+    throw last ?? const IqApiException('network_error');
   }
 
-  // يجدد جلسة الدخول. false فقط اذا قال الخادم صراحة ان الجلسة غير صالحة.
-  // عند تعذر الاتصال نعتبرها صالحة حتى لا نخرج المستخدم بسبب الشبكة.
-  // سؤال "مساعد شلونكم الشخصي": POST /ai على الـ Worker (أداة — ليست جهة اتصال).
-  // يرجع {reply, coins_left} او يرمي FormatException برسالة الخادم (مثل no_coins).
-  static Future<Map<String, dynamic>> askAssistant(String question) async {
-    final errors = <String>[];
+  static Future<Map<String, dynamic>> askAssistant(
+    String question, {
+    List<Map<String, String>> history = const [],
+    String? requestId,
+  }) async {
+    IqApiException? last;
     for (final i in _order) {
       final base = kApiBaseUrls[i];
       try {
         final res = await _http
             .post(
               Uri.parse('$base/ai'),
-              headers: _headers,
-              body: jsonEncode({'question': question}),
+              headers: _headers(idempotencyKey: requestId),
+              body: jsonEncode({
+                'question': question,
+                if (history.isNotEmpty) 'history': history,
+                if (requestId != null) 'request_id': requestId,
+              }),
             )
             .timeout(const Duration(seconds: 40));
-        final body = utf8.decode(res.bodyBytes);
+        _noteResponse(i, res);
+        if (res.statusCode == 404 || res.statusCode == 405) {
+          last = IqApiException('ai_not_found', statusCode: res.statusCode);
+          continue;
+        }
         Object? d;
         try {
-          d = jsonDecode(body);
+          d = jsonDecode(utf8.decode(res.bodyBytes));
         } catch (_) {
           d = null;
         }
         if (res.statusCode >= 200 && res.statusCode < 300 && d is Map) {
-          _preferred = i;
           return Map<String, dynamic>.from(d);
         }
         if (d is Map && d['error'] != null) {
-          throw FormatException('${d['error']}');
+          throw IqApiException('${d['error']}', statusCode: res.statusCode);
         }
-        errors.add('[$base] HTTP ${res.statusCode}');
-      } on FormatException {
+        throw IqApiException(
+          'ai_unavailable',
+          statusCode: res.statusCode,
+          ambiguous: res.statusCode >= 500,
+        );
+      } on IqApiException {
         rethrow;
-      } catch (e) {
-        errors.add('[$base] $e');
+      } catch (_) {
+        throw const IqApiException('ambiguous_network_error', ambiguous: true);
       }
     }
-    throw Exception(errors.join('\n'));
+    throw last ?? const IqApiException('ai_not_found');
   }
 
-  static Future<bool> renewSession() async {
+  static Future<IqSessionCheck> renewSessionCheck() async {
     try {
-      final r = await rpc('iq_renew', {});
-      return r != null && '$r'.isNotEmpty;
-    } on FormatException {
-      return true;
+      final r = await rpc('iq_renew', {}, idempotent: true);
+      if (r is Map && r['token'] is String && '${r['token']}'.isNotEmpty) {
+        LocalStore.token = '${r['token']}';
+        await LocalStore.save();
+      }
+      return iqClassifyRenewResult(r);
+    } on IqApiException catch (e) {
+      if (iqIsExplicitSessionError(e.code, e.statusCode)) {
+        return IqSessionCheck.invalid;
+      }
+      return IqSessionCheck.unknown;
     } catch (_) {
-      return true;
+      return IqSessionCheck.unknown;
     }
   }
+
+  static Future<bool> renewSession() async =>
+      await renewSessionCheck() != IqSessionCheck.invalid;
 
   static Uri _uri(String base, String table, [Map<String, String>? query]) {
     final u = Uri.parse('$base/rest/v1/$kTablePrefix$table');
@@ -975,55 +1147,51 @@ class ApiClient {
   static String imageUrl(String name, int baseIndex) =>
       '${kApiBaseUrls[baseIndex]}/storage/v1/object/public/iq-images/$name';
 
-  // قراءة (GET) بسرعة: نبدأ بالعنوان المفضل، فاذا لم يرد خلال 2.5 ثانية نجرب
-  // الثاني بالتوازي ونأخذ اول رد ناجح. (القراءة آمنة التكرار، اما الارسال فلا)
   static Future<http.Response> _hedgedGet(
       String table, Map<String, String>? query) async {
     final order = _order;
     final c = Completer<http.Response>();
-    final errors = <String>[];
+    http.Response? lastError;
     var pending = 0;
     var next = 0;
 
+    void finishIfDone() {
+      if (!c.isCompleted && next >= order.length && pending == 0) {
+        if (lastError != null) {
+          c.complete(lastError);
+        } else {
+          c.completeError(const IqApiException('network_error'));
+        }
+      }
+    }
+
     void launchNext() {
-      if (next >= order.length) return;
+      if (next >= order.length || c.isCompleted) return;
       final i = order[next++];
       pending++;
       () async {
         try {
           final res = await _http
-              .get(_uri(kApiBaseUrls[i], table, query), headers: _headers)
+              .get(_uri(kApiBaseUrls[i], table, query), headers: _headers())
               .timeout(const Duration(seconds: 10));
-          if (!c.isCompleted) {
-            _preferred = i;
-            final d = res.headers['date'];
-            if (d != null) {
-              try {
-                _clockOffset =
-                    HttpDate.parse(d).difference(DateTime.now().toUtc());
-              } catch (_) {}
-            }
-            c.complete(res);
+          _noteResponse(i, res);
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            if (!c.isCompleted) c.complete(res);
+          } else {
+            lastError = res;
+            launchNext();
           }
-        } catch (e) {
-          errors.add('[${kApiBaseUrls[i]}] $e');
+        } catch (_) {
+          launchNext();
         } finally {
           pending--;
-          if (!c.isCompleted) {
-            if (next < order.length) {
-              launchNext();
-            } else if (pending == 0) {
-              c.completeError(Exception(errors.join('\n')));
-            }
-          }
+          finishIfDone();
         }
       }();
     }
 
     launchNext();
-    final t = Timer(const Duration(milliseconds: 2500), () {
-      if (!c.isCompleted) launchNext();
-    });
+    final t = Timer(const Duration(milliseconds: 2500), launchNext);
     try {
       return await c.future;
     } finally {
@@ -1031,147 +1199,214 @@ class ApiClient {
     }
   }
 
-  // يجرب العناوين بالترتيب، وينتقل للتالي فقط عند فشل الشبكة
   static Future<http.Response> _request(
     String method,
     String table,
     Map<String, String>? query, {
     Object? body,
+    bool retrySafe = false,
+    bool returnRepresentation = true,
+    String? idempotencyKey,
   }) async {
     if (method == 'GET' && _order.length > 1) {
       return _hedgedGet(table, query);
     }
-    final errors = <String>[];
+    final key = idempotencyKey ?? (retrySafe ? iqSecureId() : null);
+    IqApiException? last;
     for (final i in _order) {
-      final base = kApiBaseUrls[i];
       try {
-        final uri = _uri(base, table, query);
+        final uri = _uri(kApiBaseUrls[i], table, query);
+        final headers = {
+          ..._headers(idempotencyKey: key),
+          'Prefer': returnRepresentation ? 'return=representation' : 'return=minimal',
+        };
         final Future<http.Response> req;
         if (method == 'GET') {
-          req = _http.get(uri, headers: _headers);
+          req = _http.get(uri, headers: headers);
         } else if (method == 'POST') {
-          req = _http.post(uri, headers: _headers, body: jsonEncode(body));
+          req = _http.post(uri, headers: headers, body: jsonEncode(body));
+        } else if (method == 'DELETE') {
+          req = _http.delete(uri, headers: headers);
         } else {
-          // return=minimal: التعديل لا يطلب ارجاع الصف كاملا (الاعمدة الحساسة
-          // مثل is_admin غير مسموحة للقراءة، وطلب الصف كاملا كان يرفض النبضة)
-          req = _http.patch(
-            uri,
-            headers: {..._headers, 'Prefer': 'return=minimal'},
-            body: jsonEncode(body),
-          );
+          req = _http.patch(uri, headers: headers, body: jsonEncode(body));
         }
-        final res = await req.timeout(const Duration(seconds: 10));
-        _preferred = i;
-        final d = res.headers['date'];
-        if (d != null) {
-          try {
-            _clockOffset =
-                HttpDate.parse(d).difference(DateTime.now().toUtc());
-          } catch (_) {}
+        final res = await req.timeout(const Duration(seconds: 12));
+        _noteResponse(i, res);
+        if (res.statusCode >= 500 && retrySafe) {
+          last = IqApiException('server_error', statusCode: res.statusCode);
+          continue;
         }
         return res;
-      } catch (e) {
-        errors.add('[$base] $e');
+      } catch (_) {
+        last = IqApiException(
+          retrySafe ? 'network_error' : 'ambiguous_network_error',
+          ambiguous: !retrySafe,
+        );
+        if (!retrySafe) throw last;
       }
     }
-    throw Exception(errors.join('\n'));
+    throw last ?? const IqApiException('network_error');
+  }
+
+  static List _decodeList(http.Response res) {
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw IqApiException(_errorCode(res), statusCode: res.statusCode);
+    }
+    try {
+      final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+      return decoded is List ? decoded : <dynamic>[];
+    } catch (_) {
+      throw const IqApiException('bad_response');
+    }
   }
 
   static Future<List> getRows(String table, Map<String, String> query) async {
-    final res = await _request('GET', table, query);
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('HTTP ${res.statusCode}: ${res.body}');
-    }
-    final decoded = jsonDecode(res.body);
-    if (decoded is List) return decoded;
-    return [];
+    final res = await _request('GET', table, query, retrySafe: true);
+    return _decodeList(res);
   }
 
-  static Future<void> insertRow(String table, Object body) async {
-    final res = await _request('POST', table, null, body: body);
+  static Future<void> insertRow(
+    String table,
+    Object body, {
+    bool retrySafe = false,
+  }) async {
+    final res = await _request(
+      'POST',
+      table,
+      null,
+      body: body,
+      retrySafe: retrySafe,
+      returnRepresentation: false,
+    );
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('HTTP ${res.statusCode}: ${res.body}');
+      throw IqApiException(_errorCode(res), statusCode: res.statusCode);
     }
   }
 
-  // اضافة صف او اكثر وارجاع الصفوف المضافة
-  static Future<List> insertReturning(String table, Object body) async {
-    final res = await _request('POST', table, null, body: body);
-    // 409 = المعرّف client_id موجود: الرسالة وصلت من محاولة سابقة، لا نكررها
-    if (res.statusCode == 409 && body is Map && body['client_id'] != null) {
-      return [];
+  static Future<List> insertReturning(
+    String table,
+    Object body, {
+    bool? retrySafe,
+  }) async {
+    final hasClientId = body is Map && body['client_id'] != null;
+    final safe = retrySafe ?? hasClientId;
+    final res = await _request(
+      'POST',
+      table,
+      null,
+      body: body,
+      retrySafe: safe,
+    );
+    if (res.statusCode == 409 && hasClientId) {
+      try {
+        final rows = await getRows(table, {
+          'select': '*',
+          'client_id': 'eq.${body['client_id']}',
+          'limit': '1',
+        });
+        if (rows.isNotEmpty) return rows;
+      } catch (_) {}
+      return <dynamic>[];
     }
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('HTTP ${res.statusCode}: ${res.body}');
-    }
-    final d = jsonDecode(res.body);
-    return d is List ? d : [];
+    return _decodeList(res);
   }
 
-  static Future<void> updateRows(
+  static Future<List> updateRows(
     String table,
     Map<String, String> query,
-    Map<String, dynamic> body,
-  ) async {
-    final res = await _request('PATCH', table, query, body: body);
+    Map<String, dynamic> body, {
+    bool retrySafe = false,
+    bool returnRepresentation = false,
+  }) async {
+    final res = await _request(
+      'PATCH',
+      table,
+      query,
+      body: body,
+      retrySafe: retrySafe,
+      returnRepresentation: returnRepresentation,
+    );
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('HTTP ${res.statusCode}: ${res.body}');
+      throw IqApiException(_errorCode(res), statusCode: res.statusCode);
+    }
+    if (!returnRepresentation || res.bodyBytes.isEmpty) return <dynamic>[];
+    return _decodeList(res);
+  }
+
+  static Future<void> deleteRows(
+    String table,
+    Map<String, String> query,
+  ) async {
+    final res = await _request(
+      'DELETE',
+      table,
+      query,
+      retrySafe: true,
+      returnRepresentation: false,
+    );
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw IqApiException(_errorCode(res), statusCode: res.statusCode);
     }
   }
 
-  // حذف صفوف بشرط (DELETE). مسار احتياطي — يتطلب سياسة RLS تسمح بالحذف
-  static Future<void> deleteRows(String table, Map<String, String> query) async {
-    final errors = <String>[];
+  static String _secureObjectName(String ext) => '${iqSecureId()}.$ext';
+
+  static ({String ext, String mime})? _imageKind(List<int> b) {
+    if (b.length >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) {
+      return (ext: 'jpg', mime: 'image/jpeg');
+    }
+    if (b.length >= 8 &&
+        b[0] == 0x89 &&
+        b[1] == 0x50 &&
+        b[2] == 0x4E &&
+        b[3] == 0x47) {
+      return (ext: 'png', mime: 'image/png');
+    }
+    if (b.length >= 12 &&
+        String.fromCharCodes(b.sublist(0, 4)) == 'RIFF' &&
+        String.fromCharCodes(b.sublist(8, 12)) == 'WEBP') {
+      return (ext: 'webp', mime: 'image/webp');
+    }
+    return null;
+  }
+
+  static Future<String> uploadImage(File file) async {
+    final length = await file.length();
+    if (length <= 0 || length > 10 * 1024 * 1024) {
+      throw const IqApiException('payload_too_large', statusCode: 413);
+    }
+    final bytes = await file.readAsBytes();
+    final kind = _imageKind(bytes);
+    if (kind == null) throw const IqApiException('bad_image');
+    final name = _secureObjectName(kind.ext);
+    IqApiException? last;
     for (final i in _order) {
       try {
         final res = await _http
-            .delete(_uri(kApiBaseUrls[i], table, query), headers: _headers)
-            .timeout(const Duration(seconds: 10));
-        _preferred = i;
-        if (res.statusCode < 200 || res.statusCode >= 300) {
-          throw Exception('HTTP ${res.statusCode}: ${res.body}');
-        }
-        return;
-      } catch (e) {
-        errors.add('[${kApiBaseUrls[i]}] $e');
-      }
-    }
-    throw Exception(errors.join('\n'));
-  }
-
-  // رفع صورة الى Supabase Storage وارجاع اسم الملف
-  static Future<String> uploadImage(File file) async {
-    final bytes = await file.readAsBytes();
-    final isPng = file.path.toLowerCase().endsWith('.png');
-    final ext = isPng ? 'png' : 'jpg';
-    final name =
-        '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(99999)}.$ext';
-    final errors = <String>[];
-    for (final i in _order) {
-      final base = kApiBaseUrls[i];
-      try {
-        final res = await http
             .post(
-              Uri.parse('$base/storage/v1/object/iq-images/$name'),
+              Uri.parse('${kApiBaseUrls[i]}/storage/v1/object/iq-images/$name'),
               headers: {
                 'apikey': kApiAnonKey,
                 'Authorization': 'Bearer $kApiAnonKey',
-                'Content-Type': isPng ? 'image/png' : 'image/jpeg',
+                'Content-Type': kind.mime,
                 if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
               },
               body: bytes,
             )
             .timeout(const Duration(seconds: 45));
-        if (res.statusCode >= 200 && res.statusCode < 300) {
-          _preferred = i;
+        _noteResponse(i, res);
+        if (res.statusCode >= 200 && res.statusCode < 300) return name;
+        final code = _errorCode(res);
+        if (res.statusCode == 409 || code.toLowerCase().contains('duplicate')) {
           return name;
         }
-        errors.add('[$base] HTTP ${res.statusCode}: ${res.body}');
-      } catch (e) {
-        errors.add('[$base] $e');
+        last = IqApiException(code, statusCode: res.statusCode);
+        if (res.statusCode < 500) break;
+      } catch (_) {
+        last = const IqApiException('network_error');
       }
     }
-    throw Exception(errors.join('\n'));
+    throw last ?? const IqApiException('upload_failed');
   }
 
   static const int maxFileBytes = 50 * 1024 * 1024;
@@ -1180,14 +1415,11 @@ class ApiClient {
     const m = {
       'pdf': 'application/pdf',
       'doc': 'application/msword',
-      'docx':
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'xls': 'application/vnd.ms-excel',
-      'xlsx':
-          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'ppt': 'application/vnd.ms-powerpoint',
-      'pptx':
-          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
       'txt': 'text/plain',
       'csv': 'text/csv',
       'zip': 'application/zip',
@@ -1203,62 +1435,80 @@ class ApiClient {
       'mkv': 'video/x-matroska',
       '3gp': 'video/3gpp',
       'webm': 'video/webm',
+      'jpg': 'image/jpeg',
+      'jpeg': 'image/jpeg',
+      'png': 'image/png',
+      'webp': 'image/webp',
     };
     return m[ext] ?? 'application/octet-stream';
   }
 
-  // رفع ملف (مستند / صوت / فيديو) وارجاع "المخزن/اسم الملف"
   static Future<String> uploadFile(File file, String originalName) async {
+    final length = await file.length();
+    if (length <= 0 || length > maxFileBytes) {
+      throw const IqApiException('payload_too_large', statusCode: 413);
+    }
     final bytes = await file.readAsBytes();
     var ext = originalName.contains('.')
         ? originalName.split('.').last.toLowerCase()
         : 'bin';
     ext = ext.replaceAll(RegExp(r'[^a-z0-9]'), '');
     if (ext.isEmpty || ext.length > 8) ext = 'bin';
-    final name =
-        '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(99999)}.$ext';
-    final errors = <String>[];
+    final name = _secureObjectName(ext);
+    IqApiException? last;
     for (final bucket in ['iq-files', 'iq-images']) {
-      var reached = false;
+      var bucketMissing = false;
       for (final i in _order) {
-        final base = kApiBaseUrls[i];
         try {
-          final res = await http
+          final res = await _http
               .post(
-                Uri.parse('$base/storage/v1/object/$bucket/$name'),
+                Uri.parse('${kApiBaseUrls[i]}/storage/v1/object/$bucket/$name'),
                 headers: {
                   'apikey': kApiAnonKey,
                   'Authorization': 'Bearer $kApiAnonKey',
                   'Content-Type': _mime(ext),
-                  if (LocalStore.token.isNotEmpty)
-                    'x-iq-token': LocalStore.token,
+                  if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
                 },
                 body: bytes,
               )
               .timeout(const Duration(seconds: 180));
-          reached = true;
+          _noteResponse(i, res);
           if (res.statusCode >= 200 && res.statusCode < 300) {
-            _preferred = i;
             return '$bucket/$name';
           }
-          errors.add('[$base/$bucket] HTTP ${res.statusCode}: ${res.body}');
-        } catch (e) {
-          errors.add('[$base/$bucket] $e');
+          final code = _errorCode(res);
+          if (res.statusCode == 409 || code.toLowerCase().contains('duplicate')) {
+            return '$bucket/$name';
+          }
+          last = IqApiException(code, statusCode: res.statusCode);
+          if (res.statusCode == 404) {
+            bucketMissing = true;
+            break;
+          }
+          if (res.statusCode < 500) break;
+        } catch (_) {
+          last = const IqApiException('network_error');
         }
       }
-      if (!reached) break;
+      if (!bucketMissing) break;
     }
-    throw Exception(errors.join('\n'));
+    throw last ?? const IqApiException('upload_failed');
   }
 
-  // حذف ملف من Storage. path = "المخزن/الاسم" او اسم فقط (يعني iq-images)
+  static String _storagePath(String path) {
+    final clean = path.trim().replaceAll('\\', '/');
+    if (clean.startsWith('iq-files/') || clean.startsWith('iq-images/')) {
+      return clean;
+    }
+    return 'iq-images/$clean';
+  }
+
   static Future<void> deleteStorageFile(String path) async {
-    final full = path.startsWith('iq-files/') || path.startsWith('iq-images/')
-        ? path
-        : 'iq-images/$path';
+    final full = _storagePath(path);
+    IqApiException? last;
     for (final i in _order) {
       try {
-        final res = await http
+        final res = await _http
             .delete(
               Uri.parse('${kApiBaseUrls[i]}/storage/v1/object/$full'),
               headers: {
@@ -1268,21 +1518,73 @@ class ApiClient {
               },
             )
             .timeout(const Duration(seconds: 15));
-        if (res.statusCode < 500) return;
-      } catch (_) {}
+        _noteResponse(i, res);
+        if ((res.statusCode >= 200 && res.statusCode < 300) ||
+            res.statusCode == 404) {
+          _signedCache.remove(full);
+          return;
+        }
+        last = IqApiException(_errorCode(res), statusCode: res.statusCode);
+        if (res.statusCode < 500) break;
+      } catch (_) {
+        last = const IqApiException('network_error');
+      }
     }
+    throw last ?? const IqApiException('delete_failed');
   }
 
-  // اول عنوان يعمل لتنزيل الملف
+  static Future<String> resolveStorageUrl(
+    String path, {
+    Duration ttl = const Duration(hours: 1),
+  }) async {
+    final full = _storagePath(path);
+    final cached = _signedCache[full];
+    if (cached != null && cached.until.isAfter(DateTime.now())) {
+      return cached.url;
+    }
+    for (final i in _order) {
+      try {
+        final res = await _http
+            .post(
+              Uri.parse('${kApiBaseUrls[i]}/storage/v1/object/sign/$full'),
+              headers: _headers(),
+              body: jsonEncode({'expiresIn': ttl.inSeconds}),
+            )
+            .timeout(const Duration(seconds: 8));
+        _noteResponse(i, res);
+        if (res.statusCode < 200 || res.statusCode >= 300) continue;
+        final d = jsonDecode(utf8.decode(res.bodyBytes));
+        if (d is! Map) continue;
+        var signed = '${d['signedURL'] ?? d['signedUrl'] ?? ''}';
+        if (signed.isEmpty) continue;
+        if (signed.startsWith('/object/')) {
+          signed = '${kApiBaseUrls[i]}/storage/v1$signed';
+        } else if (signed.startsWith('/storage/v1/')) {
+          signed = '${kApiBaseUrls[i]}$signed';
+        } else if (!signed.startsWith('http')) {
+          signed = '${kApiBaseUrls[i]}/storage/v1/object/sign/$full$signed';
+        }
+        _signedCache[full] = (
+          url: signed,
+          until: DateTime.now().add(ttl - const Duration(minutes: 2)),
+        );
+        return signed;
+      } catch (_) {}
+    }
+    return resolveFileUrl(full);
+  }
+
   static Future<String> resolveFileUrl(String path) async {
+    final full = _storagePath(path);
     var first = '';
     for (final i in _order) {
-      final url = '${kApiBaseUrls[i]}/storage/v1/object/public/$path';
+      final url = '${kApiBaseUrls[i]}/storage/v1/object/public/$full';
       if (first.isEmpty) first = url;
       try {
-        final r = await http
+        final r = await _http
             .get(Uri.parse(url), headers: {'Range': 'bytes=0-0'})
             .timeout(const Duration(seconds: 8));
+        _noteResponse(i, r);
         if (r.statusCode == 200 || r.statusCode == 206) return url;
       } catch (_) {}
     }
@@ -1344,6 +1646,21 @@ class Presence with WidgetsBindingObserver {
     _i._run();
   }
 
+  static Future<void> stop({bool announceOffline = true}) async {
+    _i._t?.cancel();
+    _i._t = null;
+    if (_i._started) {
+      WidgetsBinding.instance.removeObserver(_i);
+      Activity.idle.removeListener(_i._onIdle);
+    }
+    _i._started = false;
+    if (announceOffline) {
+      try {
+        await _i._beat(online: false).timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
+  }
+
   // خمول: نعلن "غير متصل" مرة واحدة ونوقف النبضات، وعند اللمس نعود فورا
   void _onIdle() {
     if (Activity.idle.value) {
@@ -1363,14 +1680,16 @@ class Presence with WidgetsBindingObserver {
   Future<void> _beat({bool online = true}) async {
     final me = LocalStore.personalNumber;
     if (me.length != 9) return;
+    final showOnline = online && !PrivacyPrefs.hidePresence;
     try {
       await ApiClient.updateRows(
         'profiles',
         {'personal_number': 'eq.$me'},
         {
-          'is_online': online,
-          'last_seen': DateTime.now().toUtc().toIso8601String(),
+          'is_online': showOnline,
+          if (showOnline) 'last_seen': DateTime.now().toUtc().toIso8601String(),
         },
+        retrySafe: true,
       );
     } catch (_) {}
   }
@@ -1435,7 +1754,8 @@ class Alerts {
 
   static DateTime _lastPing = DateTime.fromMillisecondsSinceEpoch(0);
 
-  static Future<void> ping() async {
+  static Future<void> ping({String? convId}) async {
+    if (convId != null && ConvPrefs.isMuted(convId)) return;
     // لا نكرر الصوت اذا اكتشفت اكثر من شاشة الرسالة نفسها في نفس اللحظة
     final now = DateTime.now();
     if (now.difference(_lastPing).inMilliseconds < 1500) return;
@@ -1467,6 +1787,147 @@ class Alerts {
   }
 }
 
+class PrivacyPrefs {
+  static bool hidePresence = false;
+  static bool hideTyping = false;
+  static bool _loaded = false;
+
+  static String get _suffix => LocalStore.personalNumber;
+
+  static Future<void> load() async {
+    if (_loaded) return;
+    try {
+      final p = await SharedPreferences.getInstance();
+      hidePresence = p.getBool('hide_presence_$_suffix') ?? false;
+      hideTyping = p.getBool('hide_typing_$_suffix') ?? false;
+    } catch (_) {}
+    _loaded = true;
+  }
+
+  static Future<void> save() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setBool('hide_presence_$_suffix', hidePresence);
+      await p.setBool('hide_typing_$_suffix', hideTyping);
+    } catch (_) {}
+  }
+
+  static void resetMemory() {
+    hidePresence = false;
+    hideTyping = false;
+    _loaded = false;
+  }
+}
+
+class ConvPrefs {
+  static final Set<String> pinned = <String>{};
+  static final Set<String> muted = <String>{};
+  static final Set<String> archived = <String>{};
+  static bool _loaded = false;
+
+  static String get _suffix => LocalStore.personalNumber;
+
+  static Future<void> load() async {
+    if (_loaded) return;
+    try {
+      final p = await SharedPreferences.getInstance();
+      Set<String> read(String key) {
+        final raw = p.getString('${key}_$_suffix');
+        if (raw == null || raw.isEmpty) return <String>{};
+        final d = jsonDecode(raw);
+        return d is List ? d.map((e) => '$e').toSet() : <String>{};
+      }
+
+      pinned
+        ..clear()
+        ..addAll(read('pinned_convs'));
+      muted
+        ..clear()
+        ..addAll(read('muted_convs'));
+      archived
+        ..clear()
+        ..addAll(read('archived_convs'));
+    } catch (_) {}
+    _loaded = true;
+  }
+
+  static Future<void> _save() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setString('pinned_convs_$_suffix', jsonEncode(pinned.toList()));
+      await p.setString('muted_convs_$_suffix', jsonEncode(muted.toList()));
+      await p.setString('archived_convs_$_suffix', jsonEncode(archived.toList()));
+    } catch (_) {}
+  }
+
+  static bool isPinned(String id) => pinned.contains(id);
+  static bool isMuted(String id) => muted.contains(id);
+  static bool isArchived(String id) => archived.contains(id);
+
+  static Future<void> togglePinned(String id) async {
+    pinned.contains(id) ? pinned.remove(id) : pinned.add(id);
+    await _save();
+  }
+
+  static Future<void> toggleMuted(String id) async {
+    muted.contains(id) ? muted.remove(id) : muted.add(id);
+    await _save();
+  }
+
+  static Future<void> toggleArchived(String id) async {
+    archived.contains(id) ? archived.remove(id) : archived.add(id);
+    await _save();
+  }
+
+  static void resetMemory() {
+    pinned.clear();
+    muted.clear();
+    archived.clear();
+    _loaded = false;
+  }
+}
+
+class DraftStore {
+  static String _key(String convId) =>
+      'draft_${LocalStore.personalNumber}_$convId';
+
+  static Future<String> get(String convId) async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      return p.getString(_key(convId)) ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static Future<Map<String, String>> all() async {
+    final out = <String, String>{};
+    try {
+      final p = await SharedPreferences.getInstance();
+      final prefix = 'draft_${LocalStore.personalNumber}_';
+      for (final k in p.getKeys()) {
+        if (!k.startsWith(prefix)) continue;
+        final v = p.getString(k) ?? '';
+        if (v.trim().isNotEmpty) out[k.substring(prefix.length)] = v;
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  static Future<void> set(String convId, String text) async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      if (text.trim().isEmpty) {
+        await p.remove(_key(convId));
+      } else {
+        await p.setString(_key(convId), text);
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> remove(String convId) => set(convId, '');
+}
+
 class LocalStore {
   static String name = '';
   static String personalNumber = '';
@@ -1477,25 +1938,31 @@ class LocalStore {
   static String photoSyncedPath = '';
   static List contacts = [];
   static List messages = [];
+  static bool tokenPersisted = true;
 
-  // رمز الجلسة يُحفظ في تخزين مشفّر (Android Keystore) بدل التخزين العادي
   static const FlutterSecureStorage _secure = FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
-  static String _savedToken = '\u0000'; // آخر قيمة حُفظت (لتجنب الكتابة المتكررة)
+  static String _savedToken = '\u0000';
 
-  // true اذا حُفظ في التخزين المشفّر
   static Future<bool> _saveToken() async {
-    if (token == _savedToken) return true;
+    if (token == _savedToken) {
+      tokenPersisted = true;
+      return true;
+    }
     try {
       if (token.isEmpty) {
         await _secure.delete(key: 'iqToken');
       } else {
         await _secure.write(key: 'iqToken', value: token);
+        final back = await _secure.read(key: 'iqToken');
+        if (back != token) throw StateError('secure_token_verify_failed');
       }
       _savedToken = token;
+      tokenPersisted = true;
       return true;
     } catch (_) {
+      tokenPersisted = false;
       return false;
     }
   }
@@ -1505,33 +1972,44 @@ class LocalStore {
       await _secure.deleteAll();
     } catch (_) {}
     _savedToken = '\u0000';
+    tokenPersisted = true;
   }
 
-  static Future<void> save() async {
+  static List _trimContacts(List input) {
+    return input.whereType<Map>().map((c) {
+      return {
+        'name': '${c['name'] ?? 'صديق'}',
+        'friend_number': '${c['friend_number'] ?? c['personal_number'] ?? ''}',
+        'status': '${c['status'] ?? ''}',
+        'photo': '${c['photo'] ?? ''}',
+        'last_seen': '${c['last_seen'] ?? ''}',
+        'is_online': c['is_online'] == true,
+        'unread': int.tryParse('${c['unread'] ?? 0}') ?? 0,
+      };
+    }).toList();
+  }
+
+  static Future<bool> save() async {
     final p = await SharedPreferences.getInstance();
     await p.setString('name', name);
     await p.setString('personalNumber', personalNumber);
-    if (await _saveToken()) {
-      await p.remove('iqToken');
-    } else if (token.isNotEmpty) {
-      // تعذر التخزين المشفّر على هذا الجهاز: لا نُخرج المستخدم، نحتفظ به عاديا
-      await p.setString('iqToken', token);
-    } else {
-      await p.remove('iqToken');
-    }
+    final tokenOk = await _saveToken();
+    // لا يُحفظ رمز الجلسة نصياً أبداً، حتى عند تعطل التخزين المشفر.
+    await p.remove('iqToken');
     await p.setString('status', status);
     await p.setString('photoPath', photoPath);
     await p.setString('photoName', photoName);
     await p.setString('photoSyncedPath', photoSyncedPath);
-    await p.setString('contacts', jsonEncode(contacts));
-    await p.setString('messages', jsonEncode(messages));
+    await p.setString('contacts', jsonEncode(_trimContacts(contacts)));
+    await p.remove('messages');
+    messages = [];
+    return tokenOk;
   }
 
   static Future<bool> load() async {
     final p = await SharedPreferences.getInstance();
     name = p.getString('name') ?? '';
     personalNumber = p.getString('personalNumber') ?? '';
-    var migrated = false;
     var t = '';
     try {
       t = await _secure.read(key: 'iqToken') ?? '';
@@ -1540,12 +2018,13 @@ class LocalStore {
     }
     if (t.isNotEmpty) {
       _savedToken = t;
+      tokenPersisted = true;
+      await p.remove('iqToken');
     } else {
-      // نسخ قديمة كانت تحفظ الرمز في التخزين العادي: ننقله للتخزين المشفّر
       final legacy = p.getString('iqToken') ?? '';
       if (legacy.isNotEmpty) {
         t = legacy;
-        migrated = true;
+        _savedToken = '\u0000';
       }
     }
     token = t;
@@ -1555,12 +2034,63 @@ class LocalStore {
     photoSyncedPath = p.getString('photoSyncedPath') ?? '';
     try {
       final c = p.getString('contacts');
-      if (c != null && c.isNotEmpty) contacts = jsonDecode(c) as List;
-      final m = p.getString('messages');
-      if (m != null && m.isNotEmpty) messages = jsonDecode(m) as List;
+      if (c != null && c.isNotEmpty) {
+        final decoded = jsonDecode(c);
+        if (decoded is List) contacts = _trimContacts(decoded);
+      }
     } catch (_) {}
-    if (migrated) await save();
+    messages = [];
+    await p.remove('messages');
+    if (token.isNotEmpty && _savedToken != token) {
+      await save();
+    }
+    await PrivacyPrefs.load();
+    await ConvPrefs.load();
     return personalNumber.length == 9 && name.isNotEmpty && token.isNotEmpty;
+  }
+
+  static Future<void> clearSession() async {
+    final me = personalNumber;
+    try {
+      final p = await SharedPreferences.getInstance();
+      final keys = p.getKeys().where((k) {
+        return k == 'name' ||
+            k == 'personalNumber' ||
+            k == 'iqToken' ||
+            k == 'status' ||
+            k == 'photoPath' ||
+            k == 'photoName' ||
+            k == 'photoSyncedPath' ||
+            k == 'contacts' ||
+            k == 'messages' ||
+            k == 'groupSeen' ||
+            k == 'notes_text' ||
+            k == 'notes_list' ||
+            k == 'iq_notes_list' ||
+            k.endsWith('_$me') ||
+            k.startsWith('draft_${me}_') ||
+            k.startsWith('ai_chat_$me') ||
+            k.startsWith('ai_coins_$me') ||
+            k.startsWith('ai_coins_day_$me');
+      }).toList();
+      for (final k in keys) {
+        await p.remove(k);
+      }
+    } catch (_) {}
+    await clearSecure();
+    name = '';
+    personalNumber = '';
+    token = '';
+    status = '';
+    photoPath = '';
+    photoName = '';
+    photoSyncedPath = '';
+    contacts = [];
+    messages = [];
+    GroupSeen.resetMemory();
+    ConvPrefs.resetMemory();
+    PrivacyPrefs.resetMemory();
+    kSeenInvites.clear();
   }
 }
 
@@ -1593,6 +2123,162 @@ class GroupSeen {
     _m['$gid'] = id;
     final p = await SharedPreferences.getInstance();
     await p.setString('groupSeen', jsonEncode(_m));
+  }
+
+  static void resetMemory() {
+    _m = {};
+    _loaded = false;
+  }
+}
+
+class IqPlace {
+  final String name;
+  final double lat;
+  final double lng;
+  const IqPlace(this.name, this.lat, this.lng);
+}
+
+const List<IqPlace> kIraqiCities = [
+  IqPlace('بغداد', 33.3152, 44.3661),
+  IqPlace('البصرة', 30.5085, 47.7804),
+  IqPlace('الموصل', 36.3350, 43.1189),
+  IqPlace('أربيل', 36.1901, 44.0092),
+  IqPlace('كركوك', 35.4681, 44.3922),
+  IqPlace('النجف', 31.9996, 44.3148),
+  IqPlace('كربلاء', 32.6160, 44.0249),
+  IqPlace('الناصرية', 31.0449, 46.2573),
+  IqPlace('العمارة', 31.8410, 47.1446),
+  IqPlace('الكوت', 32.5128, 45.8183),
+  IqPlace('الحلة', 32.4637, 44.4200),
+  IqPlace('الديوانية', 31.9892, 44.9255),
+  IqPlace('السماوة', 31.3292, 45.2840),
+  IqPlace('الرمادي', 33.4206, 43.3007),
+  IqPlace('تكريت', 34.5970, 43.6781),
+  IqPlace('بعقوبة', 33.7447, 44.6439),
+  IqPlace('السليمانية', 35.5611, 45.4347),
+  IqPlace('دهوك', 36.8611, 42.9885),
+  IqPlace('حلبجة', 35.1781, 45.9858),
+];
+
+Future<IqPlace?> _pickIraqiCity(BuildContext context) async {
+  final picked = await showModalBottomSheet<IqPlace>(
+    context: context,
+    builder: (c) => SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          const ListTile(
+            title: Text(
+              'اختر مدينة بدلاً من الموقع الدقيق',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+          for (final city in kIraqiCities)
+            ListTile(
+              leading: const Icon(Icons.location_city, color: kRoyal),
+              title: Text(city.name),
+              onTap: () => Navigator.pop(c, city),
+            ),
+        ],
+      ),
+    ),
+  );
+  if (picked != null) {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setString(
+        'manual_place_${LocalStore.personalNumber}',
+        jsonEncode({'name': picked.name, 'lat': picked.lat, 'lng': picked.lng}),
+      );
+    } catch (_) {}
+  }
+  return picked;
+}
+
+Future<IqPlace?> _savedManualPlace() async {
+  try {
+    final p = await SharedPreferences.getInstance();
+    final raw = p.getString('manual_place_${LocalStore.personalNumber}');
+    if (raw == null || raw.isEmpty) return null;
+    final d = jsonDecode(raw);
+    if (d is Map) {
+      return IqPlace(
+        '${d['name'] ?? 'مدينة مختارة'}',
+        (d['lat'] as num).toDouble(),
+        (d['lng'] as num).toDouble(),
+      );
+    }
+  } catch (_) {}
+  return null;
+}
+
+Future<IqPlace?> ensureIqPlace(
+  BuildContext context, {
+  required String purpose,
+  LocationAccuracy accuracy = LocationAccuracy.medium,
+  bool allowManual = true,
+}) async {
+  final saved = await _savedManualPlace();
+  if (saved != null) return saved;
+  try {
+    final service = await Geolocator.isLocationServiceEnabled();
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+    final denied = permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever;
+    if (!service || denied) {
+      if (!context.mounted) return null;
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('الموقع غير متاح'),
+          content: Text(
+            !service
+                ? 'خدمة الموقع مطفأة. شغّلها أو اختر مدينة عراقية يدوياً لاستخدام $purpose.'
+                : 'لم يتم منح صلاحية الموقع. يمكنك فتح الإعدادات أو اختيار مدينة عراقية يدوياً لاستخدام $purpose.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, 'cancel'),
+              child: const Text('إلغاء'),
+            ),
+            if (allowManual)
+              TextButton(
+                onPressed: () => Navigator.pop(c, 'city'),
+                child: const Text('اختيار مدينة'),
+              ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, 'settings'),
+              child: const Text('الإعدادات'),
+            ),
+          ],
+        ),
+      );
+      if (!context.mounted) return null;
+      if (choice == 'city' && allowManual) return _pickIraqiCity(context);
+      if (choice == 'settings') {
+        if (!service) {
+          await Geolocator.openLocationSettings();
+        } else {
+          await Geolocator.openAppSettings();
+        }
+      }
+      return null;
+    }
+    final pos = await Geolocator.getCurrentPosition(
+      locationSettings: LocationSettings(
+        accuracy: accuracy,
+        timeLimit: const Duration(seconds: 15),
+      ),
+    );
+    return IqPlace('موقعك الحالي', pos.latitude, pos.longitude);
+  } catch (_) {
+    final last = await Geolocator.getLastKnownPosition();
+    if (last != null) return IqPlace('آخر موقع معروف', last.latitude, last.longitude);
+    if (allowManual && context.mounted) return _pickIraqiCity(context);
+    return null;
   }
 }
 
@@ -2214,6 +2900,7 @@ class ShlonkumApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: iqNavigatorKey,
       debugShowCheckedModeBanner: false,
       title: 'شلونكم چات - IQ',
       theme: ThemeData(
@@ -2245,6 +2932,18 @@ class ShlonkumApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
+      darkTheme: ThemeData(
+        brightness: Brightness.dark,
+        primaryColor: kRoyal,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: kRoyal,
+          brightness: Brightness.dark,
+        ),
+        scaffoldBackgroundColor: const Color(0xFF0D1226),
+        textTheme: GoogleFonts.almaraiTextTheme(ThemeData.dark().textTheme),
+        useMaterial3: true,
+      ),
+      themeMode: ThemeMode.system,
       builder: (context, child) => Listener(
         behavior: HitTestBehavior.translucent,
         onPointerDown: (_) => Activity.touch(),
@@ -2339,10 +3038,11 @@ class _SplashGateState extends State<SplashGate>
       nav.pushReplacement(
         MaterialPageRoute(builder: (_) => const Screen4Contacts()),
       );
-      ApiClient.renewSession().then((ok) async {
-        if (ok) return;
-        LocalStore.token = '';
-        await LocalStore.save();
+      ApiClient.renewSessionCheck().then((check) async {
+        if (check != IqSessionCheck.invalid) return;
+        await Presence.stop(announceOffline: false);
+        await Push.deleteTokenAndReset();
+        await LocalStore.clearSession();
         nav.pushAndRemoveUntil(
           MaterialPageRoute(builder: (_) => const Screen1Register()),
           (route) => false,
@@ -2429,17 +3129,11 @@ class _SplashGateState extends State<SplashGate>
   }
 }
 
-bool isStrongPassword(String p) {
-  if (p.length < 8) return false;
-  final hasUpper = p.contains(RegExp(r'[A-Z]'));
-  final hasDigit = p.contains(RegExp(r'[0-9]'));
-  final hasSpecial = p.contains(RegExp(r'[!@#$%^&*(),.?":{}|<>]'));
-  return hasUpper && hasDigit && hasSpecial;
-}
+bool isStrongPassword(String p) => iqIsStrongPassword(p);
 
 String generatePersonalNumber() {
   final r = Random.secure();
-  return (100000000 + r.nextInt(900000000)).toString();
+  return List.generate(9, (_) => r.nextInt(10)).join();
 }
 
 class Screen1Register extends StatefulWidget {
@@ -2465,7 +3159,7 @@ class _Screen1RegisterState extends State<Screen1Register> {
 
   // _registerOld : الدخول القديم حُذف، والدخول الان عبر الدالة الآمنة iq_enter
   Future<void> _register() async {
-    final name = _name.text.trim();
+    final name = iqCleanDisplayText(_name.text, maxLength: 50);
     final pass = _pass.text.trim();
     if (name.isEmpty) {
       setState(() => _msg = 'سجل اسمك اولا');
@@ -2508,9 +3202,12 @@ class _Screen1RegisterState extends State<Screen1Register> {
       LocalStore.personalNumber = pn;
       LocalStore.token = tk;
       LocalStore.status = '${m['status'] ?? ''}';
-      await LocalStore.save();
+      final tokenSaved = await LocalStore.save();
       if (!mounted) return;
       setState(() => _loading = false);
+      if (!tokenSaved) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر حفظ الجلسة بأمان على هذا الجهاز؛ قد تحتاج تسجيل الدخول بعد إغلاق التطبيق')));
+      }
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
@@ -2533,13 +3230,13 @@ class _Screen1RegisterState extends State<Screen1Register> {
                     ? 'هذا الحساب محظور، تواصل مع الدعم'
                     : e.message == 'reserved_name'
                         ? 'هذا الاسم محجوز للإدارة، اختر اسما اخر'
-                        : 'تعذر التسجيل: ${e.message}';
+                        : iqErrorText(e);
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _msg = 'تعذر الاتصال بالخادم، تحقق من الانترنت وحاول لاحقا.\n$e';
+        _msg = iqErrorText(e);
       });
     }
   }
@@ -2649,17 +3346,25 @@ class _Screen1RegisterState extends State<Screen1Register> {
                   iqLabel('سجل اسمك'),
                   TextField(
                     controller: _name,
+                    maxLength: 50,
+                    autofillHints: const [AutofillHints.username],
+                    textInputAction: TextInputAction.next,
                     decoration: iqInput('اسم المستخدم ( عربي او انكليزي )'),
                   ),
                   const SizedBox(height: 18),
                   iqLabel('انشاء كلمة مرور قوية'),
                   TextField(
                     controller: _pass,
+                    maxLength: 128,
+                    autofillHints: const [AutofillHints.password],
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _loading ? null : _register(),
                     obscureText: _obscure,
                     textDirection: TextDirection.ltr,
                     decoration: iqInput(
                       'Password',
                       suffix: IconButton(
+                        tooltip: _obscure ? 'إظهار كلمة السر' : 'إخفاء كلمة السر',
                         icon: Icon(
                           _obscure ? Icons.visibility : Icons.visibility_off,
                           color: kRoyal,
@@ -2956,7 +3661,7 @@ class _RecoverScreenState extends State<RecoverScreen> {
   }
 
   Future<void> _submit() async {
-    final name = _name.text.trim();
+    final name = iqCleanDisplayText(_name.text, maxLength: 50);
     final key = _key.text.trim();
     final pass = _pass.text.trim();
     if (name.isEmpty || key.isEmpty) {
@@ -3003,7 +3708,7 @@ class _RecoverScreenState extends State<RecoverScreen> {
                 ? 'محاولات خاطئة كثيرة، انتظر 10 دقائق ثم حاول مرة اخرى'
                 : e.message == 'account_banned'
                     ? 'هذا الحساب محظور، تواصل مع الدعم'
-                    : 'تعذر الاسترجاع: ${e.message}';
+                    : iqErrorText(e);
       });
     } catch (_) {
       if (!mounted) return;
@@ -3051,12 +3756,15 @@ class _RecoverScreenState extends State<RecoverScreen> {
                 iqLabel('اسم المستخدم'),
                 TextField(
                   controller: _name,
+                  maxLength: 50,
+                  autofillHints: const [AutofillHints.username],
                   decoration: iqInput('اسمك المسجّل'),
                 ),
                 const SizedBox(height: 16),
                 iqLabel('مفتاح الاسترداد'),
                 TextField(
                   controller: _key,
+                  maxLength: 64,
                   textDirection: TextDirection.ltr,
                   textCapitalization: TextCapitalization.characters,
                   decoration: iqInput('XXXX-XXXX-XXXX-XXXX'),
@@ -3065,6 +3773,8 @@ class _RecoverScreenState extends State<RecoverScreen> {
                 iqLabel('كلمة السر الجديدة'),
                 TextField(
                   controller: _pass,
+                  maxLength: 128,
+                  autofillHints: const [AutofillHints.newPassword],
                   obscureText: _obscure,
                   textDirection: TextDirection.ltr,
                   decoration: iqInput(
@@ -3146,7 +3856,7 @@ class _Screen3ProfileState extends State<Screen3Profile> {
   Future<void> _save() async {
     String newName = LocalStore.name;
     if (widget.edit) {
-      newName = _nameCtrl.text.trim();
+      newName = iqCleanDisplayText(_nameCtrl.text, maxLength: 50);
       if (newName.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('اكتب اسم المستخدم')),
@@ -3155,7 +3865,7 @@ class _Screen3ProfileState extends State<Screen3Profile> {
       }
     }
     setState(() => _loading = true);
-    final status = _status.text.trim();
+    final status = iqCleanDisplayText(_status.text, maxLength: 160);
     final body = <String, dynamic>{'status': status};
     if (widget.edit) body['name'] = newName;
     bool ok = true;
@@ -3165,6 +3875,7 @@ class _Screen3ProfileState extends State<Screen3Profile> {
         'profiles',
         {'personal_number': 'eq.${LocalStore.personalNumber}'},
         body,
+        retrySafe: true,
       );
     } catch (e) {
       ok = false;
@@ -3287,6 +3998,7 @@ class _Screen3ProfileState extends State<Screen3Profile> {
                         widget.edit
                             ? TextField(
                                 controller: _nameCtrl,
+                              maxLength: 50,
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
                                   fontSize: 20,
@@ -3413,6 +4125,7 @@ class _Screen3ProfileState extends State<Screen3Profile> {
                 iqLabel('سجل حالتك'),
                 TextField(
                   controller: _status,
+                              maxLength: 160,
                   maxLines: 3,
                   decoration: iqInput('مثال: شلونكم، انا موجود'),
                 ),
@@ -3511,6 +4224,7 @@ class RemoteImage extends StatefulWidget {
   final double? width;
   final double? height;
   final BoxFit fit;
+  final bool privateImage;
 
   const RemoteImage({
     super.key,
@@ -3518,6 +4232,7 @@ class RemoteImage extends StatefulWidget {
     this.width,
     this.height,
     this.fit = BoxFit.cover,
+    this.privateImage = false,
   });
 
   @override
@@ -3527,6 +4242,31 @@ class RemoteImage extends StatefulWidget {
 class _RemoteImageState extends State<RemoteImage> {
   int _tries = 0;
   late final int _start = ApiClient.preferredIndex;
+  String? _signedUrl;
+  bool _signing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.privateImage) _resolveSigned();
+  }
+
+  @override
+  void didUpdateWidget(covariant RemoteImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.privateImage && oldWidget.name != widget.name) {
+      _signedUrl = null;
+      _resolveSigned();
+    }
+  }
+
+  Future<void> _resolveSigned() async {
+    if (_signing) return;
+    _signing = true;
+    final url = await ApiClient.resolveStorageUrl(widget.name);
+    _signing = false;
+    if (mounted) setState(() => _signedUrl = url);
+  }
 
   Widget _box(Widget child) => SizedBox(
         width: widget.width,
@@ -3541,8 +4281,11 @@ class _RemoteImageState extends State<RemoteImage> {
     final cw = widget.width == null
         ? 1600
         : (widget.width! * dpr).round().clamp(96, 1600);
+    if (widget.privateImage && _signedUrl == null) {
+      return _box(const CircularProgressIndicator(strokeWidth: 2));
+    }
     return Image.network(
-      ApiClient.imageUrl(widget.name, idx),
+      widget.privateImage ? _signedUrl! : ApiClient.imageUrl(widget.name, idx),
       key: ValueKey('${widget.name}_$idx'),
       width: widget.width,
       height: widget.height,
@@ -3597,6 +4340,10 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   bool _bg = false; // التطبيق في الخلفية: لا نسأل الخادم
   final Set<String> _seenInvites = {};
   late final TabController _tab;
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _search = '';
+  Map<String, String> _drafts = {};
+  bool _showArchived = false;
 
   @override
   void initState() {
@@ -3605,7 +4352,13 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     _tab.addListener(() {
       if (mounted) setState(() {});
     });
-    Presence.start();
+    PrivacyPrefs.load().then((_) => Presence.start());
+    ConvPrefs.load().then((_) {
+      if (mounted) setState(() {});
+    });
+    DraftStore.all().then((d) {
+      if (mounted) setState(() => _drafts = d);
+    });
     ProfilePhoto.sync();
     // تأخير تهيئة الاشعارات (Firebase) حتى تستقر الشاشة الاولى ولا تتزاحم مع الطلبات
     Future.delayed(const Duration(seconds: 3), Push.init);
@@ -3617,6 +4370,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       _loading = false;
     }
     _load(silent: cached);
+    Push.pendingRoute.addListener(_onPendingRoute);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onPendingRoute());
     Push.inbox.addListener(_onPush);
     Activity.idle.addListener(_onIdleChanged);
     _startTimers();
@@ -3673,6 +4428,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     Push.inbox.removeListener(_onPush);
+    Push.pendingRoute.removeListener(_onPendingRoute);
+    _searchCtrl.dispose();
     Activity.idle.removeListener(_onIdleChanged);
     _timer?.cancel();
     _inviteTimer?.cancel();
@@ -3693,6 +4450,157 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     if (mounted && !_inChat && !_busy) _load(silent: true);
   }
 
+  void _onPendingRoute() {
+    final route = Push.pendingRoute.value;
+    if (route == null || !mounted || LocalStore.personalNumber.isEmpty) return;
+    Push.pendingRoute.value = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final kind = '${route['kind']}';
+      if (kind == 'group') {
+        final gid = int.tryParse('${route['group_id']}');
+        if (gid == null) return;
+        var name = 'مجموعة';
+        for (final g in _groups) {
+          if ('${g['id']}' == '$gid') name = '${g['name'] ?? name}';
+        }
+        _inChat = true;
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => Screen5Chat(friendName: name, groupId: gid),
+          ),
+        );
+        _inChat = false;
+        _refreshDrafts();
+        _load(silent: true);
+      } else if (kind == 'chat') {
+        final sender = '${route['sender'] ?? ''}';
+        if (!iqIsPersonalNumber(sender)) return;
+        var name = sender;
+        var photo = '';
+        var online = false;
+        for (final f in _contacts) {
+          if ('${f['friend_number']}' == sender) {
+            name = '${f['name'] ?? name}';
+            photo = '${f['photo'] ?? ''}';
+            online = f['is_online'] == true;
+          }
+        }
+        _inChat = true;
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => Screen5Chat(
+              friendName: name,
+              friendNumber: sender,
+              isOnline: online,
+              friendPhoto: photo,
+            ),
+          ),
+        );
+        _inChat = false;
+        _refreshDrafts();
+        _load(silent: true);
+      } else if (kind == 'challenge') {
+        _tab.animateTo(2);
+        _checkInvites();
+      }
+    });
+  }
+
+  Future<void> _refreshDrafts() async {
+    final d = await DraftStore.all();
+    if (mounted) setState(() => _drafts = d);
+  }
+
+  Widget _searchBox(String hint) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
+      child: TextField(
+        controller: _searchCtrl,
+        maxLength: 80,
+        onChanged: (v) => setState(() => _search = v),
+        decoration: InputDecoration(
+          hintText: hint,
+          prefixIcon: const Icon(Icons.search, color: kRoyal),
+          suffixIcon: _search.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: 'مسح البحث',
+                  icon: const Icon(Icons.clear),
+                  onPressed: () {
+                    _searchCtrl.clear();
+                    setState(() => _search = '');
+                  },
+                ),
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: BorderSide(color: kGold.withOpacity(0.5)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: BorderSide(color: kGold.withOpacity(0.5)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _convMenu(String convId, String name) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(
+                ConvPrefs.isPinned(convId) ? Icons.push_pin : Icons.push_pin_outlined,
+                color: kRoyal,
+              ),
+              title: Text(ConvPrefs.isPinned(convId) ? 'إلغاء تثبيت $name' : 'تثبيت $name'),
+              onTap: () async {
+                await ConvPrefs.togglePinned(convId);
+                if (c.mounted) Navigator.pop(c);
+                if (mounted) setState(() {});
+              },
+            ),
+            ListTile(
+              leading: Icon(
+                ConvPrefs.isMuted(convId)
+                    ? Icons.notifications_off
+                    : Icons.notifications_off_outlined,
+                color: kRoyal,
+              ),
+              title: Text(ConvPrefs.isMuted(convId) ? 'إلغاء كتم $name' : 'كتم $name على هذا الجهاز'),
+              subtitle: const Text('الكتم المحلي لا يوقف كل إشعارات الخادم في الخلفية'),
+              onTap: () async {
+                await ConvPrefs.toggleMuted(convId);
+                if (c.mounted) Navigator.pop(c);
+                if (mounted) setState(() {});
+              },
+            ),
+            ListTile(
+              leading: Icon(
+                ConvPrefs.isArchived(convId) ? Icons.unarchive : Icons.archive_outlined,
+                color: kRoyal,
+              ),
+              title: Text(ConvPrefs.isArchived(convId) ? 'إخراج $name من الأرشيف' : 'أرشفة $name'),
+              onTap: () async {
+                await ConvPrefs.toggleArchived(convId);
+                if (c.mounted) Navigator.pop(c);
+                if (mounted) setState(() {});
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   // فحص خفيف (طلب واحد صغير) كل 3 ثوانٍ: هل وصلتني رسالة جديدة؟
   // يعمل الصوت فوراً بدل انتظار تحميل القائمة كاملة (عدة طلبات متتالية).
   Future<void> _watchNew() async {
@@ -3709,7 +4617,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       });
       final id = rows.isEmpty ? 0 : (int.tryParse('${rows.first['id']}') ?? 0);
       if (_lastMsgId >= 0 && id > _lastMsgId && !_inChat) {
-        Alerts.ping();
+        final sender = rows.isEmpty ? '' : '${rows.first['sender_number'] ?? ''}';
+        Alerts.ping(convId: sender.isEmpty ? null : 'u:$sender');
         if (!_busy) _load(silent: true);
       }
       if (id > _lastMsgId) _lastMsgId = id;
@@ -3770,7 +4679,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         return;
       }
       if (ok) {
-        await Challenges.patch(c['id'], {'status': 'accepted'});
+        final accepted = await Challenges.respond(c['id'], true);
+        if (accepted == null) throw const IqApiException('challenge_not_pending');
         cur['status'] = 'accepted';
         if (!mounted) return;
         Navigator.push(
@@ -3785,10 +4695,10 @@ class _Screen4ContactsState extends State<Screen4Contacts>
           ),
         );
       } else {
-        await Challenges.patch(c['id'], {'status': 'declined'});
+        await Challenges.respond(c['id'], false);
       }
     } catch (e) {
-      _snack('تعذر الرد على التحدي\n$e', seconds: 6);
+      _snack(iqErrorText(e), seconds: 6);
     }
   }
 
@@ -3962,14 +4872,21 @@ class _Screen4ContactsState extends State<Screen4Contacts>
           'name': (p?['name'] ?? 'صديق').toString(),
           'friend_number': n,
           'is_online': presenceOnline(p),
+          'last_seen': (p?['last_seen'] ?? '').toString(),
           'status': (p?['status'] ?? '').toString(),
           'photo': photos[n] ?? '',
           'unread': counts[n] ?? 0,
         });
       }
-      merged.sort(
-        (a, b) => (b['unread'] as int).compareTo(a['unread'] as int),
-      );
+      merged.sort((a, b) {
+        final ap = ConvPrefs.isPinned('u:${a['friend_number']}') ? 1 : 0;
+        final bp = ConvPrefs.isPinned('u:${b['friend_number']}') ? 1 : 0;
+        if (ap != bp) return bp.compareTo(ap);
+        final au = ConvPrefs.isMuted('u:${a['friend_number']}') ? 0 : (a['unread'] as int);
+        final bu = ConvPrefs.isMuted('u:${b['friend_number']}') ? 0 : (b['unread'] as int);
+        if (au != bu) return bu.compareTo(au);
+        return '${a['name']}'.compareTo('${b['name']}');
+      });
       _contacts = merged;
       LocalStore.contacts = merged;
       await LocalStore.save();
@@ -4005,6 +4922,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
           controller: ctrl,
           keyboardType: TextInputType.number,
           maxLength: 9,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           textDirection: TextDirection.ltr,
           decoration: const InputDecoration(
             hintText: 'اكتب الرقم الشخصي - 9 ارقام',
@@ -4046,7 +4964,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
           seconds: 6);
       return;
     } catch (e) {
-      _snack('تعذر الاتصال بالخادم، تحقق من الانترنت وحاول مرة اخرى\n$e',
+      _snack(iqErrorText(e),
           seconds: 8);
       return;
     }
@@ -4077,23 +4995,14 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     );
     if (confirm != true) return;
 
-    // اضافة متبادلة: انت تضيفه وهو يضيفك تلقائيا ليتمكن من مراسلتك
     try {
-      await ApiClient.rpc('iq_add_friend', {'p_friend': result});
-    } catch (_) {
-      // احتياط: اذا لم تكن دالة الخادم جاهزة بعد
-      try {
-        await ApiClient.insertRow('contacts', {
-          'owner_number': LocalStore.personalNumber,
-          'friend_number': result,
-        });
-      } catch (_) {}
-      try {
-        await ApiClient.insertRow('contacts', {
-          'owner_number': result,
-          'friend_number': LocalStore.personalNumber,
-        });
-      } catch (_) {}
+      final added = await ApiClient.rpc('iq_add_friend', {'p_friend': result});
+      if (added is Map && added['error'] != null) {
+        throw IqApiException('${added['error']}');
+      }
+    } catch (e) {
+      _snack(iqErrorText(e), seconds: 6);
+      return;
     }
     await _load();
     _snack('تمت إضافة $name كجهة اتصال');
@@ -4105,6 +5014,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       return;
     }
     final nameCtrl = TextEditingController();
+    final memberSearchCtrl = TextEditingController();
+    var memberSearch = '';
     final picked = <String>{};
     final ok = await showDialog<bool>(
       context: context,
@@ -4119,11 +5030,23 @@ class _Screen4ContactsState extends State<Screen4Contacts>
               children: [
                 TextField(
                   controller: nameCtrl,
+                  maxLength: 60,
                   decoration: const InputDecoration(
                     hintText: 'اسم المجموعة',
                     border: OutlineInputBorder(),
                   ),
                 ),
+                TextField(
+                  controller: memberSearchCtrl,
+                  maxLength: 80,
+                  onChanged: (v) => setD(() => memberSearch = v),
+                  decoration: const InputDecoration(
+                    hintText: 'ابحث عن عضو',
+                    prefixIcon: Icon(Icons.search),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
                 const SizedBox(height: 12),
                 const Text(
                   'اختر الاعضاء',
@@ -4133,7 +5056,12 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                   child: ListView(
                     shrinkWrap: true,
                     children: _contacts
-                        .where((f) => '${f['friend_number']}' != kSystemNumber)
+                        .where((f) =>
+                            '${f['friend_number']}' != kSystemNumber &&
+                            iqMatchesSearch(
+                              '${f['name'] ?? ''} ${f['friend_number'] ?? ''}',
+                              memberSearch,
+                            ))
                         .map<Widget>((f) {
                       final n = (f['friend_number'] ?? '').toString();
                       final nm = (f['name'] ?? 'صديق').toString();
@@ -4171,8 +5099,9 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         ),
       ),
     );
-    final gname = nameCtrl.text.trim();
+    final gname = iqCleanDisplayText(nameCtrl.text, maxLength: 60);
     nameCtrl.dispose();
+    memberSearchCtrl.dispose();
     if (ok != true) return;
     if (gname.isEmpty) {
       _snack('اكتب اسم المجموعة');
@@ -4199,19 +5128,24 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       _snack('تم انشاء المجموعة $gname');
     } catch (e) {
       _snack(
-        'تعذر انشاء المجموعة، تاكد من تشغيل كود SQL الخاص بالمجموعات\n$e',
+        e is IqApiException && e.ambiguous
+            ? 'انقطع الاتصال أثناء إنشاء المجموعة؛ حدّث القائمة قبل إعادة المحاولة'
+            : iqErrorText(e),
         seconds: 8,
       );
     }
   }
 
-  Widget _presenceDot(bool online) => Container(
-        width: 14,
-        height: 14,
-        decoration: BoxDecoration(
-          color: online ? Colors.green : Colors.red,
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.white, width: 2),
+  Widget _presenceDot(bool online) => Semantics(
+        label: online ? 'متصل الآن' : 'غير متصل',
+        child: Container(
+          width: 14,
+          height: 14,
+          decoration: BoxDecoration(
+            color: online ? Colors.green : Colors.grey,
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 2),
+          ),
         ),
       );
 
@@ -4231,6 +5165,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       children: [
         _dateStrip(),
         _assistantCard(),
+        _searchBox('ابحث بالاسم أو الرقم'),
         Expanded(child: _friendsListBody()),
       ],
     );
@@ -4291,14 +5226,30 @@ class _Screen4ContactsState extends State<Screen4Contacts>
   }
 
   Widget _friendsListBody() {
+    final visible = _contacts.where((f) {
+      final num = '${f['friend_number'] ?? f['personal_number'] ?? ''}';
+      final archived = ConvPrefs.isArchived('u:$num');
+      if (archived != _showArchived) return false;
+      return iqMatchesSearch('${f['name'] ?? ''} $num ${f['status'] ?? ''}', _search);
+    }).toList();
+    final archivedCount = _contacts
+        .where((f) => ConvPrefs.isArchived('u:${f['friend_number']}'))
+        .length;
     if (_contacts.isEmpty) {
       return _emptyNote('لا توجد جهات اتصال بعد - اضغط + وأضف جهة اتصال برقمها الشخصي');
     }
     return ListView.builder(
       padding: const EdgeInsets.only(top: 8, bottom: 90),
-      itemCount: _contacts.length,
+      itemCount: visible.length + (archivedCount > 0 ? 1 : 0),
       itemBuilder: (c, i) {
-        final f = _contacts[i];
+        if (archivedCount > 0 && i == visible.length) {
+          return ListTile(
+            leading: const Icon(Icons.archive_outlined, color: kRoyal),
+            title: Text(_showArchived ? 'إخفاء الأرشيف' : 'الأرشيف ($archivedCount)'),
+            onTap: () => setState(() => _showArchived = !_showArchived),
+          );
+        }
+        final f = visible[i];
         final name = (f['name'] ?? 'جهة اتصال').toString();
         final num =
             (f['friend_number'] ?? f['personal_number'] ?? '').toString();
@@ -4324,18 +5275,50 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                   Positioned(bottom: 0, left: 0, child: _presenceDot(online)),
               ],
             ),
-            title: Text(
-              name,
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                color: kNight,
-              ),
+            title: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    name,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: kNight,
+                    ),
+                  ),
+                ),
+                if (ConvPrefs.isPinned('u:$num')) ...[
+                  const SizedBox(width: 4),
+                  const Icon(Icons.push_pin, size: 15, color: kRoyal),
+                ],
+                if (ConvPrefs.isMuted('u:$num')) ...[
+                  const SizedBox(width: 4),
+                  const Icon(Icons.notifications_off, size: 15, color: Colors.black45),
+                ],
+              ],
             ),
-            // النقطة الملونة على الصورة تكفي لبيان الحالة، بدون نص
             subtitle: num == kSystemNumber
                 ? const Text('الحساب الرسمي ✔')
-                : Text(num, textDirection: TextDirection.ltr),
+                : Text(
+                    (_drafts['u:$num']?.trim().isNotEmpty ?? false)
+                        ? 'مسودة: ${_drafts['u:$num']}'
+                        : online
+                            ? 'متصل الآن'
+                            : (iqRelativeTime(f['last_seen']).isNotEmpty
+                                ? 'آخر ظهور ${iqRelativeTime(f['last_seen'])}'
+                                : ((f['status'] ?? '').toString().isNotEmpty
+                                    ? '${f['status']}'
+                                    : num)),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: (_drafts['u:$num']?.trim().isNotEmpty ?? false)
+                          ? Colors.red
+                          : null,
+                    ),
+                  ),
             trailing: _unreadBadge(unread),
+            onLongPress: num == kSystemNumber ? null : () => _convMenu('u:$num', name),
             onTap: () async {
               _inChat = true;
               await Navigator.push(
@@ -4350,6 +5333,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 ),
               );
               _inChat = false;
+              _refreshDrafts();
               _load(silent: true);
             },
           ),
@@ -4491,6 +5475,84 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     );
   }
 
+  Future<void> _privacyDialog() async {
+    await PrivacyPrefs.load();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setD) => AlertDialog(
+          title: const Text('خصوصية الحضور'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SwitchListTile(
+                value: PrivacyPrefs.hidePresence,
+                title: const Text('إخفاء حالة الاتصال'),
+                subtitle: const Text('قد يبقى آخر ظهور قديم ظاهراً حتى يتحدث على الخادم'),
+                onChanged: (v) async {
+                  setD(() => PrivacyPrefs.hidePresence = v);
+                  await PrivacyPrefs.save();
+                  Presence.start();
+                },
+              ),
+              SwitchListTile(
+                value: PrivacyPrefs.hideTyping,
+                title: const Text('إخفاء مؤشر الكتابة'),
+                onChanged: (v) async {
+                  setD(() => PrivacyPrefs.hideTyping = v);
+                  await PrivacyPrefs.save();
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('إغلاق'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _logout() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('تسجيل الخروج'),
+        content: const Text(
+          'سيتم مسح جلستك وبيانات هذا الجهاز المحلية. حسابك ورسائلك على الخادم لن تُحذف.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('تسجيل الخروج'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await Presence.stop();
+    try {
+      await ApiClient.rpc('iq_logout', {}).timeout(const Duration(seconds: 4));
+    } catch (_) {
+      // الخروج المحلي لا يتوقف على وجود دالة إبطال على الخادم.
+    }
+    await Push.deleteTokenAndReset();
+    await LocalStore.clearSession();
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const Screen1Register()),
+      (route) => false,
+    );
+  }
+
   Widget _settingsMenu() => PopupMenuButton<int>(
         tooltip: 'الاعدادات',
         icon: const Icon(Icons.settings, color: kGold, size: 22),
@@ -4537,6 +5599,10 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             _recoveryKeyDialog();
           } else if (v == 10) {
             Ads.showPrivacyOptions();
+          } else if (v == 11) {
+            _privacyDialog();
+          } else if (v == 12) {
+            _logout();
           } else {
             Navigator.push(
               context,
@@ -4629,6 +5695,26 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             ),
           ),
           const PopupMenuItem<int>(
+            value: 11,
+            child: Row(
+              children: [
+                Icon(Icons.privacy_tip_outlined, color: kRoyal, size: 20),
+                SizedBox(width: 10),
+                Text('خصوصية الحضور'),
+              ],
+            ),
+          ),
+          const PopupMenuItem<int>(
+            value: 12,
+            child: Row(
+              children: [
+                Icon(Icons.logout, color: kRoyal, size: 20),
+                SizedBox(width: 10),
+                Text('تسجيل الخروج'),
+              ],
+            ),
+          ),
+          const PopupMenuItem<int>(
             value: 4,
             child: Row(
               children: [
@@ -4646,13 +5732,34 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       return const Center(child: CircularProgressIndicator(color: kRoyal));
     }
     if (_groups.isEmpty) {
-      return _emptyNote('لا توجد مجموعات - اضغط + لانشاء مجموعة');
+      return Column(
+        children: [
+          _searchBox('ابحث عن مجموعة'),
+          Expanded(child: _emptyNote('لا توجد مجموعات - اضغط + لانشاء مجموعة')),
+        ],
+      );
     }
-    return ListView.builder(
+    final visibleGroups = _groups.where((g) {
+      final gid = g['id'];
+      final archived = ConvPrefs.isArchived('g:$gid');
+      if (archived != _showArchived) return false;
+      return iqMatchesSearch('${g['name'] ?? ''}', _search);
+    }).toList()
+      ..sort((a, b) {
+        final ap = ConvPrefs.isPinned('g:${a['id']}') ? 1 : 0;
+        final bp = ConvPrefs.isPinned('g:${b['id']}') ? 1 : 0;
+        if (ap != bp) return bp.compareTo(ap);
+        return ((b['unread'] ?? 0) as int).compareTo((a['unread'] ?? 0) as int);
+      });
+    return Column(
+      children: [
+        _searchBox('ابحث عن مجموعة'),
+        Expanded(
+          child: ListView.builder(
       padding: const EdgeInsets.only(top: 8, bottom: 90),
-      itemCount: _groups.length,
+      itemCount: visibleGroups.length,
       itemBuilder: (c, i) {
-        final g = _groups[i];
+        final g = visibleGroups[i];
         final name = (g['name'] ?? 'مجموعة').toString();
         final gid = g['id'] as int;
         final unread = (g['unread'] ?? 0) as int;
@@ -4680,13 +5787,35 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 color: kNight,
               ),
             ),
-            subtitle: const Text('مجموعة'),
-            trailing: _unreadBadge(unread),
-            onLongPress: () => _deleteGroup(
-              gid,
-              name,
-              (g['creator'] ?? '').toString(),
+            subtitle: Text(
+              (_drafts['g:$gid']?.trim().isNotEmpty ?? false)
+                  ? 'مسودة: ${_drafts['g:$gid']}'
+                  : 'مجموعة',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: (_drafts['g:$gid']?.trim().isNotEmpty ?? false)
+                    ? Colors.red
+                    : null,
+              ),
             ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (ConvPrefs.isPinned('g:$gid'))
+                  const Icon(Icons.push_pin, size: 16, color: kRoyal),
+                if (ConvPrefs.isMuted('g:$gid'))
+                  const Icon(Icons.notifications_off, size: 16, color: Colors.black45),
+                _unreadBadge(unread),
+              ],
+            ),
+            onLongPress: () async {
+              await _convMenu('g:$gid', name);
+              if ((g['creator'] ?? '').toString() == LocalStore.personalNumber &&
+                  mounted) {
+                _deleteGroup(gid, name, (g['creator'] ?? '').toString());
+              }
+            },
             onTap: () async {
               _inChat = true;
               await Navigator.push(
@@ -4699,12 +5828,16 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 ),
               );
               _inChat = false;
+              _refreshDrafts();
               _load(silent: true);
             },
           ),
         ),
         );
       },
+          ),
+        ),
+      ],
     );
   }
 
@@ -4760,6 +5893,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             const SizedBox(height: 10),
             TextField(
               controller: passCtrl,
+              maxLength: 128,
+              autofillHints: const [AutofillHints.password],
               obscureText: true,
               decoration: const InputDecoration(hintText: 'كلمة السر'),
             ),
@@ -4835,6 +5970,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             const SizedBox(height: 10),
             TextField(
               controller: passCtrl,
+              maxLength: 128,
+              autofillHints: const [AutofillHints.password],
               obscureText: true,
               decoration: const InputDecoration(hintText: 'كلمة السر'),
             ),
@@ -4896,21 +6033,9 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       _snack('تعذر حذف الحساب، تحقق من الاتصال', seconds: 5);
       return;
     }
-    // نجح الحذف: امسح كل البيانات المحلية وارجع لشاشة الدخول
-    try {
-      final p = await SharedPreferences.getInstance();
-      await p.clear();
-    } catch (_) {}
-    await LocalStore.clearSecure();
-    LocalStore.name = '';
-    LocalStore.personalNumber = '';
-    LocalStore.token = '';
-    LocalStore.status = '';
-    LocalStore.photoPath = '';
-    LocalStore.photoName = '';
-    LocalStore.photoSyncedPath = '';
-    LocalStore.contacts = [];
-    LocalStore.messages = [];
+    await Presence.stop(announceOffline: false);
+    await Push.deleteTokenAndReset();
+    await LocalStore.clearSession();
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const Screen1Register()),
@@ -4960,7 +6085,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 ),
               ),
               actions: [
-                IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+                IconButton(tooltip: 'تحديث', icon: const Icon(Icons.refresh), onPressed: _load),
                 _settingsMenu(),
               ],
               bottom: PreferredSize(
@@ -5081,7 +6206,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
   String get _histKey => 'ai_chat_${LocalStore.personalNumber}';
   String get _coinsKey => 'ai_coins_${LocalStore.personalNumber}';
   String get _dayKey => 'ai_coins_day_${LocalStore.personalNumber}';
-  String get _today => DateTime.now().toIso8601String().substring(0, 10);
+  String get _today => iqBaghdadDay(DateTime.now().toUtc());
 
   @override
   void initState() {
@@ -5157,13 +6282,52 @@ class _AssistantScreenState extends State<AssistantScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
   }
 
+  Future<void> _clearHistory() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('مسح سجل المساعد'),
+        content: const Text('سيتم حذف سجل هذا الجهاز فقط.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('مسح'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _msgs = []);
+    await _saveLocal();
+  }
+
   Future<void> _send() async {
     final q = _ctrl.text.trim();
     if (q.isEmpty || _busy) return;
+    if (q.length > 2000) {
+      _snack('السؤال أطول من 2000 حرف');
+      return;
+    }
     if (_coins <= 0) {
       _snack('🪙 انتهت عملات اليوم العشر! عد غداً');
       return;
     }
+    final history = _msgs
+        .where((m) => m['role'] == 'user' || m['role'] == 'ai')
+        .toList();
+    final recent = history.length > 6 ? history.sublist(history.length - 6) : history;
+    final apiHistory = recent
+        .map((m) => {
+              'role': m['role'] == 'ai' ? 'assistant' : 'user',
+              'content': (m['text'] ?? '').length > 1000
+                  ? (m['text'] ?? '').substring(0, 1000)
+                  : (m['text'] ?? ''),
+            })
+        .toList();
     _ctrl.clear();
     setState(() {
       _msgs.add({
@@ -5175,7 +6339,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
     });
     _jumpEnd();
     try {
-      final r = await ApiClient.askAssistant(q);
+      final r = await ApiClient.askAssistant(
+        q,
+        history: apiHistory,
+        requestId: iqSecureId(),
+      );
       final left = int.tryParse('${r['coins_left']}') ?? (_coins - 1);
       if (!mounted) return;
       setState(() {
@@ -5186,6 +6354,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
         });
         _coins = left < 0 ? 0 : left;
         _busy = false;
+        if (r['reset_at'] != null) {
+          // الخادم هو مرجع تجديد العملات بتوقيت بغداد.
+        }
       });
       _jumpEnd();
       await _saveLocal();
@@ -5198,7 +6369,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
           'ts': DateTime.now().toIso8601String(),
           'text': e.message == 'no_coins'
               ? '😮 انتهت عملات اليوم العشر! عد غداً وسأنتظر أسئلتك 🧞'
-              : 'عذراً، صار خلل بسيط عندي. جرب مرة ثانية 🙏',
+              : iqErrorText(e),
         });
       });
       _jumpEnd();
@@ -5254,6 +6425,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'مسح السجل',
+            icon: const Icon(Icons.delete_outline, color: kRoyal),
+            onPressed: _busy ? null : _clearHistory,
+          ),
           Container(
             margin: const EdgeInsets.only(left: 14),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -5326,23 +6502,26 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                   offset: Offset(0, 2)),
                             ],
                           ),
-                          child: Text(
+                          child: SelectableText(
                             m['text'] ?? '',
                             style: const TextStyle(
                                 color: kNight, fontSize: 15, height: 1.5),
                           ),
                         ),
-                        GestureDetector(
-                          onTap: () {
-                            Clipboard.setData(ClipboardData(
-                                text: (m['text'] ?? '').toString()));
-                            _snack('تم النسخ ✅');
-                          },
-                          child: const Padding(
-                            padding: EdgeInsets.symmetric(
-                                horizontal: 6, vertical: 1),
-                            child: Icon(Icons.copy,
-                                size: 14, color: Colors.black38),
+                        Semantics(
+                          button: true,
+                          label: 'نسخ الرسالة',
+                          child: InkWell(
+                            onTap: () async {
+                              await Clipboard.setData(ClipboardData(
+                                  text: (m['text'] ?? '').toString()));
+                              _snack('تم النسخ ✅');
+                            },
+                            child: const Padding(
+                              padding: EdgeInsets.all(8),
+                              child: Icon(Icons.copy,
+                                  size: 16, color: Colors.black45),
+                            ),
                           ),
                         ),
                       ],
@@ -5363,6 +6542,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                         Expanded(
                           child: TextField(
                             controller: _ctrl,
+                            maxLength: 2000,
                             minLines: 1,
                             maxLines: 4,
                             textInputAction: TextInputAction.send,
@@ -5400,6 +6580,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                 radius: 22,
                                 backgroundColor: kGold,
                                 child: IconButton(
+                                  tooltip: 'إرسال السؤال',
                                   padding: EdgeInsets.zero,
                                   icon: Icon(
                                     _coins > 0 ? Icons.send : Icons.block,
@@ -5410,6 +6591,14 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                 ),
                               ),
                       ],
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: Text(
+                        'يُرسل سؤالك وآخر سياق إلى خدمة Groq للرد. لا تكتب كلمة سر أو مفتاح استرداد.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.black45, fontSize: 11),
+                      ),
                     ),
                     Text(
                       'Made by: Atheer Sami',
@@ -5523,28 +6712,15 @@ class _ContactsDeleteScreenState extends State<ContactsDeleteScreen> {
 
   Future<void> _deleteSelected() async {
     setState(() => _busy = true);
-    final me = LocalStore.personalNumber;
     var ok = 0;
     for (final num in _selected) {
-      var done = false;
       try {
-        await ApiClient.rpc('iq_remove_contact', {'p_friend': num});
-        done = true;
-      } catch (_) {
-        // احتياط: حذف مباشر من جدول جهات الاتصال بالاتجاهين
-        try {
-          await ApiClient.deleteRows('contacts', {
-            'owner_number': 'eq.$me',
-            'friend_number': 'eq.$num',
-          });
-          await ApiClient.deleteRows('contacts', {
-            'owner_number': 'eq.$num',
-            'friend_number': 'eq.$me',
-          });
-          done = true;
-        } catch (_) {}
-      }
-      if (done) ok++;
+        final r = await ApiClient.rpc('iq_remove_contact', {'p_friend': num});
+        if (r is Map && r['error'] != null) {
+          throw IqApiException('${r['error']}');
+        }
+        ok++;
+      } catch (_) {}
     }
     if (!mounted) return;
     if (ok > 0) {
@@ -5749,7 +6925,7 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
     if (_remote.isEmpty) return;
     setState(() => _loading = true);
     try {
-      final url = await ApiClient.resolveFileUrl(_remote);
+      final url = await ApiClient.resolveStorageUrl(_remote);
       final ok = await launchUrl(
         Uri.parse(url),
         mode: LaunchMode.externalApplication,
@@ -5766,7 +6942,7 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
     if (_remote.isEmpty) return;
     setState(() => _loading = true);
     try {
-      final url = await ApiClient.resolveFileUrl(_remote);
+      final url = await ApiClient.resolveStorageUrl(_remote);
       if (!mounted) return;
       await Navigator.push(
         context,
@@ -5792,7 +6968,7 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
       _active = this;
       if (_p == null) {
         setState(() => _loading = true);
-        final url = await ApiClient.resolveFileUrl(_remote);
+        final url = await ApiClient.resolveStorageUrl(_remote);
         final p = AudioPlayer();
         _p = p;
         p.onPlayerStateChanged.listen((st) {
@@ -6334,16 +7510,24 @@ class _NotesScreenState extends State<NotesScreen> {
     _load();
   }
 
+  String get _key => 'notes_text_${LocalStore.personalNumber}';
+
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
-    _ctrl.text = p.getString('notes_text') ?? '';
+    var text = p.getString(_key);
+    if (text == null) {
+      text = p.getString('notes_text') ?? '';
+      if (text.isNotEmpty) await p.setString(_key, text);
+      await p.remove('notes_text');
+    }
+    _ctrl.text = text;
     _size = p.getDouble('notes_font') ?? 18;
     if (mounted) setState(() {});
   }
 
   Future<void> _saveText() async {
     final p = await SharedPreferences.getInstance();
-    await p.setString('notes_text', _ctrl.text);
+    await p.setString(_key, _ctrl.text);
   }
 
   Future<void> _setSize(double v) async {
@@ -6356,7 +7540,7 @@ class _NotesScreenState extends State<NotesScreen> {
   @override
   void dispose() {
     final t = _ctrl.text;
-    SharedPreferences.getInstance().then((p) => p.setString('notes_text', t));
+    SharedPreferences.getInstance().then((p) => p.setString(_key, t));
     _ctrl.dispose();
     super.dispose();
   }
@@ -6388,6 +7572,7 @@ class _NotesScreenState extends State<NotesScreen> {
                   child: Row(
                     children: [
                       IconButton(
+                        tooltip: 'تصغير الخط',
                         icon: const Icon(Icons.text_decrease, color: kRoyal),
                         onPressed: () => _setSize(_size - 2),
                       ),
@@ -6403,6 +7588,7 @@ class _NotesScreenState extends State<NotesScreen> {
                         ),
                       ),
                       IconButton(
+                        tooltip: 'تكبير الخط',
                         icon: const Icon(Icons.text_increase, color: kRoyal),
                         onPressed: () => _setSize(_size + 2),
                       ),
@@ -6438,6 +7624,7 @@ class _NotesScreenState extends State<NotesScreen> {
                     ),
                     child: TextField(
                       controller: _ctrl,
+                      maxLength: 20000,
                       expands: true,
                       maxLines: null,
                       minLines: null,
@@ -6489,11 +7676,12 @@ Future<void> reportUserFlow(
   );
   if (reason == null) return;
   try {
-    await ApiClient.rpc('iq_report', {
+    final r = await ApiClient.rpc('iq_report', {
       'p_reported': number,
       'p_reason': reason,
       'p_message_id': messageId,
     });
+    if (r is Map && r['error'] != null) throw IqApiException('${r['error']}');
     messenger.showSnackBar(
       const SnackBar(content: Text('تم ارسال البلاغ، شكرا لك')),
     );
@@ -6542,7 +7730,8 @@ Future<bool> blockUserFlow(
   );
   if (ok != true) return false;
   try {
-    await ApiClient.rpc('iq_block', {'p_user': number});
+    final r = await ApiClient.rpc('iq_block', {'p_user': number});
+    if (r is Map && r['error'] != null) throw IqApiException('${r['error']}');
     messenger.showSnackBar(SnackBar(content: Text('تم حظر $name')));
     return true;
   } catch (_) {
@@ -6591,7 +7780,8 @@ class _BlockedScreenState extends State<BlockedScreen> {
 
   Future<void> _unblock(String number) async {
     try {
-      await ApiClient.rpc('iq_unblock', {'p_user': number});
+      final r = await ApiClient.rpc('iq_unblock', {'p_user': number});
+      if (r is Map && r['error'] != null) throw IqApiException('${r['error']}');
       await _load();
     } catch (_) {
       if (!mounted) return;
@@ -6683,7 +7873,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
         _loading = false;
         _err = e.message == 'not_admin'
             ? 'هذا الحساب ليس حساب إدارة'
-            : 'تعذر التحميل: ${e.message}';
+            : iqErrorText(e);
       });
     } catch (_) {
       if (!mounted) return;
@@ -6799,6 +7989,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
           onChanged: (v) => number = v.trim(),
           keyboardType: TextInputType.number,
           maxLength: 9,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           textDirection: TextDirection.ltr,
           decoration: const InputDecoration(
             hintText: 'الرقم الشخصي - 9 ارقام',
@@ -6825,12 +8016,13 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
     final text = await _askText('رسالة إلى $number');
     if (text == null) return;
     try {
-      await ApiClient.rpc('iq_admin_send', {'p_text': text, 'p_number': number});
+      final r = await ApiClient.rpc('iq_admin_send', {'p_text': text, 'p_number': number});
+      if (r is Map && r['error'] != null) throw IqApiException('${r['error']}');
       _say('تم الإرسال');
     } on FormatException catch (e) {
       _say(e.message == 'user_not_found'
           ? 'لا يوجد مشترك بهذا الرقم'
-          : 'تعذر الإرسال: ${e.message}');
+          : iqErrorText(e));
     } catch (_) {
       _say('تعذر الاتصال بالخادم');
     }
@@ -6867,7 +8059,8 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
     final text = await _askText('رسالة إلى مجموعة ${g['name']}');
     if (text == null) return;
     try {
-      await ApiClient.rpc('iq_admin_send', {'p_text': text, 'p_group': g['id']});
+      final r = await ApiClient.rpc('iq_admin_send', {'p_text': text, 'p_group': g['id']});
+      if (r is Map && r['error'] != null) throw IqApiException('${r['error']}');
       _say('تم الإرسال إلى المجموعة');
     } catch (_) {
       _say('تعذر الإرسال، حاول مرة اخرى');
@@ -6903,11 +8096,14 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
     final id = '${r['id']}';
     setState(() => _busyId = id);
     try {
-      await ApiClient.rpc('iq_report_action', {
+      final result = await ApiClient.rpc('iq_report_action', {
         'p_report_id': r['id'],
         'p_action': action,
         if (text != null) 'p_text': text,
       });
+      if (result is Map && result['error'] != null) {
+        throw IqApiException('${result['error']}');
+      }
       await _load();
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -6957,7 +8153,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
         _signupsLoading = false;
         _signupsErr = e.message == 'not_admin'
             ? 'هذا الحساب ليس حساب إدارة'
-            : 'تعذر التحميل: ${e.message}';
+            : iqErrorText(e);
       });
     } catch (_) {
       if (!mounted) return;
@@ -7297,7 +8493,11 @@ class _Screen5ChatState extends State<Screen5Chat>
   int _tick = 0;
   int _namesTried = 0;
   Timer? _timer;
+  Timer? _draftTimer;
   bool _bgChat = false; // التطبيق في الخلفية: نوقف الجلب الدوري
+  bool _hasOlder = true;
+  bool _loadingOlder = false;
+  bool _showJumpDown = false;
 
   // ---- الرسائل الصوتية ----
   static const int _maxVoiceSecs = 150; // دقيقتان ونصف
@@ -7310,6 +8510,7 @@ class _Screen5ChatState extends State<Screen5Chat>
 
   bool get _isGroup => widget.groupId != null;
   bool get _isSystem => !_isGroup && widget.friendNumber == kSystemNumber;
+  String get _convId => _isGroup ? 'g:${widget.groupId}' : 'u:${widget.friendNumber}';
 
   String _senderName(String n) =>
       n == kSystemNumber ? kSystemName : (_names[n] ?? n);
@@ -7319,7 +8520,15 @@ class _Screen5ChatState extends State<Screen5Chat>
     super.initState();
     _online = widget.isOnline;
     if (_isGroup) _loadNames();
+    _ctrl.addListener(_onDraftChanged);
     if (!_isGroup && !_isSystem) _ctrl.addListener(_onTypingChanged);
+    DraftStore.get(_convId).then((draft) {
+      if (mounted && draft.isNotEmpty && _ctrl.text.isEmpty) {
+        _ctrl.text = draft;
+        _ctrl.selection = TextSelection.collapsed(offset: draft.length);
+      }
+    });
+    _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addObserver(this);
     Sfx.prepare(); // تجهيز صوت الارسال قبل اول رسالة
     _load();
@@ -7332,8 +8541,25 @@ class _Screen5ChatState extends State<Screen5Chat>
   }
 
   // يرسل اشارة "اكتب" للخادم بحد اقصى كل 3 ثوانٍ اثناء الكتابة الفعلية
+  void _onDraftChanged() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 350), () {
+      DraftStore.set(_convId, _ctrl.text);
+    });
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final nearBottom =
+        _scroll.position.pixels >= _scroll.position.maxScrollExtent - 240;
+    if (_showJumpDown == nearBottom && mounted) {
+      setState(() => _showJumpDown = !nearBottom);
+    }
+    if (_scroll.position.pixels <= 80) _loadOlder();
+  }
+
   void _onTypingChanged() {
-    if (_isGroup) return;
+    if (_isGroup || PrivacyPrefs.hideTyping) return;
     if (_ctrl.text.trim().isEmpty) return;
     final now = DateTime.now();
     if (now.difference(_lastTypingPing).inSeconds < 3) return;
@@ -7376,6 +8602,10 @@ class _Screen5ChatState extends State<Screen5Chat>
     _recTimer?.cancel();
     _recorder?.dispose();
     _timer?.cancel();
+    _draftTimer?.cancel();
+    DraftStore.set(_convId, _ctrl.text);
+    _scroll.removeListener(_onScroll);
+    _ctrl.removeListener(_onDraftChanged);
     _ctrl.removeListener(_onTypingChanged);
     _ctrl.dispose();
     _scroll.dispose();
@@ -7438,6 +8668,7 @@ class _Screen5ChatState extends State<Screen5Chat>
           'is_read': 'eq.false',
         },
         {'is_read': true},
+        retrySafe: true,
       );
     } catch (_) {}
   }
@@ -7447,7 +8678,7 @@ class _Screen5ChatState extends State<Screen5Chat>
     if (_peerBusy) return;
     _peerBusy = true;
     try {
-      final r = await ApiClient.rpc('iq_peer_state', {'p_peer': widget.friendNumber});
+      final r = await ApiClient.rpc('iq_peer_state', {'p_peer': widget.friendNumber}, idempotent: true);
       if (r is Map && mounted) {
         final on = presenceOnline(r);
         final ty = r['typing'] == true;
@@ -7460,6 +8691,57 @@ class _Screen5ChatState extends State<Screen5Chat>
       }
     } catch (_) {}
     _peerBusy = false;
+  }
+
+  Future<void> _loadOlder() async {
+    if (_loadingOlder || !_hasOlder || _raw.isEmpty) return;
+    final oldest = _raw
+        .map((m) => int.tryParse('${m['id']}') ?? 0)
+        .where((id) => id > 0)
+        .fold<int>(1 << 62, min);
+    if (oldest == 1 << 62) return;
+    _loadingOlder = true;
+    final beforeExtent = _scroll.hasClients ? _scroll.position.maxScrollExtent : 0.0;
+    final beforePixels = _scroll.hasClients ? _scroll.position.pixels : 0.0;
+    try {
+      final me = LocalStore.personalNumber;
+      final peer = widget.friendNumber;
+      final rows = await ApiClient.getRows('messages', {
+        'select': '*',
+        if (_isGroup)
+          'group_id': 'eq.${widget.groupId}'
+        else
+          'or':
+              '(and(sender_number.eq.$me,receiver_number.eq.$peer),and(sender_number.eq.$peer,receiver_number.eq.$me))',
+        'id': 'lt.$oldest',
+        'order': 'id.desc',
+        'limit': '100',
+      });
+      final older = rows.reversed.toList();
+      if (older.length < 100) _hasOlder = false;
+      if (older.isNotEmpty && mounted) {
+        final seen = <String>{for (final m in _raw) '${m['id']}'};
+        _raw = [
+          ...older.where((m) => !seen.contains('${m['id']}')),
+          ..._raw,
+        ];
+        _msgs = _raw
+            .where((m) =>
+                !(m['sender_number'] == me && m['hidden_for_sender'] == true) &&
+                !isGameInviteMsg(m))
+            .toList();
+        setState(() {});
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_scroll.hasClients) {
+            final delta = _scroll.position.maxScrollExtent - beforeExtent;
+            _scroll.jumpTo(beforePixels + delta);
+          }
+        });
+      }
+    } catch (_) {
+    } finally {
+      _loadingOlder = false;
+    }
   }
 
   Future<void> _load() async {
@@ -7539,9 +8821,10 @@ class _Screen5ChatState extends State<Screen5Chat>
           fresh.add(row);
         }
         final all = [..._raw, ...fresh];
-        res = all.length > 150 ? all.sublist(all.length - 150) : all;
+        final keep = max(150, _raw.length);
+        res = all.length > keep ? all.sublist(all.length - keep) : all;
       } else {
-        res = (await ApiClient.getRows('messages', {
+        final latest = (await ApiClient.getRows('messages', {
           'select': '*',
           ...convFilter,
           'order': 'created_at.desc',
@@ -7549,11 +8832,25 @@ class _Screen5ChatState extends State<Screen5Chat>
         }))
             .reversed
             .toList();
+        if (latest.length < 150) _hasOlder = false;
+        if (_raw.isEmpty) {
+          res = latest;
+        } else {
+          final latestIds = <String>{for (final m in latest) '${m['id']}'};
+          final olderKept = _raw.where((m) {
+            final id = int.tryParse('${m['id']}') ?? 0;
+            final firstLatest = latest.isEmpty
+                ? 0
+                : int.tryParse('${latest.first['id']}') ?? 0;
+            return id > 0 && id < firstLatest && !latestIds.contains('${m['id']}');
+          }).toList();
+          res = [...olderKept, ...latest];
+        }
         _lastEditPoll = DateTime.now().toUtc();
         if (!_isGroup) {
           // حالة الصديق: متصل/غير متصل + هل يكتب الان، بطلب واحد
           try {
-            final r = await ApiClient.rpc('iq_peer_state', {'p_peer': peer});
+            final r = await ApiClient.rpc('iq_peer_state', {'p_peer': peer}, idempotent: true);
             if (r is Map) {
               _online = presenceOnline(r);
               _typing = r['typing'] == true;
@@ -7640,8 +8937,7 @@ class _Screen5ChatState extends State<Screen5Chat>
         'is_read': false,
         // معرّف فريد لكل رسالة: إذا أعاد التطبيق الارسال بعد تأخر الشبكة
         // يرفضه الخادم (409) فلا تتكرر الرسالة
-        'client_id':
-            '${LocalStore.personalNumber}-${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 30)}',
+        'client_id': '${LocalStore.personalNumber}-${iqSecureId()}',
       };
 
   int _maxKnownId() {
@@ -7665,10 +8961,15 @@ class _Screen5ChatState extends State<Screen5Chat>
       if (p['local_path'] == null) {
         for (final m in _msgs) {
           final id = int.tryParse('${m['id']}') ?? 0;
-          if (id <= base || used.contains(id)) continue;
-          if (m['sender_number'] == me &&
-              m['content'] == p['content'] &&
-              m['message_type'] == p['message_type']) {
+          if (used.contains(id)) continue;
+          final sameClient = p['client_id'] != null &&
+              m['client_id'] != null &&
+              '${m['client_id']}' == '${p['client_id']}';
+          if (!sameClient && id <= base) continue;
+          if (sameClient ||
+              (m['sender_number'] == me &&
+                  m['content'] == p['content'] &&
+                  m['message_type'] == p['message_type'])) {
             used.add(id);
             matched = true;
             break;
@@ -7693,21 +8994,32 @@ class _Screen5ChatState extends State<Screen5Chat>
 
   Future<void> _send(String type, String content) async {
     final msg = _base(type, content);
+    await _deliverPending(msg);
+  }
+
+  Future<void> _deliverPending(Map<String, dynamic> msg) async {
     _pbase[msg] = _maxKnownId();
-    setState(() {
-      _showPanel = false;
-      _pending.add(msg);
-    });
+    if (!_pending.contains(msg)) {
+      setState(() {
+        _showPanel = false;
+        _pending.add(msg);
+      });
+    } else {
+      setState(() => msg['failed'] = false);
+    }
     _scrollToEnd();
-    // الصوت بعد رسم الرسالة مباشرة: تشغيله اثناء بناء الشاشة كان يقطع بدايته
     WidgetsBinding.instance.addPostFrameCallback((_) => Sfx.play(SfxKind.send));
     try {
-      _mergeSent(await ApiClient.insertReturning('messages', msg));
+      final toSend = Map<String, dynamic>.from(msg)
+        ..remove('local_path')
+        ..remove('failed');
+      _mergeSent(await ApiClient.insertReturning('messages', toSend));
+      _pending.remove(msg);
+      _pbase.remove(msg);
     } catch (e) {
-      _snack('تعذر ارسال الرسالة\n$e', seconds: 6);
+      msg['failed'] = true;
+      _snack('تعذر إرسال الرسالة. اضغط إعادة الإرسال أسفلها.', seconds: 6);
     }
-    _pending.remove(msg);
-    _pbase.remove(msg);
     if (mounted) {
       setState(() {});
       _scrollToEnd();
@@ -7717,11 +9029,20 @@ class _Screen5ChatState extends State<Screen5Chat>
   Future<void> _sendText(String text) async {
     final t = text.trim();
     if (t.isEmpty) return;
+    if (t.length > 4000) {
+      _snack('الرسالة أطول من 4000 حرف');
+      return;
+    }
     _ctrl.clear();
+    await DraftStore.remove(_convId);
     await _send('text', t);
   }
 
   void _insertEmoji(String e) {
+    if (_ctrl.text.length + e.length > 4000) {
+      _snack('الرسالة أطول من 4000 حرف');
+      return;
+    }
     final t = _ctrl.text + e;
     _ctrl.value = TextEditingValue(
       text: t,
@@ -7745,11 +9066,11 @@ class _Screen5ChatState extends State<Screen5Chat>
     _scrollToEnd();
     try {
       final name = await ApiClient.uploadImage(File(f.path));
-      final toSend = _base('image', '[صورة]');
+      final toSend = Map<String, dynamic>.from(msg)..remove('local_path');
       toSend['image_path'] = name;
       _mergeSent(await ApiClient.insertReturning('messages', toSend));
     } catch (e) {
-      _snack('تعذر ارسال الصورة\n$e', seconds: 8);
+      _snack(iqErrorText(e), seconds: 8);
     }
     _pending.remove(msg);
     if (mounted) {
@@ -7800,25 +9121,18 @@ class _Screen5ChatState extends State<Screen5Chat>
 
   // بدء التسجيل: اضغط الميكروفون ثم ✓ للارسال او ✕ للالغاء
   Future<void> _sendLocation() async {
-    try {
-      var p = await Geolocator.checkPermission();
-      if (p == LocationPermission.denied) {
-        p = await Geolocator.requestPermission();
-      }
-      if (p == LocationPermission.denied ||
-          p == LocationPermission.deniedForever) {
-        _snack('لم يتم منح صلاحية الموقع');
-        return;
-      }
-      _snack('جارٍ تحديد الموقع...');
-      final pos = await Geolocator.getCurrentPosition();
-      await _send(
-        'location',
-        '${pos.latitude.toStringAsFixed(6)},${pos.longitude.toStringAsFixed(6)}',
-      );
-    } catch (e) {
-      _snack('تعذر تحديد الموقع\n$e', seconds: 5);
-    }
+    _snack('جارٍ تحديد الموقع...');
+    final place = await ensureIqPlace(
+      context,
+      purpose: 'إرسال موقعك في المحادثة',
+      accuracy: LocationAccuracy.high,
+      allowManual: false,
+    );
+    if (place == null) return;
+    await _send(
+      'location',
+      '${place.lat.toStringAsFixed(6)},${place.lng.toStringAsFixed(6)}',
+    );
   }
 
   Widget _locationCard(double? lat, double? lng) {
@@ -7977,13 +9291,13 @@ class _Screen5ChatState extends State<Screen5Chat>
     _scrollToEnd();
     try {
       final stored = await ApiClient.uploadFile(file, name);
-      final toSend = _base('audio', content);
+      final toSend = Map<String, dynamic>.from(msg)..remove('local_path');
       toSend['image_path'] = stored;
       _mergeSent(await ApiClient.insertReturning('messages', toSend));
       WidgetsBinding.instance
           .addPostFrameCallback((_) => Sfx.play(SfxKind.send));
     } catch (e) {
-      _snack('تعذر ارسال الرسالة الصوتية\n$e', seconds: 8);
+      _snack(iqErrorText(e), seconds: 8);
     }
     _pending.remove(msg);
     try {
@@ -8058,7 +9372,7 @@ class _Screen5ChatState extends State<Screen5Chat>
         r = await FilePicker.platform.pickFiles(type: FileType.any);
       }
     } catch (e) {
-      _snack('تعذر فتح مختار الملفات\n$e', seconds: 6);
+      _snack(iqErrorText(e), seconds: 6);
       return;
     }
     if (r == null || r.files.isEmpty) return;
@@ -8073,7 +9387,8 @@ class _Screen5ChatState extends State<Screen5Chat>
           seconds: 5);
       return;
     }
-    final content = '${f.name}||${f.size}';
+    final cleanName = iqCleanDisplayText(f.name.replaceAll('||', ' '), maxLength: 120);
+    final content = '$cleanName||${f.size}';
     final msg = {
       ..._base(kind, content),
       'local_path': path,
@@ -8084,12 +9399,12 @@ class _Screen5ChatState extends State<Screen5Chat>
     });
     _scrollToEnd();
     try {
-      final stored = await ApiClient.uploadFile(File(path), f.name);
-      final toSend = _base(kind, content);
+      final stored = await ApiClient.uploadFile(File(path), cleanName);
+      final toSend = Map<String, dynamic>.from(msg)..remove('local_path');
       toSend['image_path'] = stored;
       _mergeSent(await ApiClient.insertReturning('messages', toSend));
     } catch (e) {
-      _snack('تعذر ارسال الملف\n$e', seconds: 8);
+      _snack(iqErrorText(e), seconds: 8);
     }
     _pending.remove(msg);
     if (mounted) {
@@ -8105,17 +9420,33 @@ class _Screen5ChatState extends State<Screen5Chat>
     try {
       await ApiClient.updateRows(
         'messages',
-        {'id': 'eq.$id'},
+        {
+          'id': 'eq.$id',
+          'sender_number': 'eq.${LocalStore.personalNumber}',
+        },
         {'hidden_for_sender': true},
+        retrySafe: true,
       );
       if (mounted) setState(() => _msgs.removeWhere((x) => x['id'] == id));
     } catch (e) {
-      _snack('تعذر حذف الرسالة. تاكد من تشغيل كود SQL الجديد\n$e', seconds: 6);
+      _snack(iqErrorText(e), seconds: 6);
     }
   }
 
+  Future<void> _copyMessage(Map m) async {
+    final type = '${m['message_type'] ?? 'text'}';
+    var text = '${m['content'] ?? ''}';
+    if (type == 'file' || type == 'audio' || type == 'video') {
+      text = text.split('||').first;
+    }
+    if (text.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    _snack('تم النسخ ✅');
+  }
+
   void _otherMsgMenu(Map m) {
-    final isText = (m['message_type'] ?? 'text') == 'text';
+    final isText = ['text', 'location', 'file', 'audio', 'video']
+        .contains('${m['message_type'] ?? 'text'}');
     final sender = (m['sender_number'] ?? '').toString();
     final name = _isGroup ? _senderName(sender) : widget.friendName;
     showModalBottomSheet(
@@ -8129,10 +9460,8 @@ class _Screen5ChatState extends State<Screen5Chat>
                 leading: const Icon(Icons.copy),
                 title: const Text('نسخ'),
                 onTap: () {
-                  Clipboard.setData(
-                    ClipboardData(text: (m['content'] ?? '').toString()),
-                  );
                   Navigator.pop(c);
+                  _copyMessage(m);
                 },
               ),
             if (sender != kSystemNumber) ...[
@@ -8198,6 +9527,7 @@ class _Screen5ChatState extends State<Screen5Chat>
         content: TextField(
           controller: ctrl,
           autofocus: true,
+          maxLength: 4000,
           maxLines: 3,
           decoration: const InputDecoration(hintText: 'اكتب النص الجديد'),
         ),
@@ -8213,17 +9543,36 @@ class _Screen5ChatState extends State<Screen5Chat>
         ],
       ),
     );
-    if (ok != true || !mounted) return;
     final t = ctrl.text.trim();
+    ctrl.dispose();
+    if (ok != true || !mounted) return;
     if (t.isEmpty || t == (m['content'] ?? '').toString()) return;
+    if (t.length > 4000) {
+      _snack('الرسالة أطول من 4000 حرف');
+      return;
+    }
     try {
       final ts = DateTime.now().toUtc().toIso8601String();
-      await ApiClient.updateRows('messages', {
-        'id': 'eq.${m['id']}',
-      }, {
-        'content': t,
-        'edited_at': ts,
-      });
+      final rows = await ApiClient.updateRows(
+        'messages',
+        {
+          'id': 'eq.${m['id']}',
+          'sender_number': 'eq.${LocalStore.personalNumber}',
+          'message_type': 'eq.text',
+          'edited_at': 'is.null',
+        },
+        {
+          'content': t,
+          'edited_at': ts,
+        },
+        returnRepresentation: true,
+      );
+      if (rows.isEmpty) {
+        _snack('تعذر التعديل — ربما انتهت مدة الـ 10 ثوانٍ', seconds: 4);
+        _forceFull = true;
+        _load();
+        return;
+      }
       if (!mounted) return;
       setState(() {
         m['content'] = t;
@@ -8242,6 +9591,16 @@ class _Screen5ChatState extends State<Screen5Chat>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (['text', 'location', 'file', 'audio', 'video']
+                .contains('${m['message_type'] ?? 'text'}'))
+              ListTile(
+                leading: const Icon(Icons.copy, color: kRoyal),
+                title: const Text('نسخ'),
+                onTap: () {
+                  Navigator.pop(c);
+                  _copyMessage(m);
+                },
+              ),
             if (canEdit)
               ListTile(
                 leading: const Icon(Icons.edit, color: kRoyal),
@@ -8271,32 +9630,90 @@ class _Screen5ChatState extends State<Screen5Chat>
   }
 
   void _showMembers() {
+    var query = '';
     showDialog(
       context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('الاعضاء'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: ListView(
-            shrinkWrap: true,
-            children: _names.entries
-                .map(
-                  (e) => ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.person),
-                    title: Text(e.value),
-                    subtitle: Text(e.key, textDirection: TextDirection.ltr),
+      builder: (c) => StatefulBuilder(
+        builder: (c, setD) {
+          final entries = _names.entries
+              .where((e) => iqMatchesSearch('${e.value} ${e.key}', query))
+              .toList();
+          return AlertDialog(
+            title: Text('الأعضاء (${_names.length})'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                    maxLength: 80,
+                    onChanged: (v) => setD(() => query = v),
+                    decoration: const InputDecoration(
+                      hintText: 'ابحث عن عضو',
+                      prefixIcon: Icon(Icons.search),
+                    ),
                   ),
-                )
-                .toList(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c),
-            child: const Text('اغلاق'),
-          ),
-        ],
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: entries
+                          .map(
+                            (e) => ListTile(
+                              dense: true,
+                              leading: const Icon(Icons.person),
+                              title: Text(e.value),
+                              subtitle: Text(
+                                e.key,
+                                textDirection: TextDirection.ltr,
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'نسخ الرقم',
+                                    icon: const Icon(Icons.copy, size: 18),
+                                    onPressed: () async {
+                                      await Clipboard.setData(
+                                        ClipboardData(text: e.key),
+                                      );
+                                      _snack('تم نسخ الرقم');
+                                    },
+                                  ),
+                                  if (e.key != LocalStore.personalNumber)
+                                    IconButton(
+                                      tooltip: 'محادثة فردية',
+                                      icon: const Icon(Icons.chat, size: 18),
+                                      onPressed: () {
+                                        Navigator.pop(c);
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (_) => Screen5Chat(
+                                              friendName: e.value,
+                                              friendNumber: e.key,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                ],
+                              ),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c),
+                child: const Text('إغلاق'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -8308,7 +9725,7 @@ class _Screen5ChatState extends State<Screen5Chat>
       return Image.file(File(local), width: w, height: h, fit: fit);
     }
     if (remote.isNotEmpty && !remote.startsWith('/')) {
-      return RemoteImage(name: remote, width: w, height: h, fit: fit);
+      return RemoteImage(name: remote, width: w, height: h, fit: fit, privateImage: true);
     }
     if (remote.startsWith('/') && File(remote).existsSync()) {
       return Image.file(File(remote), width: w, height: h, fit: fit);
@@ -8403,18 +9820,37 @@ class _Screen5ChatState extends State<Screen5Chat>
           ],
           if (time.isNotEmpty && icon is! SizedBox) const SizedBox(width: 4),
           icon,
+          if (m['failed'] == true) ...[
+            const SizedBox(width: 6),
+            Semantics(
+              button: true,
+              label: 'إعادة إرسال الرسالة',
+              child: InkWell(
+                onTap: () => _deliverPending(m is Map<String, dynamic> ? m : Map<String, dynamic>.from(m)),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.refresh, size: 15, color: Colors.red),
+                    SizedBox(width: 2),
+                    Text(
+                      'فشل الإرسال - إعادة',
+                      style: TextStyle(fontSize: 11, color: Colors.red),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           if ((m['message_type'] ?? 'text') == 'text')
-            GestureDetector(
-              onTap: () {
-                Clipboard.setData(
-                  ClipboardData(text: (m['content'] ?? '').toString()),
-                );
-                _snack('تم النسخ ✅');
-              },
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 6),
-                child:
-                    Icon(Icons.copy, size: 13, color: Colors.black38),
+            Semantics(
+              button: true,
+              label: 'نسخ الرسالة',
+              child: InkWell(
+                onTap: () => _copyMessage(m),
+                child: const Padding(
+                  padding: EdgeInsets.all(6),
+                  child: Icon(Icons.copy, size: 15, color: Colors.black45),
+                ),
               ),
             ),
         ],
@@ -8533,7 +9969,7 @@ class _Screen5ChatState extends State<Screen5Chat>
           ],
         ),
         actions: [
-          IconButton(icon: const Icon(Icons.people), onPressed: _showMembers),
+          IconButton(tooltip: 'أعضاء المجموعة', icon: const Icon(Icons.people), onPressed: _showMembers),
         ],
       );
     }
@@ -8557,6 +9993,7 @@ class _Screen5ChatState extends State<Screen5Chat>
       center: false,
       actions: [
         PopupMenuButton<int>(
+          tooltip: 'خيارات المحادثة',
           icon: const Icon(Icons.more_vert),
           onSelected: (v) async {
             if (v == 1) {
@@ -8618,14 +10055,18 @@ class _Screen5ChatState extends State<Screen5Chat>
                 textDirection: TextDirection.ltr,
               ),
               const SizedBox(width: 6),
-              // النقطة الملونة فقط تبيّن الحالة (بدون نص متصل/غير متصل)
               Container(
                 width: 9,
                 height: 9,
                 decoration: BoxDecoration(
-                  color: _online ? Colors.greenAccent : Colors.redAccent,
+                  color: _online ? Colors.greenAccent : Colors.grey,
                   shape: BoxShape.circle,
                 ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                _typing ? 'يكتب الآن' : (_online ? 'متصل' : 'غير متصل'),
+                style: const TextStyle(fontSize: 11, color: Colors.white70),
               ),
             ],
           ),
@@ -8647,6 +10088,13 @@ class _Screen5ChatState extends State<Screen5Chat>
     return Scaffold(
       backgroundColor: kBeige,
       appBar: _appBar(),
+      floatingActionButton: _showJumpDown
+          ? FloatingActionButton.small(
+              tooltip: 'النزول إلى آخر رسالة',
+              onPressed: _scrollToEnd,
+              child: const Icon(Icons.arrow_downward),
+            )
+          : null,
       body: Stack(
         children: [
           Positioned.fill(
@@ -8673,7 +10121,7 @@ class _Screen5ChatState extends State<Screen5Chat>
                       SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          'المحادثات محمية ولايمكن الاطلاع عليها من اي مستخدم',
+                          'المحادثات ليست مشفرة طرفاً لطرف؛ لا ترسل كلمات سر أو مفاتيح استرداد',
                           style: TextStyle(fontSize: 12, color: Colors.black54),
                         ),
                       ),
@@ -8691,10 +10139,19 @@ class _Screen5ChatState extends State<Screen5Chat>
                         itemCount: shown.length,
                         itemBuilder: (c, i) {
                           final m = shown[i] as Map;
+                          final day = DateTime.tryParse('${m['created_at'] ?? ''}')?.toLocal();
+                          final prevDay = i == 0
+                              ? null
+                              : DateTime.tryParse('${shown[i - 1]['created_at'] ?? ''}')?.toLocal();
+                          final showDay = day != null &&
+                              (prevDay == null ||
+                                  day.year != prevDay.year ||
+                                  day.month != prevDay.month ||
+                                  day.day != prevDay.day);
                           final isMine =
                               m['sender_number'] == LocalStore.personalNumber;
                           final sender = (m['sender_number'] ?? '').toString();
-                          return Align(
+                          final bubble = Align(
                             alignment: isMine
                                 ? Alignment.centerRight
                                 : Alignment.centerLeft,
@@ -8798,6 +10255,27 @@ class _Screen5ChatState extends State<Screen5Chat>
                           ),
                             ),
                           );
+                          return Column(
+                            children: [
+                              if (i == 0 && _hasOlder)
+                                TextButton.icon(
+                                  onPressed: _loadingOlder ? null : _loadOlder,
+                                  icon: const Icon(Icons.history),
+                                  label: Text(
+                                    _loadingOlder ? 'جار تحميل الأقدم...' : 'تحميل رسائل أقدم',
+                                  ),
+                                ),
+                              if (showDay)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 8),
+                                  child: Chip(
+                                    label: Text('${day!.day}/${day.month}/${day.year}'),
+                                    visualDensity: VisualDensity.compact,
+                                  ),
+                                ),
+                              bubble,
+                            ],
+                          );
                         },
                       ),
               ),
@@ -8830,6 +10308,7 @@ class _Screen5ChatState extends State<Screen5Chat>
                   child: _recording ? _recordingRow() : Row(
                     children: [
                       IconButton(
+                        tooltip: 'الرموز والملصقات',
                         icon: const Icon(
                           Icons.emoji_emotions_outlined,
                           color: kRoyal,
@@ -8839,16 +10318,19 @@ class _Screen5ChatState extends State<Screen5Chat>
                             setState(() => _showPanel = !_showPanel),
                       ),
                       IconButton(
+                        tooltip: 'إرسال صورة',
                         icon: const Icon(Icons.image_outlined, color: kRoyal),
                         onPressed: _sendImage,
                       ),
                       IconButton(
+                        tooltip: 'إرفاق ملف أو موقع',
                         icon: const Icon(Icons.attach_file, color: kRoyal),
                         onPressed: _attachMenu,
                       ),
                       Expanded(
                         child: TextField(
                           controller: _ctrl,
+                          maxLength: 4000,
                           minLines: 1,
                           maxLines: 4,
                           style: GoogleFonts.notoSansArabic(
@@ -8857,6 +10339,7 @@ class _Screen5ChatState extends State<Screen5Chat>
                             color: Colors.black87,
                           ),
                           decoration: InputDecoration(
+                            counterText: '',
                             hintText: 'اكتب رسالتك...',
                             hintStyle: GoogleFonts.notoSansArabic(
                               fontSize: 15,
@@ -8879,10 +10362,14 @@ class _Screen5ChatState extends State<Screen5Chat>
                         valueListenable: _ctrl,
                         builder: (c, v, _) {
                           final empty = v.text.trim().isEmpty;
-                          return GestureDetector(
-                            onTap: empty
-                                ? _startRecording
-                                : () => _sendText(_ctrl.text),
+                          return Semantics(
+                            button: true,
+                            label: empty ? 'تسجيل رسالة صوتية' : 'إرسال الرسالة',
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: empty
+                                  ? _startRecording
+                                  : () => _sendText(_ctrl.text),
                             child: Container(
                               width: 46,
                               height: 46,
@@ -8905,6 +10392,7 @@ class _Screen5ChatState extends State<Screen5Chat>
                                 color: Colors.white,
                                 size: 22,
                               ),
+                            ),
                             ),
                           );
                         },
@@ -10431,10 +11919,15 @@ class _TriviaScreenState extends State<TriviaScreen> {
 // معرّفات وحدة البانر: الحقيقي لحسابك، والاختباري الرسمي من Google
 const String kAdBannerRealId = 'ca-app-pub-7799109754295450/4948210238';
 const String kAdBannerTestId = 'ca-app-pub-3940256099942544/6300978111';
-// اجعلها true لتجربة بانر اختباري (يظهر عليه Test Ad) دون المساس بحسابك
-const bool kAdsTestMode = true;
-// يعرض سبب فشل الاعلان تحت الزر اثناء التجربة. اجعلها false قبل النشر
-const bool kShowAdErrors = true;
+// الإعلانات الاختبارية في Debug فقط، أو عند تمرير IQ_ADS_TEST=true لبناء داخلي.
+const bool kAdsTestMode = bool.fromEnvironment(
+  'IQ_ADS_TEST',
+  defaultValue: kDebugMode,
+);
+const bool kShowAdErrors = bool.fromEnvironment(
+  'IQ_ADS_DEBUG_ERRORS',
+  defaultValue: kDebugMode,
+);
 // معرفات الاعلان البيني (كامل الشاشة): اترك الحقيقي فارغاً حتى تنشئ وحدة Interstitial في AdMob
 const String kAdInterstitialRealId =
     'ca-app-pub-7799109754295450/9332417611';
@@ -10454,11 +11947,21 @@ class _GameBannerAdState extends State<GameBannerAd> {
   String _status = 'جاري تحميل الاعلان...';
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_started) return;
+  void initState() {
+    super.initState();
+    Ads.ready.addListener(_maybeLoad);
+  }
+
+  void _maybeLoad() {
+    if (!Ads.ready.value || _started) return;
     _started = true;
     _loadAd();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _maybeLoad();
   }
 
   Future<void> _loadAd() async {
@@ -10497,12 +12000,14 @@ class _GameBannerAdState extends State<GameBannerAd> {
 
   @override
   void dispose() {
+    Ads.ready.removeListener(_maybeLoad);
     _bannerAd?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!Ads.ready.value) return const SizedBox.shrink();
     if (!_isLoaded || _bannerAd == null) {
       if (!kShowAdErrors) return const SizedBox.shrink();
       return Padding(
@@ -10526,6 +12031,7 @@ class _GameBannerAdState extends State<GameBannerAd> {
 class GameAds {
   static InterstitialAd? _interstitial;
   static bool _loading = false;
+  static int _failures = 0;
   static DateTime _lastShown = DateTime.fromMillisecondsSinceEpoch(0);
 
   static String get _id =>
@@ -10533,7 +12039,9 @@ class GameAds {
 
   static void loadInterstitial() {
     final id = _id;
-    if (id.isEmpty || _interstitial != null || _loading) return;
+    if (!Ads.ready.value || id.isEmpty || _interstitial != null || _loading) {
+      return;
+    }
     _loading = true;
     InterstitialAd.load(
       adUnitId: id,
@@ -10541,6 +12049,7 @@ class GameAds {
       adLoadCallback: InterstitialAdLoadCallback(
         onAdLoaded: (ad) {
           _loading = false;
+          _failures = 0;
           _interstitial = ad;
           ad.fullScreenContentCallback = FullScreenContentCallback(
             onAdDismissedFullScreenContent: (ad) {
@@ -10557,7 +12066,13 @@ class GameAds {
         },
         onAdFailedToLoad: (_) {
           _loading = false;
-          Future.delayed(const Duration(minutes: 2), loadInterstitial);
+          _failures++;
+          if (_failures <= 5) {
+            Future.delayed(
+              Duration(minutes: min(30, 2 << (_failures - 1))),
+              loadInterstitial,
+            );
+          }
         },
       ),
     );
@@ -10583,13 +12098,22 @@ class GameAds {
 
 // الموافقة الاعلانية UMP (GDPR) — تظهر تلقائياً لجمهور أوروبا فقط
 class Ads {
-  // تهيئة الإعلانات: موافقة UMP ثم SDK ثم تحميل الإعلان البيني
+  static final ValueNotifier<bool> ready = ValueNotifier<bool>(false);
+
   static Future<void> bootstrap() async {
     try {
       await _consent();
-    } catch (_) {}
-    await MobileAds.instance.initialize();
-    GameAds.loadInterstitial();
+      final canRequest = await ConsentInformation.instance.canRequestAds();
+      if (!canRequest) {
+        ready.value = false;
+        return;
+      }
+      await MobileAds.instance.initialize();
+      ready.value = true;
+      GameAds.loadInterstitial();
+    } catch (_) {
+      ready.value = false;
+    }
   }
 
   static Future<void> _consent() async {
@@ -10761,9 +12285,13 @@ class ServicesTab extends StatelessWidget {
               itemCount: _names.length,
               itemBuilder: (c, i) {
                 final col = _colors[i];
-                return GestureDetector(
-                  onTap: () => _open(c, i),
-                  child: Container(
+                return Semantics(
+                  button: true,
+                  label: _names[i],
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => _open(c, i),
+                    child: Container(
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(20),
                       boxShadow: [
@@ -10858,6 +12386,7 @@ class ServicesTab extends StatelessWidget {
                         ],
                       ),
                     ),
+                    ),
                   ),
                 );
               },
@@ -10942,6 +12471,7 @@ class _CalcToolScreenState extends State<CalcToolScreen> {
         _result = _eval(_expr);
         return;
       }
+      if (_expr.length >= 80) return;
       _expr += t;
       _result = '';
     });
@@ -11292,15 +12822,20 @@ class _QiblaToolScreenState extends State<QiblaToolScreen> {
   }
 
   Future<void> _locate() async {
-    try {
-      final pos = await Geolocator.getCurrentPosition();
-      if (!mounted) return;
-      setState(() => _qibla = _qiblaBearing(pos.latitude, pos.longitude));
-    } catch (_) {
-      if (!mounted) return;
-      setState(() =>
-          _err = 'تعذر تحديد موقعك — اسمح بالوصول للموقع ثم أعد المحاولة');
+    final place = await ensureIqPlace(
+      context,
+      purpose: 'حساب اتجاه القبلة',
+      accuracy: LocationAccuracy.medium,
+    );
+    if (!mounted) return;
+    if (place == null) {
+      setState(() => _err = 'تعذر تحديد موقعك أو اختيار مدينة');
+      return;
     }
+    setState(() {
+      _err = null;
+      _qibla = _qiblaBearing(place.lat, place.lng);
+    });
   }
 
   @override
@@ -11310,7 +12845,7 @@ class _QiblaToolScreenState extends State<QiblaToolScreen> {
     return GameScaffold(
       title: 'اتجاه القبلة',
       actions: [
-        IconButton(icon: const Icon(Icons.refresh), onPressed: _locate),
+        IconButton(tooltip: 'تحديث الموقع', icon: const Icon(Icons.refresh), onPressed: _locate),
       ],
       child: Center(
         child: Column(
@@ -11533,8 +13068,13 @@ class _PrayerToolScreenState extends State<PrayerToolScreen> {
       _err = null;
     });
     try {
-      final pos = await Geolocator.getCurrentPosition();
-      final coords = Coordinates(pos.latitude, pos.longitude);
+      final place = await ensureIqPlace(
+        context,
+        purpose: 'حساب مواقيت الصلاة',
+        accuracy: LocationAccuracy.low,
+      );
+      if (place == null) throw StateError('no_place');
+      final coords = Coordinates(place.lat, place.lng);
       final params = CalculationMethod.muslim_world_league.getParameters();
       final now = DateTime.now();
       final pt = PrayerTimes(coords, DateComponents.from(now), params);
@@ -11579,7 +13119,7 @@ class _PrayerToolScreenState extends State<PrayerToolScreen> {
     return GameScaffold(
       title: 'مواقيت الصلاة',
       actions: [
-        IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+        IconButton(tooltip: 'تحديث', icon: const Icon(Icons.refresh), onPressed: _load),
       ],
       child: _loading
           ? const Center(
@@ -11794,6 +13334,8 @@ class _ExchangeToolScreenState extends State<ExchangeToolScreen> {
   bool _loading = true;
   String? _err;
   Map<String, double> _rates = {};
+  DateTime? _updatedAt;
+  bool _stale = false;
   final _usdCtrl = TextEditingController();
   final _iqdCtrl = TextEditingController();
   bool _lockUsd = false, _lockIqd = false;
@@ -11813,28 +13355,59 @@ class _ExchangeToolScreenState extends State<ExchangeToolScreen> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _usdCtrl.dispose();
+    _iqdCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     setState(() {
-      _loading = true;
+      _loading = _rates.isEmpty;
       _err = null;
     });
     try {
+      final p = await SharedPreferences.getInstance();
+      final cachedRaw = p.getString('exchange_cache');
+      if (_rates.isEmpty && cachedRaw != null && cachedRaw.isNotEmpty) {
+        final cached = jsonDecode(cachedRaw);
+        if (cached is Map && cached['rates'] is Map) {
+          _rates = (cached['rates'] as Map)
+              .map((k, v) => MapEntry(k.toString(), (v as num).toDouble()));
+          _updatedAt = DateTime.tryParse('${cached['updated_at'] ?? ''}');
+          _stale = true;
+          if (mounted) setState(() => _loading = false);
+        }
+      }
       final r = await http
           .get(Uri.parse('https://open.er-api.com/v6/latest/USD'))
           .timeout(const Duration(seconds: 15));
-      final d = jsonDecode(r.body);
+      if (r.statusCode != 200) throw StateError('exchange_http');
+      final d = jsonDecode(utf8.decode(r.bodyBytes));
       if (d['result'] != 'success') throw Exception();
       final rates = (d['rates'] as Map)
           .map((k, v) => MapEntry(k.toString(), (v as num).toDouble()));
+      final updated = DateTime.tryParse('${d['time_last_update_utc'] ?? ''}') ??
+          DateTime.now();
+      await p.setString(
+        'exchange_cache',
+        jsonEncode({'rates': rates, 'updated_at': updated.toIso8601String()}),
+      );
       if (!mounted) return;
       setState(() {
         _rates = rates;
+        _updatedAt = updated;
+        _stale = false;
         _loading = false;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _err = 'تعذر جلب الأسعار — تحقق من اتصالك بالانترنت';
+        _stale = _rates.isNotEmpty;
+        _err = _rates.isEmpty
+            ? 'تعذر جلب الأسعار — تحقق من اتصالك بالانترنت'
+            : null;
         _loading = false;
       });
     }
@@ -11845,7 +13418,7 @@ class _ExchangeToolScreenState extends State<ExchangeToolScreen> {
     return GameScaffold(
       title: 'سعر الصرف',
       actions: [
-        IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+        IconButton(tooltip: 'تحديث', icon: const Icon(Icons.refresh), onPressed: _load),
       ],
       child: _loading
           ? const Center(
@@ -11882,6 +13455,12 @@ class _ExchangeToolScreenState extends State<ExchangeToolScreen> {
                         ],
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'سعر مرجعي عالمي من ExchangeRate-API، وليس سعر السوق العراقي. آخر تحديث: ${_updatedAt == null ? 'غير معروف' : iqRelativeTime(_updatedAt!.toIso8601String())}${_stale ? ' (بيانات محفوظة قديمة)' : ''}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
                     const SizedBox(height: 16),
                     Container(
                       padding: const EdgeInsets.all(14),
@@ -11893,6 +13472,7 @@ class _ExchangeToolScreenState extends State<ExchangeToolScreen> {
                         children: [
                           TextField(
                             controller: _usdCtrl,
+                            maxLength: 18,
                             keyboardType: TextInputType.number,
                             style: const TextStyle(color: Colors.white),
                             decoration: const InputDecoration(
@@ -11920,6 +13500,7 @@ class _ExchangeToolScreenState extends State<ExchangeToolScreen> {
                           const SizedBox(height: 12),
                           TextField(
                             controller: _iqdCtrl,
+                            maxLength: 18,
                             keyboardType: TextInputType.number,
                             style: const TextStyle(color: Colors.white),
                             decoration: const InputDecoration(
@@ -11996,6 +13577,8 @@ class _WeatherToolScreenState extends State<WeatherToolScreen> {
   String? _err;
   String _city = '';
   Map<String, dynamic>? _d;
+  DateTime? _updatedAt;
+  bool _stale = false;
 
   @override
   void initState() {
@@ -12023,43 +13606,80 @@ class _WeatherToolScreenState extends State<WeatherToolScreen> {
       _err = null;
     });
     try {
-      final pos = await Geolocator.getCurrentPosition(
-          locationSettings:
-              const LocationSettings(accuracy: LocationAccuracy.low));
-      try {
-        final gr = await http
-            .get(Uri.parse('https://api.bigdatacloud.net/data/reverse-geocode-client'
-                '?latitude=${pos.latitude.toStringAsFixed(4)}'
-                '&longitude=${pos.longitude.toStringAsFixed(4)}'
-                '&localityLanguage=ar'))
-            .timeout(const Duration(seconds: 8));
-        final gd = jsonDecode(gr.body);
-        _city = (gd['city'] ?? gd['locality'] ?? gd['principalSubdivision'] ?? '')
-            .toString()
-            .trim();
-      } catch (_) {
-        _city = '';
+      final place = await ensureIqPlace(
+        context,
+        purpose: 'عرض الطقس',
+        accuracy: LocationAccuracy.low,
+      );
+      if (place == null) throw StateError('no_place');
+      _city = place.name == 'موقعك الحالي' || place.name == 'آخر موقع معروف'
+          ? ''
+          : place.name;
+      final lat = place.lat.toStringAsFixed(2);
+      final lng = place.lng.toStringAsFixed(2);
+      final p = await SharedPreferences.getInstance();
+      final cacheKey = 'weather_cache_${lat}_$lng';
+      final cachedRaw = p.getString(cacheKey);
+      if (_d == null && cachedRaw != null && cachedRaw.isNotEmpty) {
+        final cached = jsonDecode(cachedRaw);
+        if (cached is Map && cached['data'] is Map) {
+          _d = Map<String, dynamic>.from(cached['data'] as Map);
+          _city = '${cached['city'] ?? _city}';
+          _updatedAt = DateTime.tryParse('${cached['updated_at'] ?? ''}');
+          _stale = true;
+          if (mounted) setState(() => _loading = false);
+        }
+      }
+      if (_city.isEmpty) {
+        try {
+          final gr = await http
+              .get(Uri.parse('https://api.bigdatacloud.net/data/reverse-geocode-client'
+                  '?latitude=$lat'
+                  '&longitude=$lng'
+                  '&localityLanguage=ar'))
+              .timeout(const Duration(seconds: 8));
+          if (gr.statusCode == 200) {
+            final gd = jsonDecode(utf8.decode(gr.bodyBytes));
+            _city = (gd['city'] ?? gd['locality'] ?? gd['principalSubdivision'] ?? '')
+                .toString()
+                .trim();
+          }
+        } catch (_) {}
       }
       final url = 'https://api.open-meteo.com/v1/forecast'
-          '?latitude=${pos.latitude.toStringAsFixed(4)}'
-          '&longitude=${pos.longitude.toStringAsFixed(4)}'
+          '?latitude=$lat'
+          '&longitude=$lng'
           '&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m'
           '&daily=weather_code,temperature_2m_max,temperature_2m_min'
           '&timezone=auto&forecast_days=5';
       final r = await http
           .get(Uri.parse(url), headers: {'Accept': 'application/json'})
           .timeout(const Duration(seconds: 20));
-      final d = jsonDecode(r.body) as Map<String, dynamic>;
+      if (r.statusCode != 200) throw StateError('weather_http');
+      final d = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
       if (!d.containsKey('current')) throw Exception();
+      _updatedAt = DateTime.now();
+      await p.setString(
+        cacheKey,
+        jsonEncode({
+          'data': d,
+          'city': _city,
+          'updated_at': _updatedAt!.toIso8601String(),
+        }),
+      );
       if (!mounted) return;
       setState(() {
         _d = d;
+        _stale = false;
         _loading = false;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _err = 'تعذر جلب حالة الطقس — تأكد من تفعيل الموقع والاتصال';
+        _stale = _d != null;
+        _err = _d == null
+            ? 'تعذر جلب حالة الطقس — تأكد من تفعيل الموقع والاتصال'
+            : null;
         _loading = false;
       });
     }
@@ -12081,7 +13701,7 @@ class _WeatherToolScreenState extends State<WeatherToolScreen> {
     return GameScaffold(
       title: 'الطقس',
       actions: [
-        IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+        IconButton(tooltip: 'تحديث', icon: const Icon(Icons.refresh), onPressed: _load),
       ],
       child: _loading
           ? const Center(
@@ -12132,6 +13752,12 @@ class _WeatherToolScreenState extends State<WeatherToolScreen> {
                                   fontWeight: FontWeight.w700)),
                         ],
                       ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'المصدر: Open-Meteo. آخر تحديث: ${_updatedAt == null ? 'غير معروف' : iqRelativeTime(_updatedAt!.toIso8601String())}${_stale ? ' (بيانات محفوظة قديمة)' : ''}',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white70, fontSize: 12),
                     ),
                     const SizedBox(height: 16),
                     ...List.generate(
@@ -12191,23 +13817,35 @@ class TranslatorToolScreen extends StatefulWidget {
 
 class _TranslatorToolScreenState extends State<TranslatorToolScreen> {
   static const List<String> _codes = [
-    'ar', 'en', 'tr', 'fa', 'fr', 'de', 'ru', 'es', 'zh-CN'
+    'auto', 'ar', 'en', 'tr', 'fa', 'fr', 'de', 'ru', 'es', 'zh-CN'
   ];
   static const Map<String, String> _names = {
-    'ar': 'العربية', 'en': 'الانكليزية', 'tr': 'التركية',
+    'auto': 'اكتشاف تلقائي', 'ar': 'العربية', 'en': 'الانكليزية', 'tr': 'التركية',
     'fa': 'الفارسية', 'fr': 'الفرنسية', 'de': 'الالمانية',
     'ru': 'الروسية', 'es': 'الاسبانية', 'zh-CN': 'الصينية',
   };
 
-  String _from = 'ar';
+  String _from = 'auto';
   String _to = 'en';
   bool _busy = false;
   String _out = '';
   final _inCtrl = TextEditingController();
 
+  @override
+  void dispose() {
+    _inCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _go() async {
     final text = _inCtrl.text.trim();
     if (text.isEmpty || _busy) return;
+    if (text.length > 2000) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('النص أطول من 2000 حرف')),
+      );
+      return;
+    }
     setState(() {
       _busy = true;
       _out = '';
@@ -12218,7 +13856,8 @@ class _TranslatorToolScreenState extends State<TranslatorToolScreen> {
       final r = await http.get(Uri.parse(url), headers: {
         'User-Agent': 'Mozilla/5.0',
       }).timeout(const Duration(seconds: 20));
-      final d = jsonDecode(r.body);
+      if (r.statusCode != 200) throw StateError('translate_http');
+      final d = jsonDecode(utf8.decode(r.bodyBytes));
       final segs = (d[0] as List)
           .map((p) => (p as List)[0].toString())
           .join();
@@ -12279,14 +13918,19 @@ class _TranslatorToolScreenState extends State<TranslatorToolScreen> {
             children: [
               Expanded(child: _dd(_from, (v) => setState(() => _from = v))),
               IconButton(
-                onPressed: () => setState(() {
-                  final t = _from;
-                  _from = _to;
-                  _to = t;
-                  final txt = _inCtrl.text;
-                  _inCtrl.text = _out;
-                  _out = txt;
-                }),
+                tooltip: 'تبديل اللغتين',
+                onPressed: _from == 'auto'
+                    ? null
+                    : () => setState(() {
+                          final t = _from;
+                          _from = _to;
+                          _to = t;
+                          if (_out.isNotEmpty) {
+                            final txt = _inCtrl.text;
+                            _inCtrl.text = _out;
+                            _out = txt;
+                          }
+                        }),
                 icon: const Icon(Icons.swap_horiz,
                     color: Color(0xFFF3D98B), size: 28),
               ),
@@ -12296,6 +13940,7 @@ class _TranslatorToolScreenState extends State<TranslatorToolScreen> {
           const SizedBox(height: 14),
           TextField(
             controller: _inCtrl,
+            maxLength: 2000,
             maxLines: 4,
             style: const TextStyle(color: Colors.white, fontSize: 16),
             decoration: InputDecoration(
@@ -12334,6 +13979,13 @@ class _TranslatorToolScreenState extends State<TranslatorToolScreen> {
               ),
             ),
           ),
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text(
+              'يُرسل النص إلى خدمة ترجمة خارجية. لا تكتب معلومات سرية.',
+              style: TextStyle(color: Colors.white54, fontSize: 12),
+            ),
+          ),
           if (_out.isNotEmpty) ...[
             const SizedBox(height: 14),
             Container(
@@ -12346,7 +13998,7 @@ class _TranslatorToolScreenState extends State<TranslatorToolScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(_out,
+                  SelectableText(_out,
                       style: const TextStyle(
                           color: Color(0xFFF3D98B),
                           fontSize: 17,
@@ -12517,9 +14169,16 @@ class _NotesToolScreenState extends State<NotesToolScreen> {
     _load();
   }
 
+  String get _key => 'iq_notes_list_${LocalStore.personalNumber}';
+
   Future<void> _load() async {
     final sp = await SharedPreferences.getInstance();
-    final raw = sp.getString('iq_notes_list');
+    var raw = sp.getString(_key);
+    if (raw == null) {
+      raw = sp.getString('iq_notes_list');
+      if (raw != null && raw.isNotEmpty) await sp.setString(_key, raw);
+      await sp.remove('iq_notes_list');
+    }
     if (!mounted) return;
     try {
       final list = raw == null
@@ -12535,7 +14194,7 @@ class _NotesToolScreenState extends State<NotesToolScreen> {
 
   Future<void> _save() async {
     final sp = await SharedPreferences.getInstance();
-    await sp.setString('iq_notes_list', jsonEncode(_notes));
+    await sp.setString(_key, jsonEncode(_notes));
   }
 
   Future<void> _editNote([int? index]) async {
@@ -12552,6 +14211,7 @@ class _NotesToolScreenState extends State<NotesToolScreen> {
                 color: kGold, fontWeight: FontWeight.w900)),
         content: TextField(
           controller: ctrl,
+          maxLength: 20000,
           maxLines: 5,
           autofocus: true,
           style: const TextStyle(color: Colors.white),
@@ -12605,7 +14265,7 @@ class _NotesToolScreenState extends State<NotesToolScreen> {
     return GameScaffold(
       title: 'ملاحظاتي',
       actions: [
-        IconButton(icon: const Icon(Icons.add), onPressed: () => _editNote()),
+        IconButton(tooltip: 'ملاحظة جديدة', icon: const Icon(Icons.add), onPressed: () => _editNote()),
       ],
       child: _notes.isEmpty
           ? const Center(
@@ -12700,6 +14360,7 @@ class _DrawToolScreenState extends State<DrawToolScreen> {
         children: [
           TextField(
             controller: _namesCtrl,
+            maxLength: 3000,
             maxLines: 6,
             style: const TextStyle(color: Colors.white),
             decoration: InputDecoration(
@@ -12815,6 +14476,7 @@ class _LoveToolScreenState extends State<LoveToolScreen> {
   Widget build(BuildContext context) {
     Widget field(TextEditingController c, String hint) => TextField(
           controller: c,
+          maxLength: 60,
           style: const TextStyle(color: Colors.white),
           decoration: InputDecoration(
             hintText: hint,
@@ -13236,10 +14898,13 @@ class _TicTacToeScreenState extends State<TicTacToeScreen> {
                     top: (i ~/ 3) * cell,
                     width: cell,
                     height: cell,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => _tap(i),
-                      child: _mark(i),
+                    child: Semantics(
+                      button: true,
+                      label: 'خانة ${i + 1}${_b[i].isEmpty ? ' فارغة' : ' فيها ${_b[i]}'}',
+                      child: InkWell(
+                        onTap: () => _tap(i),
+                        child: _mark(i),
+                      ),
                     ),
                   ),
                 if (_win.length == 3)
@@ -14841,20 +16506,17 @@ class _MehibesVsScreenState extends State<MehibesVsScreen>
     );
     if (leave == true) {
       try {
-        await ApiClient.rpc('iq_game_forfeit', {
+        final r = await ApiClient.rpc('iq_game_forfeit', {
           'p_token': LocalStore.token,
           'p_challenge': int.tryParse(_id) ?? widget.challenge['id'],
         });
-      } catch (_) {
-        try {
-          await Challenges.patch(widget.challenge['id'], {
-            'status': 'finished',
-            'winner_number': widget.oppNumber,
-            'finished_at': DateTime.now().toUtc().toIso8601String(),
-          });
-        } catch (_) {}
+        if (r is Map && r['error'] != null) {
+          throw IqApiException('${r['error']}');
+        }
+        if (mounted) Navigator.pop(context);
+      } catch (e) {
+        _say(iqErrorText(e));
       }
-      if (mounted) Navigator.pop(context);
     }
   }
 
@@ -15263,7 +16925,8 @@ Future<void> openInviteFlow(
       return;
     }
     if (ok) {
-      await Challenges.patch(c['id'], {'status': 'accepted'});
+      final accepted = await Challenges.respond(c['id'], true);
+      if (accepted == null) throw const IqApiException('challenge_not_pending');
       cur['status'] = 'accepted';
       nav.push(
         MaterialPageRoute(
@@ -15276,12 +16939,12 @@ Future<void> openInviteFlow(
         ),
       );
     } else {
-      await Challenges.patch(c['id'], {'status': 'declined'});
+      await Challenges.respond(c['id'], false);
     }
   } catch (e) {
     messenger.showSnackBar(
       SnackBar(
-        content: Text('تعذر الرد على التحدي\n$e'),
+        content: Text(iqErrorText(e)),
         duration: const Duration(seconds: 6),
       ),
     );
@@ -15289,21 +16952,48 @@ Future<void> openInviteFlow(
 }
 
 class Challenges {
+  static Map<String, dynamic>? _rpcMap(Object? r) {
+    if (r is Map) {
+      if (r['error'] != null) throw IqApiException('${r['error']}');
+      final challenge = r['challenge'];
+      if (challenge is Map) return Map<String, dynamic>.from(challenge);
+      return Map<String, dynamic>.from(r);
+    }
+    return null;
+  }
+
   static Future<Map?> create({
     required String to,
     required String type,
     Map<String, dynamic>? data,
   }) async {
-    final rows = await ApiClient.insertReturning('game_challenges', {
-      'challenger_number': LocalStore.personalNumber,
-      'challenged_number': to,
-      'game_type': type,
-      'status': 'pending',
-      'game_data': data ?? <String, dynamic>{},
-      'current_turn': LocalStore.personalNumber,
+    final r = await ApiClient.rpc('iq_challenge_create', {
+      'p_token': LocalStore.token,
+      'p_to': to,
+      'p_type': type,
+      'p_data': data ?? <String, dynamic>{},
     });
-    if (rows.isEmpty) return null;
-    return Map.from(rows.first as Map);
+    final m = _rpcMap(r);
+    if (m == null || m['id'] == null) return null;
+    return m;
+  }
+
+  static Future<Map?> respond(dynamic id, bool accept) async {
+    final r = await ApiClient.rpc('iq_challenge_respond', {
+      'p_token': LocalStore.token,
+      'p_challenge': int.tryParse('$id') ?? id,
+      'p_accept': accept,
+    });
+    return _rpcMap(r);
+  }
+
+  static Future<Map?> cancel(dynamic id, String action) async {
+    final r = await ApiClient.rpc('iq_challenge_cancel', {
+      'p_token': LocalStore.token,
+      'p_challenge': int.tryParse('$id') ?? id,
+      'p_action': action,
+    });
+    return _rpcMap(r);
   }
 
   static Future<Map?> get(dynamic id) async {
@@ -15315,9 +17005,6 @@ class Challenges {
     if (rows.isEmpty) return null;
     return Map.from(rows.first as Map);
   }
-
-  static Future<void> patch(dynamic id, Map<String, dynamic> body) =>
-      ApiClient.updateRows('game_challenges', {'id': 'eq.$id'}, body);
 
   static Future<List> pendingForMe() {
     final since = DateTime.now()
@@ -15408,9 +17095,12 @@ Widget buildChallengeGame(
 
 Future<String?> pickGameSheet(BuildContext context) {
   Widget tile(BuildContext c, String emoji, String title, String sub, String v) {
-    return GestureDetector(
-      onTap: () => Navigator.pop(c, v),
-      child: Container(
+    return Semantics(
+      button: true,
+      label: title,
+      child: InkWell(
+        onTap: () => Navigator.pop(c, v),
+        child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
@@ -15448,6 +17138,7 @@ Future<String?> pickGameSheet(BuildContext context) {
             ),
             const Icon(Icons.chevron_left, color: kGoldLight),
           ],
+        ),
         ),
       ),
     );
@@ -15516,12 +17207,13 @@ Future<void> startChallengeFlow(
     }
     // رسالة في الدردشة حتى يصل اشعار للصديق
     try {
-      await ApiClient.insertRow('messages', {
+      await ApiClient.insertReturning('messages', {
         'sender_number': LocalStore.personalNumber,
         'receiver_number': number,
         'content': '🎮 تحداك بلعبة ${gameTitleOf(type)} - افتح التطبيق وقبل التحدي',
         'message_type': 'text',
         'is_read': false,
+        'client_id': '${LocalStore.personalNumber}-${iqSecureId()}',
       });
     } catch (_) {}
     nav.push(
@@ -15534,7 +17226,7 @@ Future<void> startChallengeFlow(
       ),
     );
   } catch (e) {
-    say('تعذر ارسال التحدي، تاكد من تشغيل كود SQL الخاص بالتحديات\n$e');
+    say(iqErrorText(e));
   }
 }
 
@@ -15658,7 +17350,7 @@ class _ChallengeWaitScreenState extends State<ChallengeWaitScreen> {
     _done = true;
     _t?.cancel();
     try {
-      await Challenges.patch(widget.challenge['id'], {'status': 'expired'});
+      await Challenges.cancel(widget.challenge['id'], 'expire');
     } catch (_) {}
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -15672,7 +17364,7 @@ class _ChallengeWaitScreenState extends State<ChallengeWaitScreen> {
     _done = true;
     _t?.cancel();
     try {
-      await Challenges.patch(widget.challenge['id'], {'status': 'cancelled'});
+      await Challenges.cancel(widget.challenge['id'], 'cancel');
     } catch (_) {}
     if (mounted) Navigator.pop(context);
   }
@@ -15939,54 +17631,43 @@ class _XoVsScreenState extends State<XoVsScreen> {
       } else {
         throw const FormatException('bad rpc result');
       }
-    } catch (_) {
-      // طريقة قديمة احتياطية اذا لم تكن دالة الخادم مثبتة بعد
-      final body = <String, dynamic>{
-        'game_data': {'board': nb, 'line': line},
-        'current_turn': widget.oppNumber,
-      };
-      if (winner.isNotEmpty) {
-        body['status'] = 'finished';
-        body['winner_number'] = winner;
-        body['finished_at'] = DateTime.now().toUtc().toIso8601String();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _board = old;
+          _win = [];
+          _turn = _me;
+          _over = false;
+          _winner = '';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(iqErrorText(e))),
+        );
       }
-      try {
-        await Challenges.patch(widget.challenge['id'], body);
-      } catch (e) {
-        if (mounted) {
-          setState(() {
-            _board = old;
-            _win = [];
-            _turn = _me;
-            _over = false;
-            _winner = '';
-          });
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('تعذر ارسال الحركة، حاول مرة ثانية')),
-          );
-        }
-      }
+      _poll();
     }
     _sending = false;
     if (_over) _timer?.cancel();
   }
 
-  Future<void> _forfeit() async {
-    if (_over) return;
+  Future<bool> _forfeit() async {
+    if (_over) return true;
     try {
-      await ApiClient.rpc('iq_game_forfeit', {
+      final r = await ApiClient.rpc('iq_game_forfeit', {
         'p_token': LocalStore.token,
-        'p_challenge':
-            int.tryParse(_id) ?? widget.challenge['id'],
+        'p_challenge': int.tryParse(_id) ?? widget.challenge['id'],
       });
-    } catch (_) {
-      try {
-        await Challenges.patch(widget.challenge['id'], {
-          'status': 'finished',
-          'winner_number': widget.oppNumber,
-          'finished_at': DateTime.now().toUtc().toIso8601String(),
-        });
-      } catch (_) {}
+      if (r is Map && r['error'] != null) {
+        throw IqApiException('${r['error']}');
+      }
+      return true;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(iqErrorText(e))),
+        );
+      }
+      return false;
     }
   }
 
@@ -16009,8 +17690,8 @@ class _XoVsScreenState extends State<XoVsScreen> {
       ),
     );
     if (leave == true) {
-      await _forfeit();
-      if (mounted) Navigator.pop(context);
+      final done = await _forfeit();
+      if (done && mounted) Navigator.pop(context);
     }
   }
 
@@ -16062,10 +17743,13 @@ class _XoVsScreenState extends State<XoVsScreen> {
                     top: (i ~/ 3) * cell,
                     width: cell,
                     height: cell,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => _tap(i),
-                      child: _mark(i),
+                    child: Semantics(
+                      button: true,
+                      label: 'خانة ${i + 1}${_board[i].isEmpty ? ' فارغة' : ' فيها ${_board[i]}'}',
+                      child: InkWell(
+                        onTap: () => _tap(i),
+                        child: _mark(i),
+                      ),
                     ),
                   ),
                 if (_win.length == 3)
@@ -16262,6 +17946,16 @@ class _TriviaVsScreenState extends State<TriviaVsScreen> {
 
   void _startQ() {
     _qTimer?.cancel();
+    ApiClient.rpc(
+      'iq_trivia_question_start',
+      {
+        'p_token': LocalStore.token,
+        'p_challenge':
+            int.tryParse('${widget.challenge['id']}') ?? widget.challenge['id'],
+        'p_qi': _i,
+      },
+      idempotent: true,
+    ).catchError((_) => null);
     setState(() {
       _left = _perQ;
       _picked = null;
@@ -16295,59 +17989,56 @@ class _TriviaVsScreenState extends State<TriviaVsScreen> {
     Future.delayed(const Duration(milliseconds: 1300), _next);
   }
 
-  // يرسل الاجابة للخادم لِيُصحّحها ويُسجّل النقاط بنفسه (حماية من التلاعب بالنقاط)
-  // اذا لم تكن دالة الخادم مثبتة بعد يعود للطريقة القديمة تلقائيًا
-  Future<void> _sendGradedMove(int idx, List<String> opts, bool ok, int pts) async {
-    try {
-      final r = await ApiClient.rpc('iq_trivia_move', {
-        'p_token': LocalStore.token,
-        'p_challenge':
-            int.tryParse('${widget.challenge['id']}') ?? widget.challenge['id'],
-        'p_qi': _i,
-        'p_question': '${_qs[_i]['q']}',
-        'p_answer': idx >= 0 ? opts[idx] : '',
-        'p_left': _left,
-      });
-      if (r is Map && r['ok'] != null && r['error'] == null) {
-        final sOk = r['ok'] == true;
-        final sPts = int.tryParse('${r['pts']}') ?? pts;
-        if (mounted && (sOk != ok || sPts != pts)) {
-          setState(() {
-            if (sOk && !ok) _myRight++;
-            if (!sOk && ok) _myRight--;
-            _myScore += sPts - pts;
-          });
-        }
-        return;
-      }
-      throw const FormatException('bad rpc result');
-    } catch (_) {
-      _sendMove(_i, {
-        'q': _i,
-        'ans': idx >= 0 ? opts[idx] : '',
-        'ok': ok,
-        'pts': pts,
-      });
-    }
-  }
-
-  void _sendMove(int qi, Map<String, dynamic> md) {
-    final row = {
-      'challenge_id': int.tryParse('${widget.challenge['id']}') ??
-          widget.challenge['id'],
-      'player_number': _me,
-      'move_data': md,
-      'turn_number': qi,
+  Future<void> _sendGradedMove(
+    int idx,
+    List<String> opts,
+    bool ok,
+    int pts,
+  ) async {
+    final move = <String, dynamic>{
+      'p_token': LocalStore.token,
+      'p_challenge':
+          int.tryParse('${widget.challenge['id']}') ?? widget.challenge['id'],
+      'p_qi': _i,
+      'p_question': '${_qs[_i]['q']}',
+      'p_answer': idx >= 0 ? opts[idx] : '',
+      'p_left': _left,
+      '_local_ok': ok,
+      '_local_pts': pts,
     };
-    _unsent.add(row);
-    _flush();
+    _unsent.add(move);
+    await _flush();
   }
 
   Future<void> _flush() async {
-    for (final m in List<Map<String, dynamic>>.from(_unsent)) {
+    for (final move in List<Map<String, dynamic>>.from(_unsent)) {
       try {
-        await ApiClient.insertRow('game_moves', m);
-        _unsent.remove(m);
+        final args = Map<String, dynamic>.from(move)
+          ..remove('_local_ok')
+          ..remove('_local_pts');
+        final r = await ApiClient.rpc('iq_trivia_move', args);
+        if (r is Map && r['error'] != null) {
+          final code = '${r['error']}';
+          if (code.contains('duplicate') || code.contains('already')) {
+            _unsent.remove(move);
+            continue;
+          }
+          throw IqApiException(code);
+        }
+        if (r is Map && r['ok'] != null && mounted) {
+          final sOk = r['ok'] == true;
+          final sPts = int.tryParse('${r['pts']}') ?? move['_local_pts'] as int;
+          final localOk = move['_local_ok'] == true;
+          final localPts = move['_local_pts'] as int;
+          if (sOk != localOk || sPts != localPts) {
+            setState(() {
+              if (sOk && !localOk) _myRight++;
+              if (!sOk && localOk) _myRight--;
+              _myScore += sPts - localPts;
+            });
+          }
+        }
+        _unsent.remove(move);
       } catch (_) {
         break;
       }
@@ -16401,21 +18092,42 @@ class _TriviaVsScreenState extends State<TriviaVsScreen> {
 
   Future<void> _finish() async {
     if (_ended) return;
-    if (mounted) setState(() => _ended = true);
-    _pollTimer?.cancel();
-    final winner = _myScore > _oppScore
-        ? _me
-        : (_myScore < _oppScore ? widget.oppNumber : 'draw');
-    Sfx.play(winner == _me
-        ? SfxKind.win
-        : (winner == 'draw' ? SfxKind.draw : SfxKind.lose));
+    await _flush();
     try {
-      await Challenges.patch(widget.challenge['id'], {
-        'status': 'finished',
-        'winner_number': winner,
-        'finished_at': DateTime.now().toUtc().toIso8601String(),
+      final r = await ApiClient.rpc('iq_trivia_finish', {
+        'p_token': LocalStore.token,
+        'p_challenge':
+            int.tryParse('${widget.challenge['id']}') ?? widget.challenge['id'],
       });
-    } catch (_) {}
+      if (r is Map && r['error'] != null) {
+        throw IqApiException('${r['error']}');
+      }
+      var winner = r is Map ? '${r['winner'] ?? ''}' : '';
+      if (winner.isEmpty) {
+        final cur = await Challenges.get(widget.challenge['id']);
+        winner = '${cur?['winner_number'] ?? ''}';
+      }
+      if (mounted) {
+        setState(() {
+          if (r is Map) {
+            _myScore = int.tryParse('${r['my_score'] ?? _myScore}') ?? _myScore;
+            _oppScore =
+                int.tryParse('${r['opp_score'] ?? _oppScore}') ?? _oppScore;
+          }
+          _ended = true;
+        });
+      }
+      _pollTimer?.cancel();
+      Sfx.play(winner == _me
+          ? SfxKind.win
+          : (winner == 'draw' ? SfxKind.draw : SfxKind.lose));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(iqErrorText(e))),
+        );
+      }
+    }
   }
 
   Future<void> _confirmLeave() async {
@@ -16436,7 +18148,25 @@ class _TriviaVsScreenState extends State<TriviaVsScreen> {
         ],
       ),
     );
-    if (leave == true && mounted) Navigator.pop(context);
+    if (leave == true) {
+      try {
+        final r = await ApiClient.rpc('iq_game_forfeit', {
+          'p_token': LocalStore.token,
+          'p_challenge':
+              int.tryParse('${widget.challenge['id']}') ?? widget.challenge['id'],
+        });
+        if (r is Map && r['error'] != null) {
+          throw IqApiException('${r['error']}');
+        }
+        if (mounted) Navigator.pop(context);
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(iqErrorText(e))),
+          );
+        }
+      }
+    }
   }
 
   Widget _chip(String t, {Color col = kGoldLight}) => Container(
@@ -16473,9 +18203,12 @@ class _TriviaVsScreenState extends State<TriviaVsScreen> {
     }
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: GestureDetector(
-        onTap: _picked == null ? () => _answer(k) : null,
-        child: AnimatedContainer(
+      child: Semantics(
+        button: true,
+        label: 'إجابة: $text',
+        child: InkWell(
+          onTap: _picked == null ? () => _answer(k) : null,
+          child: AnimatedContainer(
           duration: const Duration(milliseconds: 220),
           width: double.infinity,
           padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 14),
@@ -16493,6 +18226,7 @@ class _TriviaVsScreenState extends State<TriviaVsScreen> {
               fontWeight: FontWeight.bold,
             ),
           ),
+        ),
         ),
       ),
     );

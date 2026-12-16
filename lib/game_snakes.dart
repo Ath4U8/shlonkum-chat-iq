@@ -47,8 +47,13 @@ class _SnakesScreenState extends State<SnakesScreen>
   int _dice = 1;
   bool _rolling = false;
   bool _busy = false;
+  bool _animating = false;
   bool _over = false;
   String _winner = '';
+  int _seq = 0;
+  String? _lastMoveId;
+  String? _pendingMoveId;
+  int? _pendingExpectedSeq;
   Timer? _poll;
 
   bool get _online => widget.challenge != null;
@@ -56,7 +61,8 @@ class _SnakesScreenState extends State<SnakesScreen>
   String get _opp => _online ? widget.oppNumber : 'cpu';
   String get _myName => LocalStore.name.trim().isEmpty ? 'أنت' : LocalStore.name.trim();
   String get _oppName => _online ? widget.oppName : 'الكمبيوتر';
-  bool get _myTurn => !_over && !_busy && !_rolling && _turn == _me;
+  bool get _myTurn =>
+      !_over && !_busy && !_rolling && !_animating && _turn == _me;
 
   @override
   void initState() {
@@ -79,73 +85,200 @@ class _SnakesScreenState extends State<SnakesScreen>
   }
 
   // ---- اونلاين ----
-  void _apply(Map c, {bool first = false}) {
-    if (_busy || _rolling) return;
-    final gdRaw = c['game_data'];
-    final gd = gdRaw is Map ? Map<String, dynamic>.from(gdRaw) : <String, dynamic>{};
-    final chNum = '${c['challenger_number'] ?? ''}';
-    final cdNum = '${c['challenged_number'] ?? ''}';
-    final a = int.tryParse('${gd['a'] ?? 1}') ?? 1;
-    final b = int.tryParse('${gd['b'] ?? 1}') ?? 1;
-    final fin = '${c['status']}' == 'finished';
-    final w = '${c['winner_number'] ?? ''}';
-    setState(() {
-      _pos[chNum] = a;
-      _pos[cdNum] = b;
-      _turn = '${c['current_turn'] ?? ''}';
-      if (fin && !_over) {
-        _over = true;
-        _winner = w;
-        Sfx.play(w == _me ? SfxKind.win : SfxKind.lose);
-        _poll?.cancel();
-      }
-    });
-  }
-
-  Future<void> _pollRemote() async {
-    if (_busy || _rolling || _over) return;
-    try {
-      final c = await Challenges.get(widget.challenge!['id']);
-      if (c != null && mounted) _apply(c);
-    } catch (_) {}
-  }
-
-  Map<String, dynamic> _toMap() =>
-      {'a': _pos[challengerNum] ?? 1, 'b': _pos[challengedNum] ?? 1};
-
+  // الخادم وحده يرمي النرد ويحسب الحركة عبر iq_snakes_roll.
+  // seq يمنع استعمال حالة قديمة، وmove_id يجعل إعادة الطلب بعد
+  // انقطاع الرد آمنة من دون رمية ثانية.
   String get challengerNum =>
       _online ? '${widget.challenge!['challenger_number'] ?? ''}' : 'me';
   String get challengedNum =>
       _online ? '${widget.challenge!['challenged_number'] ?? ''}' : 'cpu';
 
-  Future<void> _push() async {
-    if (!_online) return;
-    final body = <String, dynamic>{
-      'game_data': _toMap(),
-      'current_turn': _turn,
-    };
-    if (_over) {
-      body['status'] = 'finished';
-      body['winner_number'] = _winner;
-      body['finished_at'] = DateTime.now().toUtc().toIso8601String();
-    }
-    try {
-      await Challenges.patch(widget.challenge!['id'], body);
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تعذر ارسال الحركة، تاكد من الاتصال')),
-        );
+  String _newMoveId() {
+    final rng = Random.secure();
+    final bytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    return 'sn_${bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join()}';
+  }
+
+  void _applyState(Map c, Map<String, dynamic> gd, int seq, Map? last) {
+    final chNum = '${c['challenger_number'] ?? ''}';
+    final cdNum = '${c['challenged_number'] ?? ''}';
+    final a = (int.tryParse('${gd['a'] ?? 1}') ?? 1).clamp(1, 100).toInt();
+    final b = (int.tryParse('${gd['b'] ?? 1}') ?? 1).clamp(1, 100).toInt();
+    final fin = '${c['status']}' == 'finished';
+    final w = '${c['winner_number'] ?? ''}';
+    setState(() {
+      _seq = seq;
+      _lastMoveId = last == null ? _lastMoveId : '${last['move_id'] ?? ''}';
+      _pos[chNum] = a;
+      _pos[cdNum] = b;
+      _turn = '${c['current_turn'] ?? ''}';
+      if (fin) {
+        if (!_over) {
+          Sfx.play(w == _me ? SfxKind.win : SfxKind.lose);
+        }
+        _over = true;
+        _winner = w;
+      }
+    });
+    if (fin) _poll?.cancel();
+  }
+
+  Future<void> _apply(Map c, {bool first = false}) async {
+    if (_rolling || _animating) return;
+    final gdRaw = c['game_data'];
+    final gd =
+        gdRaw is Map ? Map<String, dynamic>.from(gdRaw) : <String, dynamic>{};
+    final seq = int.tryParse('${gd['seq'] ?? 0}') ?? 0;
+    if (seq < _seq) return;
+    final lastRaw = gd['last'];
+    final last = lastRaw is Map ? Map<String, dynamic>.from(lastRaw) : null;
+
+    // حرّك قطعة الخصم بصريًا فقط إذا كانت حركة واحدة جديدة وكل
+    // أرقامها متسقة مع الحالة الحالية والنهائية؛ غير ذلك نزامن فورًا.
+    if (!first && seq == _seq + 1 && last != null && '${last['player']}' == _opp) {
+      final dice = int.tryParse('${last['dice']}') ?? 0;
+      final from = int.tryParse('${last['from']}') ?? -1;
+      final to = int.tryParse('${last['to']}') ?? -1;
+      final a = int.tryParse('${gd['a'] ?? 1}') ?? 1;
+      final b = int.tryParse('${gd['b'] ?? 1}') ?? 1;
+      final finalMe = challengerNum == _me ? a : b;
+      final finalOpp = challengerNum == _opp ? a : b;
+      if (dice >= 1 &&
+          dice <= 6 &&
+          from == (_pos[_opp] ?? 1) &&
+          to >= 1 &&
+          to <= 100 &&
+          finalOpp == to &&
+          finalMe == (_pos[_me] ?? 1)) {
+        _animating = true;
+        _busy = true;
+        if (mounted) setState(() => _dice = dice);
+        try {
+          await _animateMove(_opp, dice, expectedTo: to);
+        } finally {
+          _animating = false;
+          _busy = false;
+        }
+        if (mounted) _applyState(c, gd, seq, last);
+        return;
       }
     }
-    if (_over) _poll?.cancel();
+
+    if (mounted) _applyState(c, gd, seq, last);
+  }
+
+  Future<void> _resync() async {
+    if (!_online) return;
+    try {
+      final c = await Challenges.get(widget.challenge!['id']);
+      if (c != null && mounted) await _apply(c);
+      if (_pendingMoveId != null && _pendingMoveId == _lastMoveId) {
+        _pendingMoveId = null;
+        _pendingExpectedSeq = null;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _pollRemote() async {
+    if (_busy || _rolling || _animating || _over) return;
+    await _resync();
+  }
+
+  void _applyServerResult(Map r) {
+    final seq = int.tryParse('${r['seq'] ?? _seq}') ?? _seq;
+    final a = (int.tryParse('${r['a'] ?? 1}') ?? 1).clamp(1, 100).toInt();
+    final b = (int.tryParse('${r['b'] ?? 1}') ?? 1).clamp(1, 100).toInt();
+    final fin = '${r['status']}' == 'finished';
+    final w = '${r['winner'] ?? ''}';
+    final lastRaw = r['last'];
+    setState(() {
+      _seq = seq;
+      if (lastRaw is Map) _lastMoveId = '${lastRaw['move_id'] ?? ''}';
+      _pos[challengerNum] = a;
+      _pos[challengedNum] = b;
+      _turn = '${r['current_turn'] ?? ''}';
+      if (fin) {
+        if (!_over) Sfx.play(w == _me ? SfxKind.win : SfxKind.lose);
+        _over = true;
+        _winner = w;
+      }
+    });
+    if (fin) _poll?.cancel();
+  }
+
+  Future<void> _rollOnline() async {
+    _busy = true;
+    _pendingMoveId ??= _newMoveId();
+    _pendingExpectedSeq ??= _seq;
+    final moveId = _pendingMoveId!;
+    final expectedSeq = _pendingExpectedSeq!;
+    try {
+      final rpcFuture = ApiClient.rpc('iq_snakes_roll', {
+        'p_token': LocalStore.token,
+        'p_challenge':
+            int.tryParse('${widget.challenge!['id']}') ?? widget.challenge!['id'],
+        'p_move_id': moveId,
+        'p_expected_seq': expectedSeq,
+      });
+      await _spinDice();
+      final r = await rpcFuture;
+      if (!mounted) return;
+      if (r is! Map || r['error'] != null || r['ok'] != true) {
+        throw FormatException(r is Map ? '${r['error']}' : 'bad_rpc_result');
+      }
+      _pendingMoveId = null;
+      _pendingExpectedSeq = null;
+      final dice = int.tryParse('${r['dice']}') ?? 0;
+      final to = int.tryParse('${r['to']}') ?? (_pos[_me] ?? 1);
+      if (dice < 1 || dice > 6) {
+        throw const FormatException('bad_dice');
+      }
+      setState(() => _dice = dice);
+      final resultSeq = int.tryParse('${r['seq'] ?? _seq}') ?? _seq;
+      final alreadyApplied = r['duplicate'] == true && resultSeq <= _seq;
+      if (!alreadyApplied) {
+        _animating = true;
+        try {
+          await _animateMove(_me, dice, expectedTo: to);
+        } finally {
+          _animating = false;
+        }
+      }
+      if (mounted) _applyServerResult(Map<String, dynamic>.from(r));
+    } on FormatException {
+      // رفض صريح من الخادم: لا نعيد استعمال move_id نفسه لاحقًا،
+      // ونعيد مزامنة الحالة المعتمدة بدل إبقاء حالة محلية.
+      _pendingMoveId = null;
+      _pendingExpectedSeq = null;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر رمي النرد، أعدنا مزامنة اللعبة')),
+        );
+      }
+      _busy = false;
+      await _resync();
+    } catch (_) {
+      // خطأ شبكة/مهلة: قد تكون الرمية نُفذت وضاع الرد، لذلك نبقي
+      // move_id وexpected_seq للمحاولة التالية ثم نزامن الحالة.
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('تعذر الاتصال، حاول مرة ثانية من دون رمية مكررة')),
+        );
+      }
+      _busy = false;
+      await _resync();
+    } finally {
+      _rolling = false;
+      _animating = false;
+      _busy = false;
+      if (mounted) setState(() {});
+    }
   }
 
   // ---- منطق اللعب ----
-  Future<void> _roll() async {
-    if (!_myTurn) return;
+  Future<void> _spinDice() async {
     _rolling = true;
-    _busy = true;
     Sfx.play(SfxKind.dice);
     _diceC.forward(from: 0);
     final sw = Stopwatch()..start();
@@ -155,14 +288,23 @@ class _SnakesScreenState extends State<SnakesScreen>
       await Future.delayed(const Duration(milliseconds: 75));
     }
     sw.stop();
-    final v = 1 + Random().nextInt(6);
+    if (mounted) setState(() => _rolling = false);
+  }
+
+  Future<void> _roll() async {
+    if (!_myTurn) return;
+    if (_online) {
+      await _rollOnline();
+      return;
+    }
+    _busy = true;
+    await _spinDice();
     if (!mounted) return;
-    setState(() {
-      _dice = v;
-      _rolling = false;
-    });
-    await _move(_turn, v);
-    if (!_online && mounted && !_over) {
+    final v = 1 + Random().nextInt(6);
+    setState(() => _dice = v);
+    await _animateMove(_me, v);
+    _finishLocalMove(_me);
+    if (mounted && !_over) {
       await Future.delayed(const Duration(milliseconds: 900));
       if (!mounted) return;
       await _rollCpu();
@@ -171,63 +313,65 @@ class _SnakesScreenState extends State<SnakesScreen>
 
   Future<void> _rollCpu() async {
     _busy = true;
-    Sfx.play(SfxKind.dice);
-    _diceC.forward(from: 0);
-    final sw = Stopwatch()..start();
-    while (sw.elapsedMilliseconds < 800) {
-      if (!mounted) return;
-      setState(() => _dice = 1 + Random().nextInt(6));
-      await Future.delayed(const Duration(milliseconds: 75));
-    }
-    sw.stop();
+    await _spinDice();
     if (!mounted) return;
-    setState(() => _dice = 1 + Random().nextInt(6));
-    await _move('cpu', _dice);
+    final v = 1 + Random().nextInt(6);
+    setState(() => _dice = v);
+    await _animateMove('cpu', v);
+    _finishLocalMove('cpu');
   }
 
-  Future<void> _move(String who, int v) async {
-    int from = _pos[who] ?? 1;
-    int target = from + v;
-    if (target > 100) target = from;
+  // تحريك بصري فقط؛ في الأونلاين تأتي قيمة النرد والموضع النهائي
+  // من الخادم، ولا تُكتب أي حالة من هنا.
+  Future<void> _animateMove(String who, int v, {int? expectedTo}) async {
+    final from = _pos[who] ?? 1;
+    var target = from + v;
+    final overshoot = target > 100;
+    if (overshoot) target = from;
     for (int c = from + 1; c <= target; c++) {
       if (!mounted) return;
       setState(() => _pos[who] = c);
       Sfx.play(SfxKind.tile);
       await Future.delayed(const Duration(milliseconds: 170));
     }
-    final cur = _pos[who] ?? 1;
-    final up = SnakesLogic.ladders[cur];
-    final dn = SnakesLogic.snakes[cur];
-    if (up != null) {
-      await Future.delayed(const Duration(milliseconds: 380));
-      if (!mounted) return;
-      setState(() => _pos[who] = up);
-      Sfx.play(SfxKind.climb);
-      await Future.delayed(const Duration(milliseconds: 420));
-    } else if (dn != null) {
-      await Future.delayed(const Duration(milliseconds: 380));
-      if (!mounted) return;
-      setState(() => _pos[who] = dn);
-      Sfx.play(SfxKind.hiss);
-      await Future.delayed(const Duration(milliseconds: 420));
+    if (!overshoot) {
+      final cur = _pos[who] ?? 1;
+      final up = SnakesLogic.ladders[cur];
+      final dn = SnakesLogic.snakes[cur];
+      if (up != null) {
+        await Future.delayed(const Duration(milliseconds: 380));
+        if (!mounted) return;
+        setState(() => _pos[who] = up);
+        Sfx.play(SfxKind.climb);
+        await Future.delayed(const Duration(milliseconds: 420));
+      } else if (dn != null) {
+        await Future.delayed(const Duration(milliseconds: 380));
+        if (!mounted) return;
+        setState(() => _pos[who] = dn);
+        Sfx.play(SfxKind.hiss);
+        await Future.delayed(const Duration(milliseconds: 420));
+      }
     }
+    if (mounted && expectedTo != null && (_pos[who] ?? 1) != expectedTo) {
+      setState(() => _pos[who] = expectedTo.clamp(1, 100).toInt());
+    }
+  }
+
+  void _finishLocalMove(String who) {
     if (!mounted) return;
     if ((_pos[who] ?? 1) >= 100) {
       setState(() {
         _over = true;
         _winner = who;
+        _busy = false;
       });
       Sfx.play(who == _me ? SfxKind.win : SfxKind.lose);
-      _poll?.cancel();
-      await _push();
-      _busy = false;
       return;
     }
-    setState(() => _turn = who == _me ? _opp : _me);
-    await _push();
-    _busy = false;
-    if (!mounted) return;
-    setState(() {});
+    setState(() {
+      _turn = who == _me ? _opp : _me;
+      _busy = false;
+    });
   }
 
   Future<void> _confirmLeave() async {
@@ -252,19 +396,22 @@ class _SnakesScreenState extends State<SnakesScreen>
     );
     if (leave == true) {
       try {
-        await ApiClient.rpc('iq_game_forfeit', {
+        // الانسحاب عبر الخادم فقط، بلا رجوع للكتابة المباشرة
+        final r = await ApiClient.rpc('iq_game_forfeit', {
           'p_token': LocalStore.token,
           'p_challenge':
               int.tryParse('${widget.challenge!['id']}') ?? widget.challenge!['id'],
         });
+        if (r is Map && r['error'] != null) {
+          throw FormatException('${r['error']}');
+        }
       } catch (_) {
-        try {
-          await Challenges.patch(widget.challenge!['id'], {
-            'status': 'finished',
-            'winner_number': widget.oppNumber,
-            'finished_at': DateTime.now().toUtc().toIso8601String(),
-          });
-        } catch (_) {}
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('تعذر الانسحاب، تأكد من الاتصال')),
+          );
+        }
+        return;
       }
       if (mounted) Navigator.pop(context);
     }
@@ -463,26 +610,39 @@ class _SnakesScreenState extends State<SnakesScreen>
                 child: _diceFace(),
               ),
               const SizedBox(width: 18),
-              ElevatedButton(
-                onPressed: _myTurn ? _roll : null,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _myTurn
-                      ? const Color(0xFFC9890F)
-                      : Colors.white.withOpacity(0.08),
-                  disabledBackgroundColor: Colors.white.withOpacity(0.08),
-                  foregroundColor:
-                      _myTurn ? const Color(0xFF221A00) : Colors.white70,
-                  disabledForegroundColor: Colors.white70,
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 26, vertical: 14),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18)),
-                  elevation: _myTurn ? 6 : 0,
-                ),
-                child: Text(
-                  _over ? 'انتهت اللعبة' : 'ارمِ النرد 🎲',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 16),
+              Tooltip(
+                message: _over
+                    ? 'انتهت اللعبة'
+                    : (_myTurn ? 'ارمِ النرد' : 'بانتظار دورك'),
+                child: MergeSemantics(
+                  child: Semantics(
+                    button: true,
+                    enabled: _myTurn,
+                    label: _over ? 'انتهت اللعبة' : 'زر رمي النرد',
+                    child: ElevatedButton(
+                      onPressed: _myTurn ? _roll : null,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: _myTurn
+                            ? const Color(0xFFC9890F)
+                            : Colors.white.withOpacity(0.08),
+                        disabledBackgroundColor:
+                            Colors.white.withOpacity(0.08),
+                        foregroundColor:
+                            _myTurn ? const Color(0xFF221A00) : Colors.white70,
+                        disabledForegroundColor: Colors.white70,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 26, vertical: 14),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18)),
+                        elevation: _myTurn ? 6 : 0,
+                      ),
+                      child: Text(
+                        _over ? 'انتهت اللعبة' : 'ارمِ النرد 🎲',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 16),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],
