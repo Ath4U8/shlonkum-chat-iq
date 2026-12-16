@@ -10,7 +10,7 @@ class SnakesLogic {
   };
 
   static Offset cellCenter(int cell, double s) {
-    final p = s * 0.035;
+    final p = s * 0.022;
     final cs = (s - 2 * p) / 10;
     final i = cell - 1;
     final r = i ~/ 10;
@@ -146,7 +146,7 @@ class _SnakesScreenState extends State<SnakesScreen>
     if (!_myTurn) return;
     _rolling = true;
     _busy = true;
-    Sfx.play(SfxKind.flip);
+    Sfx.play(SfxKind.dice);
     _diceC.forward(from: 0);
     final sw = Stopwatch()..start();
     while (sw.elapsedMilliseconds < 800) {
@@ -171,7 +171,7 @@ class _SnakesScreenState extends State<SnakesScreen>
 
   Future<void> _rollCpu() async {
     _busy = true;
-    Sfx.play(SfxKind.flip);
+    Sfx.play(SfxKind.dice);
     _diceC.forward(from: 0);
     final sw = Stopwatch()..start();
     while (sw.elapsedMilliseconds < 800) {
@@ -202,13 +202,13 @@ class _SnakesScreenState extends State<SnakesScreen>
       await Future.delayed(const Duration(milliseconds: 380));
       if (!mounted) return;
       setState(() => _pos[who] = up);
-      Sfx.play(SfxKind.good);
+      Sfx.play(SfxKind.climb);
       await Future.delayed(const Duration(milliseconds: 420));
     } else if (dn != null) {
       await Future.delayed(const Duration(milliseconds: 380));
       if (!mounted) return;
       setState(() => _pos[who] = dn);
-      Sfx.play(SfxKind.bad);
+      Sfx.play(SfxKind.hiss);
       await Future.delayed(const Duration(milliseconds: 420));
     }
     if (!mounted) return;
@@ -569,7 +569,7 @@ class _SnakesBoardPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width;
-    final p = s * 0.035;
+    final p = s * 0.022;
     final cs = (s - 2 * p) / 10;
 
     // ظل خارجي + اطار ذهبي ثلاثي الابعاد
@@ -618,7 +618,7 @@ class _SnakesBoardPainter extends CustomPainter {
           ? const [Color(0xFF63F2C0), Color(0xFF0FA57C)]
           : const [Color(0xFF7FB5FF), Color(0xFF2A5CE0)];
       final rect = Rect.fromCenter(
-          center: ctr, width: cs * 0.98, height: cs * 0.98);
+          center: ctr, width: cs * 0.995, height: cs * 0.995);
       final rad = Radius.circular(cs * 0.16);
       canvas.drawRRect(
         RRect.fromRectAndRadius(
@@ -668,20 +668,20 @@ class _SnakesBoardPainter extends CustomPainter {
           text: '$cell',
           style: TextStyle(
             color: Colors.white,
-            fontSize: cs * 0.34,
+            fontSize: cs * 0.38,
             fontWeight: FontWeight.w900,
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      final npos = Offset(ctr.dx - cs * 0.47, ctr.dy - cs * 0.47);
+      final npos = Offset(ctr.dx - cs * 0.49, ctr.dy - cs * 0.49);
       // حدود داكنة حول الرقم ليقرأ فوق اي لون
       final darkTp = TextPainter(
         text: TextSpan(
           text: '$cell',
           style: TextStyle(
             color: const Color(0xFF082038).withOpacity(0.85),
-            fontSize: cs * 0.34,
+            fontSize: cs * 0.38,
             fontWeight: FontWeight.w900,
           ),
         ),
@@ -700,7 +700,7 @@ class _SnakesBoardPainter extends CustomPainter {
     for (final e in SnakesLogic.ladders.entries) {
       final a = SnakesLogic.cellCenter(e.key, s);
       final b = SnakesLogic.cellCenter(e.value, s);
-      _ladder(canvas, a, b, cs * 0.17);
+      _ladder(canvas, a, b, cs * 0.26);
     }
 
     // الافاعي (كل وافع بحجم ولون مختلف)
@@ -726,9 +726,9 @@ class _SnakesBoardPainter extends CustomPainter {
           p1, p2, Paint()..color = color..strokeWidth = sw..strokeCap = StrokeCap.round);
     }
 
-    const dark = Color(0xFF7A4A12);
-    const wood = Color(0xFFE8A951);
-    const light = Color(0xFFFFD98A);
+    const dark = Color(0xFF5A3608);
+    const wood = Color(0xFFF0B45A);
+    const light = Color(0xFFFFE2A8);
 
     for (final pr in [[rail1a, rail1b], [rail2a, rail2b]]) {
       stroke(pr[0] + const Offset(1.2, 2), pr[1] + const Offset(1.2, 2),
@@ -777,7 +777,7 @@ class _SnakesBoardPainter extends CustomPainter {
     final u = d / len;
     final perp = Offset(-u.dy, u.dx);
     // حجم مختلف لكل وافع + انحناء متبادل يمين/يسار
-    final wMax = cs * (0.21 - 0.025 * (idx % 3));
+    final wMax = cs * (0.26 - 0.03 * (idx % 3));
     final side = idx.isEven ? 1.0 : -1.0;
     final k = len * 0.26 * side;
     final c1 = head + d * 0.30 + perp * k;
@@ -830,35 +830,35 @@ class _SnakesBoardPainter extends CustomPainter {
     canvas.rotate(ang);
     canvas.drawOval(
       Rect.fromCenter(
-          center: Offset(wMax * 0.28, 0),
-          width: wMax * 1.9,
-          height: wMax * 1.5),
-      Paint()..color = Colors.black.withOpacity(0.35),
+          center: Offset(wMax * 0.34, 0),
+          width: wMax * 2.5,
+          height: wMax * 2.0),
+      Paint()..color = Colors.black.withOpacity(0.4),
     );
     canvas.translate(-1.5, -2.5);
     canvas.drawOval(
       Rect.fromCenter(
-          center: Offset(wMax * 0.28, 0),
-          width: wMax * 1.9,
-          height: wMax * 1.5),
+          center: Offset(wMax * 0.34, 0),
+          width: wMax * 2.5,
+          height: wMax * 2.0),
       Paint()..color = pal[0],
     );
     canvas.drawOval(
       Rect.fromCenter(
-          center: Offset(wMax * 0.24, -wMax * 0.06),
-          width: wMax * 1.6,
-          height: wMax * 1.15),
+          center: Offset(wMax * 0.30, -wMax * 0.08),
+          width: wMax * 2.1,
+          height: wMax * 1.55),
       Paint()..color = pal[1],
     );
     // العيون ببؤب عمودي
     for (final sgn in [-1.0, 1.0]) {
-      final ec = Offset(wMax * 0.38, sgn * wMax * 0.33);
-      canvas.drawCircle(ec, wMax * 0.17, Paint()..color = Colors.white);
+      final ec = Offset(wMax * 0.45, sgn * wMax * 0.40);
+      canvas.drawCircle(ec, wMax * 0.22, Paint()..color = Colors.white);
       canvas.drawOval(
         Rect.fromCenter(
-            center: ec + Offset(wMax * 0.03, 0),
-            width: wMax * 0.10,
-            height: wMax * 0.24),
+            center: ec + Offset(wMax * 0.04, 0),
+            width: wMax * 0.13,
+            height: wMax * 0.32),
         Paint()..color = const Color(0xFF101418),
       );
     }
@@ -870,10 +870,10 @@ class _SnakesBoardPainter extends CustomPainter {
     // اللسان المشعب
     final tongue = Paint()
       ..color = const Color(0xFFFF3B4E)
-      ..strokeWidth = wMax * 0.10
+      ..strokeWidth = wMax * 0.14
       ..strokeCap = StrokeCap.round;
-    final t0 = Offset(wMax * 1.15, 0);
-    final t1 = Offset(wMax * 1.55, 0);
+    final t0 = Offset(wMax * 1.5, 0);
+    final t1 = Offset(wMax * 2.05, 0);
     canvas.drawLine(t0, t1, tongue);
     canvas.drawLine(t1, t1 + Offset(wMax * 0.22, -wMax * 0.16), tongue);
     canvas.drawLine(t1, t1 + Offset(wMax * 0.22, wMax * 0.16), tongue);
