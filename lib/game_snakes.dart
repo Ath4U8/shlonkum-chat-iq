@@ -10,7 +10,7 @@ class SnakesLogic {
   };
 
   static Offset cellCenter(int cell, double s) {
-    final p = s * 0.06;
+    final p = s * 0.035;
     final cs = (s - 2 * p) / 10;
     final i = cell - 1;
     final r = i ~/ 10;
@@ -569,12 +569,12 @@ class _SnakesBoardPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width;
-    final p = s * 0.06;
+    final p = s * 0.035;
     final cs = (s - 2 * p) / 10;
 
     // ظل خارجي + اطار ذهبي ثلاثي الابعاد
     final frame = RRect.fromRectAndRadius(
-        Rect.fromLTWH(0, 0, s, s), Radius.circular(s * 0.045));
+        Rect.fromLTWH(0, 0, s, s), Radius.circular(s * 0.035));
     canvas.drawRRect(
       frame,
       Paint()
@@ -607,7 +607,7 @@ class _SnakesBoardPainter extends CustomPainter {
         Radius.circular(s * 0.03));
     canvas.drawRRect(inner, Paint()..color = const Color(0xFF0E2158));
 
-    // المربعات المئة
+    // المربعات المئة (كبيرة وواضحة)
     for (int cell = 1; cell <= 100; cell++) {
       final ctr = SnakesLogic.cellCenter(cell, s);
       final i = cell - 1;
@@ -615,16 +615,18 @@ class _SnakesBoardPainter extends CustomPainter {
       final col = r.isEven ? i % 10 : 9 - (i % 10);
       final even = (r + col).isEven;
       final List<Color> cols = even
-          ? const [Color(0xFF52E0B2), Color(0xFF159A73)]
-          : const [Color(0xFF6FA8FF), Color(0xFF2F5FD8)];
+          ? const [Color(0xFF63F2C0), Color(0xFF0FA57C)]
+          : const [Color(0xFF7FB5FF), Color(0xFF2A5CE0)];
       final rect = Rect.fromCenter(
-          center: ctr, width: cs * 0.9, height: cs * 0.9);
-      final rr = RRect.fromRectAndRadius(
-          rect.shift(const Offset(0, 1.6)),
-          Radius.circular(cs * 0.18));
-      canvas.drawRRect(rr, Paint()..color = Colors.black.withOpacity(0.35));
+          center: ctr, width: cs * 0.98, height: cs * 0.98);
+      final rad = Radius.circular(cs * 0.16);
       canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, Radius.circular(cs * 0.18)),
+        RRect.fromRectAndRadius(
+            rect.shift(const Offset(0, 1.8)), rad),
+        Paint()..color = Colors.black.withOpacity(0.35),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, rad),
         Paint()
           ..shader = LinearGradient(
             begin: Alignment.topLeft,
@@ -632,47 +634,66 @@ class _SnakesBoardPainter extends CustomPainter {
             colors: cols,
           ).createShader(rect),
       );
+      // حلقة تمييز لبداية السلم (ذهبية) وبداية الافعى (حمراء)
+      if (SnakesLogic.ladders.containsKey(cell)) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect.deflate(cs * 0.035), rad),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = cs * 0.06
+            ..color = const Color(0xFFFFD54A),
+        );
+      } else if (SnakesLogic.snakes.containsKey(cell)) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect.deflate(cs * 0.035), rad),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = cs * 0.06
+            ..color = const Color(0xFFFF6B5E),
+        );
+      }
       // لمعة عليا
       canvas.drawRRect(
         RRect.fromRectAndRadius(
             Rect.fromCenter(
-                center: rect.center - Offset(0, rect.height * 0.22),
-                width: rect.width * 0.82,
-                height: rect.height * 0.4),
-            Radius.circular(cs * 0.12)),
-        Paint()..color = Colors.white.withOpacity(0.18),
+                center: rect.center - Offset(0, rect.height * 0.26),
+                width: rect.width * 0.86,
+                height: rect.height * 0.34),
+            Radius.circular(cs * 0.10)),
+        Paint()..color = Colors.white.withOpacity(0.22),
       );
-      // رقم المربع (زاوية المربع العلوية)
+      // رقم المربع (كبير وواضح بزاوية المربع)
       final tp = TextPainter(
         text: TextSpan(
           text: '$cell',
           style: TextStyle(
-            color: Colors.white.withOpacity(0.95),
-            fontSize: cs * 0.24,
-            fontWeight: FontWeight.bold,
-            shadows: [
-              Shadow(color: Colors.black.withOpacity(0.6), blurRadius: 3),
-            ],
+            color: Colors.white,
+            fontSize: cs * 0.34,
+            fontWeight: FontWeight.w900,
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      tp.paint(
-        canvas,
-        Offset(ctr.dx - cs * 0.45 + 2, ctr.dy - cs * 0.45 + 1),
-      );
-    }
-
-    // علامات سلالم وثعابين (بداية كل واحدة، في منتصف المربع)
-    void marker(int cell, String emoji) {
-      final ctr = SnakesLogic.cellCenter(cell, s);
-      final tp = TextPainter(
+      final npos = Offset(ctr.dx - cs * 0.47, ctr.dy - cs * 0.47);
+      // حدود داكنة حول الرقم ليقرأ فوق اي لون
+      final darkTp = TextPainter(
         text: TextSpan(
-            text: emoji,
-            style: TextStyle(fontSize: cs * 0.52)),
+          text: '$cell',
+          style: TextStyle(
+            color: const Color(0xFF082038).withOpacity(0.85),
+            fontSize: cs * 0.34,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
         textDirection: TextDirection.ltr,
       )..layout();
-      tp.paint(canvas, ctr - Offset(tp.width / 2, tp.height / 2));
+      for (final off in const [
+        Offset(-1.2, 0), Offset(1.2, 0), Offset(0, -1.2), Offset(0, 1.2),
+        Offset(-1, -1), Offset(1, 1), Offset(-1, 1), Offset(1, -1),
+      ]) {
+        darkTp.paint(canvas, npos + off);
+      }
+      tp.paint(canvas, npos);
     }
 
     // السلالم
@@ -680,16 +701,14 @@ class _SnakesBoardPainter extends CustomPainter {
       final a = SnakesLogic.cellCenter(e.key, s);
       final b = SnakesLogic.cellCenter(e.value, s);
       _ladder(canvas, a, b, cs * 0.17);
-      marker(e.key, '🪜');
     }
 
-    // الثعابين
+    // الافاعي (كل وافع بحجم ولون مختلف)
     var idx = 0;
     for (final e in SnakesLogic.snakes.entries) {
       final a = SnakesLogic.cellCenter(e.key, s);
       final b = SnakesLogic.cellCenter(e.value, s);
       _snake(canvas, a, b, cs, idx);
-      marker(e.key, '🐍');
       idx++;
     }
   }
@@ -731,93 +750,134 @@ class _SnakesBoardPainter extends CustomPainter {
     }
   }
 
+  // كل وافع بلون مختلف: داكن، اساسي، فاتح
+  static const List<List<Color>> _snakePalettes = [
+    [Color(0xFF0E7A4B), Color(0xFF35C77B), Color(0xFFC9F9DC)],
+    [Color(0xFF8F1526), Color(0xFFE85D4A), Color(0xFFFFD0B8)],
+    [Color(0xFF4A1E86), Color(0xFF9B5DE5), Color(0xFFE8D5FF)],
+    [Color(0xFF8A5E06), Color(0xFFF2B33D), Color(0xFFFFEFC0)],
+    [Color(0xFF0A5E7E), Color(0xFF29B6D8), Color(0xFFCFF4FF)],
+    [Color(0xFF6E3200), Color(0xFFE07B39), Color(0xFFFFDCB8)],
+    [Color(0xFF93155E), Color(0xFFE5569E), Color(0xFFFFD4E8)],
+    [Color(0xFF2A4A00), Color(0xFF7CB342), Color(0xFFE4F5C0)],
+  ];
+
+  Offset _bez(Offset a, Offset c1, Offset c2, Offset b, double t) {
+    final mt = 1 - t;
+    return a * (mt * mt * mt) +
+        c1 * (3 * mt * mt * t) +
+        c2 * (3 * mt * t * t) +
+        b * (t * t * t);
+  }
+
   void _snake(Canvas canvas, Offset head, Offset tail, double cs, int idx) {
+    final pal = _snakePalettes[idx % _snakePalettes.length];
     final d = tail - head;
     final len = d.distance;
     final u = d / len;
     final perp = Offset(-u.dy, u.dx);
-    final k = len * 0.22 * (idx.isEven ? 1.0 : -1.0);
-    final c1 = head + d * 0.28 + perp * k;
-    final c2 = head + d * 0.72 - perp * k;
+    // حجم مختلف لكل وافع + انحناء متبادل يمين/يسار
+    final wMax = cs * (0.21 - 0.025 * (idx % 3));
+    final side = idx.isEven ? 1.0 : -1.0;
+    final k = len * 0.26 * side;
+    final c1 = head + d * 0.30 + perp * k;
+    final c2 = head + d * 0.72 - perp * k * 0.85;
 
-    final path = Path()
-      ..moveTo(head.dx, head.dy)
-      ..cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, tail.dx, tail.dy);
-
-    // ظل
-    canvas.drawPath(
-      path.shift(const Offset(2, 3)),
-      Paint()
-        ..color = Colors.black.withOpacity(0.35)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = cs * 0.17
-        ..strokeCap = StrokeCap.round,
-    );
-    // حافة داكنة
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = const Color(0xFF14532D)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = cs * 0.17
-        ..strokeCap = StrokeCap.round,
-    );
-    // جسم متدرج
-    canvas.drawPath(
-      path,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: const [Color(0xFF8BEFA6), Color(0xFF2FA84F)],
-        ).createShader(Rect.fromPoints(head, tail))
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = cs * 0.115
-        ..strokeCap = StrokeCap.round,
-    );
-    // لمعة
-    canvas.drawPath(
-      path.shift(Offset(-perp.dx * cs * 0.02, -perp.dy * cs * 0.02)),
-      Paint()
-        ..color = const Color(0xFFD8FFE4).withOpacity(0.55)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = cs * 0.035
-        ..strokeCap = StrokeCap.round,
-    );
-    // ذيل
-    canvas.drawCircle(
-        tail, cs * 0.07, Paint()..color = const Color(0xFF2FA84F));
-
-    // الراس
-    final headDir = (c1 - head) / (c1 - head).distance;
-    canvas.drawCircle(head + const Offset(1.5, 2.5), cs * 0.15,
-        Paint()..color = Colors.black.withOpacity(0.4));
-    canvas.drawCircle(head, cs * 0.15, Paint()..color = const Color(0xFF14532D));
-    final headP = Paint()
-      ..shader = RadialGradient(
-        center: const Alignment(-0.3, -0.4),
-        colors: const [Color(0xFF9BF7B4), Color(0xFF2FA84F)],
-      ).createShader(Rect.fromCircle(center: head, radius: cs * 0.14));
-    canvas.drawCircle(head, cs * 0.125, headP);
-
-    // العيون
-    final eyeBase = head + headDir * cs * 0.05;
-    for (final sgn in [-1.0, 1.0]) {
-      final ec = eyeBase + perp * sgn * cs * 0.06;
-      canvas.drawCircle(ec, cs * 0.045, Paint()..color = Colors.white);
-      canvas.drawCircle(ec + headDir * cs * 0.012, cs * 0.022,
-          Paint()..color = const Color(0xFF111111));
+    // الجسم: مقاطع متتالية تتناقص سماكتها نحو الذيل مع حراشف فاتحة
+    const n = 34;
+    Offset prev = head;
+    for (int i = 1; i <= n; i++) {
+      final t = i / n;
+      final pt = _bez(head, c1, c2, tail, t);
+      final w = wMax * (1.0 - 0.55 * t);
+      canvas.drawLine(prev + const Offset(1.5, 2.5), pt + const Offset(1.5, 2.5),
+          Paint()
+            ..color = Colors.black.withOpacity(0.32)
+            ..strokeWidth = w + 2.5
+            ..strokeCap = StrokeCap.round);
+      canvas.drawLine(prev, pt, Paint()
+        ..color = pal[0]
+        ..strokeWidth = w + 2.2
+        ..strokeCap = StrokeCap.round);
+      canvas.drawLine(prev, pt, Paint()
+        ..color = pal[1]
+        ..strokeWidth = w
+        ..strokeCap = StrokeCap.round);
+      // لمعة علوية
+      canvas.drawLine(prev - Offset(0, w * 0.22), pt - Offset(0, w * 0.22),
+          Paint()
+            ..color = pal[2].withOpacity(0.55)
+            ..strokeWidth = w * 0.18
+            ..strokeCap = StrokeCap.round);
+      // حرشف فاتح كل بضعة مقاطع
+      if (i % 4 == 2) {
+        canvas.drawLine(prev, pt, Paint()
+          ..color = pal[2].withOpacity(0.85)
+          ..strokeWidth = w * 0.5
+          ..strokeCap = StrokeCap.round);
+      }
+      prev = pt;
     }
-    // اللسان
-    final t0 = head + headDir * cs * 0.14;
-    final t1 = t0 + headDir * cs * 0.12;
+    // طرف الذيل
+    canvas.drawCircle(tail, wMax * 0.16, Paint()..color = pal[1]);
+
+    // الراس: بيضاوية باتجاه الحركة
+    final p1 = _bez(head, c1, c2, tail, 0.1);
+    final headDir = (p1 - head) / (p1 - head).distance;
+    final ang = atan2(headDir.dy, headDir.dx);
+    canvas.save();
+    canvas.translate(head.dx + 1.5, head.dy + 2.5);
+    canvas.rotate(ang);
+    canvas.drawOval(
+      Rect.fromCenter(
+          center: Offset(wMax * 0.28, 0),
+          width: wMax * 1.9,
+          height: wMax * 1.5),
+      Paint()..color = Colors.black.withOpacity(0.35),
+    );
+    canvas.translate(-1.5, -2.5);
+    canvas.drawOval(
+      Rect.fromCenter(
+          center: Offset(wMax * 0.28, 0),
+          width: wMax * 1.9,
+          height: wMax * 1.5),
+      Paint()..color = pal[0],
+    );
+    canvas.drawOval(
+      Rect.fromCenter(
+          center: Offset(wMax * 0.24, -wMax * 0.06),
+          width: wMax * 1.6,
+          height: wMax * 1.15),
+      Paint()..color = pal[1],
+    );
+    // العيون ببؤب عمودي
+    for (final sgn in [-1.0, 1.0]) {
+      final ec = Offset(wMax * 0.38, sgn * wMax * 0.33);
+      canvas.drawCircle(ec, wMax * 0.17, Paint()..color = Colors.white);
+      canvas.drawOval(
+        Rect.fromCenter(
+            center: ec + Offset(wMax * 0.03, 0),
+            width: wMax * 0.10,
+            height: wMax * 0.24),
+        Paint()..color = const Color(0xFF101418),
+      );
+    }
+    // المنخرين
+    for (final sgn in [-1.0, 1.0]) {
+      canvas.drawCircle(Offset(wMax * 0.82, sgn * wMax * 0.14), wMax * 0.045,
+          Paint()..color = pal[0]);
+    }
+    // اللسان المشعب
     final tongue = Paint()
-      ..color = const Color(0xFFFF4D5E)
-      ..strokeWidth = cs * 0.028
+      ..color = const Color(0xFFFF3B4E)
+      ..strokeWidth = wMax * 0.10
       ..strokeCap = StrokeCap.round;
+    final t0 = Offset(wMax * 1.15, 0);
+    final t1 = Offset(wMax * 1.55, 0);
     canvas.drawLine(t0, t1, tongue);
-    canvas.drawLine(t1, t1 + headDir * cs * 0.05 + perp * cs * 0.04, tongue);
-    canvas.drawLine(t1, t1 + headDir * cs * 0.05 - perp * cs * 0.04, tongue);
+    canvas.drawLine(t1, t1 + Offset(wMax * 0.22, -wMax * 0.16), tongue);
+    canvas.drawLine(t1, t1 + Offset(wMax * 0.22, wMax * 0.16), tongue);
+    canvas.restore();
   }
 
   @override
