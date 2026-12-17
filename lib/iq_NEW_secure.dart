@@ -2776,22 +2776,23 @@ class IshtarWatermark extends StatelessWidget {
   }
 }
 
-class CreatorWatermark extends StatelessWidget {
-  const CreatorWatermark({super.key});
+// علامة مائية باسم المالك: نقش محفور بلون رمادي فاتح
+class OwnerWatermark extends StatelessWidget {
+  const OwnerWatermark({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.only(bottom: 8, top: 16),
-      child: Text(
-        'Created by: Atheer Sami',
-        style: TextStyle(
-          color: Color(0xFF1B3A8F),
-          fontSize: 12,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 0.5,
-        ),
-        textAlign: TextAlign.center,
+    return const Text(
+      'Made by: Atheer Sami',
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        color: Color(0xFFB9BFC8),
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 1.2,
+        shadows: [
+          Shadow(color: Colors.white, offset: Offset(0, 1), blurRadius: 1),
+        ],
       ),
     );
   }
@@ -3424,7 +3425,8 @@ class _Screen1RegisterState extends State<Screen1Register> {
                     ),
                   ),
                   const OrnamentDivider(),
-                  const CreatorWatermark(),
+                  const SizedBox(height: 10),
+                  const OwnerWatermark(),
                 ],
               ),
             ),
@@ -3563,7 +3565,6 @@ class Screen2PersonalNumber extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  const CreatorWatermark(),
                 ],
               ),
             ),
@@ -4136,7 +4137,6 @@ class _Screen3ProfileState extends State<Screen3Profile> {
                   onPressed: _loading ? null : _save,
                 ),
                 const SizedBox(height: 20),
-                const CreatorWatermark(),
               ],
             ),
           ),
@@ -6592,31 +6592,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                               ),
                       ],
                     ),
-                    const Padding(
-                      padding: EdgeInsets.only(top: 4),
-                      child: Text(
-                        'يُرسل سؤالك وآخر سياق إلى خدمة Groq للرد. لا تكتب كلمة سر أو مفتاح استرداد.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.black45, fontSize: 11),
-                      ),
-                    ),
-                    Text(
-                      'Made by: Atheer Sami',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontStyle: FontStyle.italic,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 1.2,
-                        shadows: [
-                          Shadow(
-                              color: Color(0x66000000),
-                              offset: Offset(0, 1),
-                              blurRadius: 3),
-                        ],
-                      ),
-                    ),
+                    const OwnerWatermark(),
                   ],
                 ),
               ),
@@ -10899,6 +10875,8 @@ class _GamesTabState extends State<GamesTab>
                 ),
                 itemBuilder: (_, i) => _tile(i),
               ),
+              const SizedBox(height: 26),
+              const Center(child: OwnerWatermark()),
             ],
           ),
         ),
