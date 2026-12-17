@@ -2776,27 +2776,6 @@ class IshtarWatermark extends StatelessWidget {
   }
 }
 
-class CreatorWatermark extends StatelessWidget {
-  const CreatorWatermark({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.only(bottom: 8, top: 16),
-      child: Text(
-        'Created by: Atheer Sami',
-        style: TextStyle(
-          color: Color(0xFF1B3A8F),
-          fontSize: 12,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 0.5,
-        ),
-        textAlign: TextAlign.center,
-      ),
-    );
-  }
-}
-
 // عنوان التطبيق الفاخر: خط ثلث/رقعة بتدرج ذهبي مع حد داكن وشارة IQ
 class LuxuryTitle extends StatelessWidget {
   final double size;
@@ -3424,7 +3403,6 @@ class _Screen1RegisterState extends State<Screen1Register> {
                     ),
                   ),
                   const OrnamentDivider(),
-                  const CreatorWatermark(),
                 ],
               ),
             ),
@@ -3563,7 +3541,6 @@ class Screen2PersonalNumber extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  const CreatorWatermark(),
                 ],
               ),
             ),
@@ -4136,7 +4113,6 @@ class _Screen3ProfileState extends State<Screen3Profile> {
                   onPressed: _loading ? null : _save,
                 ),
                 const SizedBox(height: 20),
-                const CreatorWatermark(),
               ],
             ),
           ),
