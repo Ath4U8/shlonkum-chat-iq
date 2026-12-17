@@ -2776,6 +2776,28 @@ class IshtarWatermark extends StatelessWidget {
   }
 }
 
+// علامة مائية باسم المالك: نقش محفور بلون رمادي فاتح
+class OwnerWatermark extends StatelessWidget {
+  const OwnerWatermark({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Text(
+      'Made by: Atheer Sami',
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        color: Color(0xFFB9BFC8),
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 1.2,
+        shadows: [
+          Shadow(color: Colors.white, offset: Offset(0, 1), blurRadius: 1),
+        ],
+      ),
+    );
+  }
+}
+
 // عنوان التطبيق الفاخر: خط ثلث/رقعة بتدرج ذهبي مع حد داكن وشارة IQ
 class LuxuryTitle extends StatelessWidget {
   final double size;
@@ -3403,6 +3425,8 @@ class _Screen1RegisterState extends State<Screen1Register> {
                     ),
                   ),
                   const OrnamentDivider(),
+                  const SizedBox(height: 10),
+                  const OwnerWatermark(),
                 ],
               ),
             ),
@@ -6568,31 +6592,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                               ),
                       ],
                     ),
-                    const Padding(
-                      padding: EdgeInsets.only(top: 4),
-                      child: Text(
-                        'يُرسل سؤالك وآخر سياق إلى خدمة Groq للرد. لا تكتب كلمة سر أو مفتاح استرداد.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.black45, fontSize: 11),
-                      ),
-                    ),
-                    Text(
-                      'Made by: Atheer Sami',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontStyle: FontStyle.italic,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 1.2,
-                        shadows: [
-                          Shadow(
-                              color: Color(0x66000000),
-                              offset: Offset(0, 1),
-                              blurRadius: 3),
-                        ],
-                      ),
-                    ),
+                    const OwnerWatermark(),
                   ],
                 ),
               ),
@@ -10875,6 +10875,8 @@ class _GamesTabState extends State<GamesTab>
                 ),
                 itemBuilder: (_, i) => _tile(i),
               ),
+              const SizedBox(height: 26),
+              const Center(child: OwnerWatermark()),
             ],
           ),
         ),
