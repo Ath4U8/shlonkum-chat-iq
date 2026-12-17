@@ -10102,32 +10102,6 @@ class _Screen5ChatState extends State<Screen5Chat>
           ),
           Column(
             children: [
-              if (!_isGroup && !_isSystem)
-                Container(
-                  width: double.infinity,
-                  margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFF6E0),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: kGold.withOpacity(0.5)),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.lock_outline, size: 16, color: kGoldDeep),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'المحادثات ليست مشفرة طرفاً لطرف؛ لا ترسل كلمات سر أو مفاتيح استرداد',
-                          style: TextStyle(fontSize: 12, color: Colors.black54),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
               Expanded(
                 child: shown.isEmpty
                     ? const Center(
