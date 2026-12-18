@@ -204,7 +204,7 @@ begin
     limit 1;
     if found and v_prev_at is not null then
       v_elapsed := extract(epoch from (now() - v_prev_at));
-      v_cap := greatest(least(floor(18.3 - v_elapsed)::int, 15), 0);
+      v_cap := greatest(least(floor(23.3 - v_elapsed)::int, 20), 0);
       v_left := least(v_left, v_cap);
     end if;
   end if;
@@ -1146,14 +1146,14 @@ begin
       'passes', 0
     );
   elsif v_type = 'trivia' then
-    -- بنية الأسئلة كما يستعملها التطبيق الحالي: 5 إلى 10 أسئلة،
+    -- بنية الأسئلة كما يستعملها التطبيق الحالي: 5 إلى 20 سؤالاً،
     -- لكل سؤال إجابة صحيحة وثلاث إجابات خاطئة مختلفة. تُحذف أي
     -- مفاتيح إضافية وتُقصّ النصوص. (بقاء الإجابة الصحيحة داخل
     -- game_data قيد معروف حتى ينتقل جلب الأسئلة للخادم.)
     if p_data is null
        or jsonb_typeof(p_data -> 'questions') <> 'array'
        or jsonb_array_length(p_data -> 'questions') < 5
-       or jsonb_array_length(p_data -> 'questions') > 10 then
+       or jsonb_array_length(p_data -> 'questions') > 20 then
       return json_build_object('ok', false, 'error', 'bad_initial_state');
     end if;
 

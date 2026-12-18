@@ -11212,8 +11212,8 @@ class TriviaScreen extends StatefulWidget {
 }
 
 class _TriviaScreenState extends State<TriviaScreen> {
-  static const int _perQ = 15;
-  static const int _count = 10;
+  static const int _perQ = 20;
+  static const int _count = 20;
   static const List<String> _letters = ['أ', 'ب', 'ج', 'د'];
 
   List<List<String>> _bank = [];
@@ -11250,7 +11250,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
     final q = {
       'select': 'category,question,correct,wrong1,wrong2,wrong3',
       'active': 'eq.true',
-      'limit': '1000',
+      'limit': '2000',
     };
     for (final base in kApiBaseUrls) {
       try {
@@ -11448,7 +11448,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
         const SizedBox(height: 4),
         const Center(
           child: Text(
-            '10 أسئلة، 15 ثانية لكل سؤال، وكل ما أجبت أسرع زادت نقاطك',
+            '20 أسئلة، 20 ثانية لكل سؤال، وكل ما أجبت أسرع زادت نقاطك',
             textAlign: TextAlign.center,
             style: TextStyle(color: Colors.white70, fontSize: 13),
           ),
@@ -16973,7 +16973,7 @@ class Challenges {
   }
 }
 
-Future<List<Map<String, dynamic>>> pickTriviaQuestions({int count = 10}) async {
+Future<List<Map<String, dynamic>>> pickTriviaQuestions({int count = 20}) async {
   final rows = await ApiClient.getRows('questions', {
     'select': 'category,question,correct,wrong1,wrong2,wrong3',
     'active': 'eq.true',
@@ -17848,7 +17848,7 @@ class TriviaVsScreen extends StatefulWidget {
 }
 
 class _TriviaVsScreenState extends State<TriviaVsScreen> {
-  static const int _perQ = 15;
+  static const int _perQ = 20;
 
   List<Map<String, dynamic>> _qs = [];
   List<List<String>> _opts = [];
