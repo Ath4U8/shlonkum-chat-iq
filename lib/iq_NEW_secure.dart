@@ -11473,7 +11473,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
                 const Text('🎯', style: TextStyle(fontSize: 32)),
                 const SizedBox(width: 10),
                 Text(
-                  'كل الفئات (${_bank.length} سؤال)',
+                  'كل الفئات',
                   style: const TextStyle(
                     color: kNight,
                     fontSize: 19,
