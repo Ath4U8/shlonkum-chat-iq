@@ -10698,7 +10698,7 @@ class _GamesTabState extends State<GamesTab>
   )..repeat();
 
   static final List<_HallGameDef> _games = [
-    _HallGameDef('🧠', 'بنك المعلومات', '', '1000 سؤال',
+    _HallGameDef('🧠', 'بنك المعلومات', '', 'تحدي',
         const [Color(0xFF8E5BFF), Color(0xFF4A22B8)], () => const TriviaScreen()),
     _HallGameDef('❌', 'X - O', '', 'ضد الحاسوب',
         const [Color(0xFF3D8BFF), Color(0xFF1546B8)], () => const TicTacToeScreen()),
@@ -11377,7 +11377,7 @@ class _TriviaScreenState extends State<TriviaScreen> {
   }
 
   // ----- القائمة: اختيار الفئة -----
-  Widget _catTile(String name, int count, List<Color> colors, String emoji) {
+  Widget _catTile(String name, List<Color> colors, String emoji) {
     return GestureDetector(
       onTap: () => _start(name),
       child: Container(
@@ -11410,10 +11410,6 @@ class _TriviaScreenState extends State<TriviaScreen> {
                 fontWeight: FontWeight.bold,
                 fontSize: 15,
               ),
-            ),
-            Text(
-              '$count سؤال',
-              style: const TextStyle(color: Colors.white70, fontSize: 11),
             ),
           ],
         ),
@@ -11512,7 +11508,6 @@ class _TriviaScreenState extends State<TriviaScreen> {
             for (int k = 0; k < cats.length; k++)
               _catTile(
                 cats[k],
-                counts[cats[k]] ?? 0,
                 kCatColors[k % kCatColors.length],
                 kCatEmoji[cats[k]] ?? '❓',
               ),
