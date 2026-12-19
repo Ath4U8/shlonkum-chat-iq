@@ -71,11 +71,35 @@ class CallEngine {
 class CallWatcher {
   static Timer? _t;
   static bool _busy = false;
+  static bool _channelReady = false;
   static final Set<String> dismissed = <String>{};
 
   static void start() {
+    _setupChannel();
     if (_t != null) return;
     _t = Timer.periodic(const Duration(seconds: 4), (_) => _tick());
+  }
+
+  // قناة اشعارات المكالمات: صوت رنين دائم حتى مع الشاشة مغلقة
+  static Future<void> _setupChannel() async {
+    if (_channelReady) return;
+    _channelReady = true;
+    try {
+      if (!Platform.isAndroid) return;
+      final p = lnotif.FlutterLocalNotificationsPlugin();
+      const ch = lnotif.AndroidNotificationChannel(
+        'iq_calls',
+        'مكالمات شلونكم',
+        description: 'رنين المكالمات الواردة',
+        importance: lnotif.Importance.max,
+        playSound: true,
+        enableVibration: true,
+      );
+      await p
+          .resolvePlatformSpecificImplementation<
+              lnotif.AndroidFlutterLocalNotificationsPlugin>()
+          ?.createNotificationChannel(ch);
+    } catch (_) {}
   }
 
   static Future<void> _tick() async {
