@@ -133,8 +133,9 @@ class CallWatcher {
       } finally {
         CallEngine.inCall = false;
       }
-    } catch (_) {}
-    _busy = false;
+    } catch (_) {} finally {
+      _busy = false;
+    }
   }
 }
 
