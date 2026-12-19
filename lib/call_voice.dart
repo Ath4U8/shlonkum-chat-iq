@@ -1,4 +1,5 @@
-// part of iq_NEW_secure.dart
+part of 'main.dart';
+
 // المكالمات الصوتية — المرحلة 1 (مجانية بالكامل):
 // WebRTC مباشر بين الجهازين + STUN من Google، والإشارات (رنين/قبول/SDP/ICE)
 // تتبادل عبر جدول iq_calls في Supabase مع استطلاع دوري.
