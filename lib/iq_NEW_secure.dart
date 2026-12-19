@@ -819,6 +819,8 @@ class Push {
       route = {'kind': 'group', 'group_id': groupId};
     } else if (challengeId.isNotEmpty || type.contains('challenge') || type.contains('game')) {
       route = {'kind': 'challenge', 'challenge_id': challengeId, 'sender': sender};
+    } else if (type.contains('call')) {
+      route = {'kind': 'call', 'call_id': pick(['call_id', 'cid']), 'sender': sender};
     } else if (iqIsPersonalNumber(sender)) {
       route = {'kind': 'chat', 'sender': sender};
     }
@@ -4509,6 +4511,48 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       } else if (kind == 'challenge') {
         _tab.animateTo(2);
         _checkInvites();
+      } else if (kind == 'call') {
+        // فتح شاشة المكالمة الواردة عند الضغط على إشعار المكالمة
+        final callId = '${route['call_id'] ?? ''}';
+        if (callId.isEmpty || CallEngine.inCall) return;
+        try {
+          final rows = await ApiClient.getRows('calls', {
+            'select': '*',
+            'id': 'eq.$callId',
+            'limit': '1',
+          });
+          if (rows.isEmpty) return;
+          final row = rows.first as Map;
+          if ('${row['status'] ?? ''}' != 'ringing') return;
+          if ('${row['callee'] ?? ''}' != LocalStore.personalNumber) return;
+          CallWatcher.dismissed.add(callId);
+          String name = '${row['caller']}';
+          String photo = '';
+          for (final f in LocalStore.contacts) {
+            if ('${f['friend_number']}' == name) {
+              name = '${f['name'] ?? name}';
+              photo = '${f['photo'] ?? ''}';
+              break;
+            }
+          }
+          CallEngine.inCall = true;
+          try {
+            await Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => CallScreen(
+                  callId: callId,
+                  isCaller: false,
+                  peerName: name,
+                  peerNumber: '${row['caller']}',
+                  peerPhoto: photo,
+                ),
+              ),
+            );
+          } finally {
+            CallEngine.inCall = false;
+          }
+        } catch (_) {}
       }
     });
   }

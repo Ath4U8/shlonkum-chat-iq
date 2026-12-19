@@ -71,7 +71,7 @@ class CallEngine {
 class CallWatcher {
   static Timer? _t;
   static bool _busy = false;
-  static final Set<String> _dismissed = <String>{};
+  static final Set<String> dismissed = <String>{};
 
   static void start() {
     if (_t != null) return;
@@ -99,9 +99,9 @@ class CallWatcher {
       if (rows.isEmpty) return;
       final row = rows.first;
       final id = '${row['id']}';
-      if (_dismissed.contains(id) || CallEngine.inCall) return;
-      _dismissed.add(id);
-      if (_dismissed.length > 30) _dismissed.clear();
+      if (dismissed.contains(id) || CallEngine.inCall) return;
+      dismissed.add(id);
+      if (dismissed.length > 30) dismissed.clear();
       final nav = iqNavigatorKey.currentState;
       if (nav == null) return;
       // ابحث عن اسم وصورة المتصل من جهات الاتصال
