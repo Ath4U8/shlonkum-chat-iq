@@ -29,10 +29,12 @@ import 'package:flutter_compass/flutter_compass.dart';
 import 'package:hijri/hijri_calendar.dart';
 import 'package:vibration/vibration.dart';
 import 'package:video_player/video_player.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart' as fw;
 
 import 'src/core/iq_core.dart';
 
 part 'sfx.dart';
+part 'call_voice.dart';
 part 'game_memory.dart';
 part 'game_dominoes.dart';
 part 'game_bubbles.dart';
@@ -4375,6 +4377,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     Push.inbox.addListener(_onPush);
     Activity.idle.addListener(_onIdleChanged);
     _startTimers();
+    // مراقب المكالمات الصوتية الواردة (المرحلة 1 — والتطبيق مفتوح)
+    CallWatcher.start();
   }
 
   // لا نسأل الخادم والتطبيق في الخلفية او والمستخدم خامل (الاشعارات تغطي ذلك)
@@ -9968,6 +9972,16 @@ class _Screen5ChatState extends State<Screen5Chat>
     return iqAppBar(
       center: false,
       actions: [
+        IconButton(
+          tooltip: 'اتصال صوتي',
+          icon: const Icon(Icons.call_outlined),
+          onPressed: () => CallEngine.startOutgoing(
+            context,
+            number: widget.friendNumber,
+            name: widget.friendName,
+            photo: widget.friendPhoto,
+          ),
+        ),
         PopupMenuButton<int>(
           tooltip: 'خيارات المحادثة',
           icon: const Icon(Icons.more_vert),
