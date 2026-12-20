@@ -71,11 +71,36 @@ class CallEngine {
 class CallWatcher {
   static Timer? _t;
   static bool _busy = false;
+  static bool _channelReady = false;
   static final Set<String> dismissed = <String>{};
+
+  // انشاء قناة اشعارات المكالمات (رنين + اهتزاز) — يجب ان تكون موجودة
+  // قبل وصول اي اشعار مكالمة من الـ Worker (channel_id = iq_calls)
+  static Future<void> _setupChannel() async {
+    if (_channelReady) return;
+    _channelReady = true;
+    if (!Platform.isAndroid) return;
+    try {
+      final plugin = lnotif.FlutterLocalNotificationsPlugin();
+      final android = plugin.resolvePlatformImplementation()
+          as lnotif.AndroidFlutterLocalNotificationsPlugin?;
+      await android?.createNotificationChannel(
+        const lnotif.AndroidNotificationChannel(
+          'iq_calls',
+          'مكالمات شلونكم',
+          description: 'رنين المكالمات الواردة',
+          importance: lnotif.Importance.max,
+          playSound: true,
+          enableVibration: true,
+        ),
+      );
+    } catch (_) {}
+  }
 
   static void start() {
     if (_t != null) return;
     _t = Timer.periodic(const Duration(seconds: 4), (_) => _tick());
+    _setupChannel();
   }
 
   static Future<void> _tick() async {

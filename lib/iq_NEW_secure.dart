@@ -30,6 +30,7 @@ import 'package:hijri/hijri_calendar.dart';
 import 'package:vibration/vibration.dart';
 import 'package:video_player/video_player.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as fw;
+import 'package:flutter_local_notifications/flutter_local_notifications.dart' as lnotif;
 
 import 'src/core/iq_core.dart';
 
