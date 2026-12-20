@@ -96,6 +96,30 @@ jobs:
           sed -i 's/ndkVersion = .*/ndkVersion = "27.0.12077973"/' android/app/build.gradle.kts
           echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;27.0.12077973"
 
+      - name: Enable core library desugaring (flutter_local_notifications)
+        run: |
+          A=android/app/build.gradle.kts
+          python3 - "$A" <<'PYEOF'
+          import sys
+          p = sys.argv[1]
+          s = open(p).read()
+          if 'coreLibraryDesugaringEnabled' not in s:
+              assert 'compileOptions {' in s, 'compileOptions block not found'
+              s = s.replace('compileOptions {', 'compileOptions {\n        isCoreLibraryDesugaringEnabled = true', 1)
+          if 'coreLibraryDesugaring(' not in s:
+              if 'dependencies {}' in s:
+                  s = s.replace('dependencies {}', 'dependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}', 1)
+              elif 'dependencies {' in s:
+                  s = s.replace('dependencies {', 'dependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")', 1)
+              else:
+                  s = s + '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+          open(p, 'w').write(s)
+          print('--- desugaring lines ---')
+          for i, l in enumerate(s.splitlines(), 1):
+              if 'esugaring' in l.lower():
+                  print(i, l.strip())
+          PYEOF
+
       - name: Setup release signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

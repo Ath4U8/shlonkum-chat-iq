@@ -82,8 +82,9 @@ class CallWatcher {
     if (!Platform.isAndroid) return;
     try {
       final plugin = lnotif.FlutterLocalNotificationsPlugin();
-      final android = plugin.resolvePlatformImplementation()
-          as lnotif.AndroidFlutterLocalNotificationsPlugin?;
+      final android = plugin
+          .resolvePlatformSpecificImplementation<
+              lnotif.AndroidFlutterLocalNotificationsPlugin>();
       await android?.createNotificationChannel(
         const lnotif.AndroidNotificationChannel(
           'iq_calls',
