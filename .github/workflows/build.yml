@@ -96,6 +96,13 @@ jobs:
           sed -i 's/ndkVersion = .*/ndkVersion = "27.0.12077973"/' android/app/build.gradle.kts
           echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;27.0.12077973"
 
+      - name: Enable core library desugaring (flutter_local_notifications)
+        run: |
+          A=android/app/build.gradle.kts
+          grep -q "coreLibraryDesugaringEnabled" $A || sed -i 's/compileOptions {/compileOptions {\n        coreLibraryDesugaringEnabled = true/' $A
+          grep -q 'coreLibraryDesugaring(' $A || sed -i 's/^dependencies {/dependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")/' $A
+          grep -n "coreLibraryDesugaring" $A
+
       - name: Setup release signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
