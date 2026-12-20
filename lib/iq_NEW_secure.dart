@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+import 'dart:ui' show DartPluginRegistrant;
 
 import 'package:android_id/android_id.dart';
 import 'package:audioplayers/audioplayers.dart';
@@ -778,6 +779,8 @@ Future<void> main() async {
 // ===================== الاشعارات (Firebase) =====================
 @pragma('vm:entry-point')
 Future<void> iqBackgroundHandler(RemoteMessage message) async {
+  // تهيئة الاضافات في عالم الخلفية حتى تعمل الاشعارات المحلية
+  DartPluginRegistrant.ensureInitialized();
   try {
     await Firebase.initializeApp();
   } catch (_) {}
