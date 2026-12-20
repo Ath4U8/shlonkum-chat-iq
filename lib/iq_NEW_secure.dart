@@ -781,6 +781,17 @@ Future<void> iqBackgroundHandler(RemoteMessage message) async {
   try {
     await Firebase.initializeApp();
   } catch (_) {}
+  // اشعار ملء الشاشة للمكالمة الواردة عند التطبيق المغلق
+  try {
+    final d = message.data;
+    final type = '${d['type'] ?? d['kind'] ?? ''}'.trim().toLowerCase();
+    if (!type.contains('call')) return;
+    await CallWatcher.showIncomingNotification(
+      callId: '${d['call_id'] ?? d['cid'] ?? ''}',
+      sender: '${d['sender_number'] ?? d['from'] ?? ''}',
+      name: '${d['name'] ?? ''}',
+    );
+  } catch (_) {}
 }
 
 class Push {
@@ -856,6 +867,10 @@ class Push {
         _listenersReady = true;
         FirebaseMessaging.onMessage.listen((m) {
           final route = _routeFrom(m);
+          if (route?['kind'] == 'call') {
+            pendingRoute.value = route;
+            return;
+          }
           final conv = route?['kind'] == 'group'
               ? 'g:${route?['group_id']}'
               : (route?['sender'] != null ? 'u:${route?['sender']}' : null);
@@ -5583,6 +5598,55 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     return const Icon(Icons.chat_bubble_outline, color: kRoyal);
   }
 
+  Future<void> _ringtoneDialog() async {
+    final cur = await IqRingtone.current();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('نغمة المكالمة'),
+        content: Text(cur == null || cur.isEmpty
+            ? 'النغمة الحالية: الافتراضية (نغمة الهاتف)'
+            : 'النغمة الحالية: مخصصة من الهاتف'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('إغلاق'),
+          ),
+          TextButton(
+            onPressed: () async {
+              await IqRingtone.reset();
+              if (c.mounted) Navigator.pop(c);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                      content: Text('أُعيدت النغمة إلى الافتراضية')),
+                );
+              }
+            },
+            child: const Text('الافتراضية'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              Navigator.pop(c);
+              final u = await IqRingtone.pick();
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(u == null || u.isEmpty
+                        ? 'لم يتم تغيير النغمة'
+                        : 'تم تعيين نغمة المكالمة'),
+                  ),
+                );
+              }
+            },
+            child: const Text('اختر من الهاتف'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _pushStatusDialog() async {
     var report = 'جار الفحص...';
     var started = false;
@@ -5730,6 +5794,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             );
           } else if (v == 8) {
             _pushStatusDialog();
+          } else if (v == 13) {
+            _ringtoneDialog();
           } else if (v == 9) {
             Navigator.push(
               context,
@@ -5826,6 +5892,16 @@ class _Screen4ContactsState extends State<Screen4Contacts>
                 Icon(Icons.notifications_active, color: kRoyal, size: 20),
                 SizedBox(width: 10),
                 Text('حالة الإشعارات'),
+              ],
+            ),
+          ),
+          const PopupMenuItem<int>(
+            value: 13,
+            child: Row(
+              children: [
+                Icon(Icons.music_note, color: kRoyal, size: 20),
+                SizedBox(width: 10),
+                Text('نغمة المكالمة'),
               ],
             ),
           ),
