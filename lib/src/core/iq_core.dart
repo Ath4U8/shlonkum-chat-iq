@@ -39,7 +39,13 @@ String iqCleanDisplayText(String input, {int maxLength = 80}) {
   return s;
 }
 
-bool iqIsPersonalNumber(String value) => RegExp(r'^\d{9}$').hasMatch(value.trim());
+// الرقم الشخصي: 12 خانة تبدأ بـ 0720. نقبل مؤقتاً صيغة 9 خانات القديمة حتى تكتمل عملية التحويل على السيرفر
+bool iqIsPersonalNumber(String value) =>
+    RegExp(r'^(0720\d{8}|\d{9})$').hasMatch(value.trim());
+
+// الصيغة الجديدة فقط (تستخدم لحقول الادخال والدخول)
+bool iqIsNewPersonalNumber(String value) =>
+    RegExp(r'^0720\d{8}$').hasMatch(value.trim());
 
 bool iqIsStrongPassword(String password) {
   if (password.length < 8 || password.length > 128) return false;

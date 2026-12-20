@@ -47,9 +47,9 @@ const List<String> kApiBaseUrls = [
 ];
 // جداول هذا التطبيق منفصلة عن جداول التطبيقات الاخرى بنفس مشروع Supabase
 const String kTablePrefix = 'iq_';
-const String kAdminNumber = '278311971';
+const String kAdminNumber = '072078311971';
 // حساب الإدارة الرسمي: تصل منه التنبيهات والإعلانات بدل رقم المدير
-const String kSystemNumber = '000000001';
+const String kSystemNumber = '072000000001';
 const String kSystemName = 'إدارة شلونكم چات-IQ';
 const String kApiAnonKey = 'sb_publishable_YR6CKxgZomq-bnH5bFRN4g_IC9Wecr8';
 // رابط سياسة الخصوصية (صفحة GitHub Pages). عدّله اذا استضفتها في مكان اخر
@@ -1683,7 +1683,7 @@ class Presence with WidgetsBindingObserver {
 
   Future<void> _beat({bool online = true}) async {
     final me = LocalStore.personalNumber;
-    if (me.length != 9) return;
+    if (!iqIsPersonalNumber(me)) return;
     final showOnline = online && !PrivacyPrefs.hidePresence;
     try {
       await ApiClient.updateRows(
@@ -2050,7 +2050,7 @@ class LocalStore {
     }
     await PrivacyPrefs.load();
     await ConvPrefs.load();
-    return personalNumber.length == 9 && name.isNotEmpty && token.isNotEmpty;
+    return iqIsPersonalNumber(personalNumber) && name.isNotEmpty && token.isNotEmpty;
   }
 
   static Future<void> clearSession() async {
@@ -3151,28 +3151,77 @@ class Screen1Register extends StatefulWidget {
 class _Screen1RegisterState extends State<Screen1Register> {
   final _name = TextEditingController();
   final _pass = TextEditingController();
+  final _num = TextEditingController();
   bool _obscure = true;
   bool _loading = false;
+  bool _loginMode = false; // false: حساب جديد، true: تسجيل دخول بالرقم الشخصي
   String _msg = '';
 
   @override
   void dispose() {
     _name.dispose();
     _pass.dispose();
+    _num.dispose();
     super.dispose();
   }
 
   // _registerOld : الدخول القديم حُذف، والدخول الان عبر الدالة الآمنة iq_enter
+  // تبويب اختيار الوضع: حساب جديد / تسجيل دخول
+  Widget _modeTab(String label, bool active) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () {
+        final wantLogin = label == 'تسجيل الدخول';
+        if (wantLogin == _loginMode) return;
+        setState(() {
+          _loginMode = wantLogin;
+          _msg = '';
+        });
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(
+          color: active ? kRoyal : Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: kGold.withOpacity(0.5)),
+        ),
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: active ? Colors.white : kNight,
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _register() async {
-    final name = iqCleanDisplayText(_name.text, maxLength: 50);
     final pass = _pass.text.trim();
-    if (name.isEmpty) {
-      setState(() => _msg = 'سجل اسمك اولا');
-      return;
-    }
-    if (!isStrongPassword(pass)) {
-      setState(() => _msg = 'كلمة المرور ضعيفة - راجع الملاحظة بالاسفل');
-      return;
+    String name;
+    if (_loginMode) {
+      // تسجيل الدخول: الرقم الشخصي فقط (12 خانة تبدأ بـ 0720)
+      final num = _num.text.trim();
+      if (!iqIsNewPersonalNumber(num)) {
+        setState(() => _msg = 'اكتب رقمك الشخصي الصحيح - 12 رقم يبدأ بـ 0720');
+        return;
+      }
+      name = num;
+      if (pass.isEmpty) {
+        setState(() => _msg = 'اكتب كلمة المرور');
+        return;
+      }
+    } else {
+      name = iqCleanDisplayText(_name.text, maxLength: 50);
+      if (name.isEmpty) {
+        setState(() => _msg = 'سجل اسمك اولا');
+        return;
+      }
+      if (!isStrongPassword(pass)) {
+        setState(() => _msg = 'كلمة المرور ضعيفة - راجع الملاحظة بالاسفل');
+        return;
+      }
     }
     setState(() {
       _loading = true;
@@ -3203,7 +3252,17 @@ class _Screen1RegisterState extends State<Screen1Register> {
       if (tk.isEmpty) {
         throw const FormatException('no_token');
       }
-      LocalStore.name = name;
+      // عند الدخول بالرقم: نجلب الاسم الحقيقي من السيرفر
+      String storedName = name;
+      if (_loginMode) {
+        try {
+          final f = await ApiClient.rpc('iq_find_user', {'p_number': pn});
+          if (f is Map && f['name'] != null && '${f['name']}'.isNotEmpty) {
+            storedName = '${f['name']}';
+          }
+        } catch (_) {}
+      }
+      LocalStore.name = storedName;
       LocalStore.personalNumber = pn;
       LocalStore.token = tk;
       LocalStore.status = '${m['status'] ?? ''}';
@@ -3226,8 +3285,12 @@ class _Screen1RegisterState extends State<Screen1Register> {
       setState(() {
         _loading = false;
         _msg = e.message == 'wrong_password'
-            ? 'كلمة المرور غير صحيحة لهذا الاسم'
-            : e.message == 'too_many_attempts'
+            ? (_loginMode
+                ? 'الرقم الشخصي أو كلمة المرور غير صحيحة'
+                : 'كلمة المرور غير صحيحة لهذا الاسم')
+            : e.message == 'use_number'
+                ? 'الدخول يكون بالرقم الشخصي فقط - اختر (تسجيل الدخول) واكتب رقمك الشخصي'
+                : e.message == 'too_many_attempts'
                 ? 'محاولات خاطئة كثيرة، انتظر 10 دقائق ثم حاول مرة اخرى'
                 : e.message == 'device_limit'
                     ? 'وصل هذا الهاتف الى الحد الاقصى من الحسابات الجديدة (3)'
@@ -3348,16 +3411,38 @@ class _Screen1RegisterState extends State<Screen1Register> {
               padding: const EdgeInsets.fromLTRB(24, 26, 24, 16),
               child: Column(
                 children: [
-                  iqLabel('سجل اسمك'),
-                  TextField(
-                    controller: _name,
-                    maxLength: 50,
-                    autofillHints: const [AutofillHints.username],
-                    textInputAction: TextInputAction.next,
-                    decoration: iqInput('اسم المستخدم ( عربي او انكليزي )'),
+                  Row(
+                    children: [
+                      Expanded(child: _modeTab('حساب جديد', !_loginMode)),
+                      const SizedBox(width: 10),
+                      Expanded(child: _modeTab('تسجيل الدخول', _loginMode)),
+                    ],
                   ),
                   const SizedBox(height: 18),
-                  iqLabel('انشاء كلمة مرور قوية'),
+                  if (!_loginMode) ...[
+                    iqLabel('سجل اسمك'),
+                    TextField(
+                      controller: _name,
+                      maxLength: 50,
+                      autofillHints: const [AutofillHints.username],
+                      textInputAction: TextInputAction.next,
+                      decoration: iqInput('اسم المستخدم ( عربي او انجليزي )'),
+                    ),
+                  ] else ...[
+                    iqLabel('الرقم الشخصي'),
+                    TextField(
+                      controller: _num,
+                      maxLength: 12,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      autofillHints: const [AutofillHints.username],
+                      textInputAction: TextInputAction.next,
+                      textDirection: TextDirection.ltr,
+                      decoration: iqInput('12 رقم يبدأ بـ 0720'),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  iqLabel(_loginMode ? 'كلمة المرور' : 'انشاء كلمة مرور قوية'),
                   TextField(
                     controller: _pass,
                     maxLength: 128,
@@ -3378,24 +3463,26 @@ class _Screen1RegisterState extends State<Screen1Register> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFF8E6),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: kGold.withOpacity(0.5)),
-                    ),
-                    child: const Text(
-                      'كلمة المرور يجب ان تكون 8 احرف، وتحتوي على حرف كبير ورقم وحرف خاص',
-                      style: TextStyle(fontSize: 13, color: Colors.black54),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
+                  if (!_loginMode) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF8E6),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: kGold.withOpacity(0.5)),
+                        ),
+                        child: const Text(
+                          'كلمة المرور يجب ان تكون 8 احرف، وتحتوي على حرف كبير ورقم وحرف خاص',
+                          style: TextStyle(fontSize: 13, color: Colors.black54),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                  ],
                   const SizedBox(height: 22),
                   GradientButton(
-                    label: 'تسجيل',
+                    label: _loginMode ? 'تسجيل الدخول' : 'تسجيل',
                     loading: _loading,
                     onPressed: _loading ? null : _register,
                   ),
@@ -4969,11 +5056,11 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         content: TextField(
           controller: ctrl,
           keyboardType: TextInputType.number,
-          maxLength: 9,
+          maxLength: 12,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           textDirection: TextDirection.ltr,
           decoration: const InputDecoration(
-            hintText: 'اكتب الرقم الشخصي - 9 ارقام',
+            hintText: 'الرقم الشخصي - 12 رقم يبدأ بـ 0720',
             border: OutlineInputBorder(),
           ),
         ),
@@ -4991,8 +5078,8 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     );
     ctrl.dispose();
     if (result == null) return;
-    if (result.length != 9) {
-      _snack('اكتب رقم شخصي صحيح - 9 ارقام');
+    if (!iqIsNewPersonalNumber(result)) {
+      _snack('اكتب رقم شخصي صحيح - 12 رقم يبدأ بـ 0720');
       return;
     }
     if (result == LocalStore.personalNumber) {
@@ -5280,6 +5367,15 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       if (archived != _showArchived) return false;
       return iqMatchesSearch('${f['name'] ?? ''} $num ${f['status'] ?? ''}', _search);
     }).toList();
+    // حساب الادارة الرسمي يثبت دائماً في اعلى القائمة
+    visible.sort((a, b) {
+      final an = '${a['friend_number'] ?? a['personal_number'] ?? ''}';
+      final bn = '${b['friend_number'] ?? b['personal_number'] ?? ''}';
+      final asys = an == kSystemNumber ? 0 : 1;
+      final bsys = bn == kSystemNumber ? 0 : 1;
+      if (asys != bsys) return asys - bsys;
+      return 0;
+    });
     final archivedCount = _contacts
         .where((f) => ConvPrefs.isArchived('u:${f['friend_number']}'))
         .length;
@@ -8012,11 +8108,11 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
         content: TextField(
           onChanged: (v) => number = v.trim(),
           keyboardType: TextInputType.number,
-          maxLength: 9,
+          maxLength: 12,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           textDirection: TextDirection.ltr,
           decoration: const InputDecoration(
-            hintText: 'الرقم الشخصي - 9 ارقام',
+            hintText: 'الرقم الشخصي - 12 رقم يبدأ بـ 0720',
             border: OutlineInputBorder(),
           ),
         ),
@@ -8033,8 +8129,8 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    if (number.length != 9) {
-      _say('اكتب رقم شخصي صحيح - 9 ارقام');
+    if (!iqIsNewPersonalNumber(number)) {
+      _say('اكتب رقم شخصي صحيح - 12 رقم يبدأ بـ 0720');
       return;
     }
     final text = await _askText('رسالة إلى $number');
