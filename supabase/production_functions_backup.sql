@@ -1730,7 +1730,7 @@ begin
   begin
     perform net.http_post(
       url := 'https://iq-push.a00072288.workers.dev/',
-      headers := '{"Content-Type":"application/json","X-Webhook-Secret":"5Lu0nY953JxtMpes4YRP8kJaM313-KlgtXVOc3flSDD551Ka"}'::jsonb,
+      headers := '{"Content-Type":"application/json","X-Webhook-Secret":"REDACTED-SEE-VAULT-iq_push_webhook_v2"}'::jsonb,
       body := jsonb_build_object('type', 'INSERT', 'table', 'iq_messages', 'schema', 'public', 'record', to_jsonb(new)),
       timeout_milliseconds := 5000
     );
