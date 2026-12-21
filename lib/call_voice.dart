@@ -487,7 +487,11 @@ class _CallScreenState extends State<CallScreen> {
   String _note = '';
   int _seconds = 0;
   Timer? _poll;
+  Timer? _incomingPoll;
+  Timer? _incomingTimeout;
   Timer? _clock;
+  bool _incomingCheckBusy = false;
+  bool _accepting = false;
   bool _micOn = true;
   bool _speaker = true;
   bool _closed = false;
@@ -520,11 +524,14 @@ class _CallScreenState extends State<CallScreen> {
     } catch (_) {}
     _status = 'ringing';
     if (!widget.isCaller) {
+      if (!mounted || _closed) return;
       setState(() => _uiState = 'incoming');
       CallWatcher.cancelIncomingNotification();
       CallRing.start();
-      return; // ننتظر قرار المستخدم (قبول/رفض)
+      _startIncomingMonitor();
+      return; // ننتظر قرار المستخدم، مع مراقبة إلغاء المتصل
     }
+    if (!mounted || _closed) return;
     setState(() {
       _uiState = 'wait';
       _note = 'جاري الاتصال...';
@@ -540,17 +547,106 @@ class _CallScreenState extends State<CallScreen> {
     });
   }
 
+  // مراقبة خفيفة أثناء الرنين فقط: إذا ألغى المتصل قبل الرد،
+  // تغلق شاشة المستقبل بدل بقائها مفتوحة وترن.
+  void _startIncomingMonitor() {
+    _stopIncomingMonitor();
+    _checkIncomingStatus();
+    _incomingPoll = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _checkIncomingStatus(),
+    );
+    _incomingTimeout = Timer(CallEngine.ringTimeout, () {
+      if (_closed || !mounted || widget.isCaller || _accepting) return;
+      if (_uiState != 'incoming' || _status != 'ringing') return;
+      // لا نكتب missed من المستقبل؛ المتصل مسؤول عنها، حتى لا
+      // يحدث سباق مع cancelled. الإغلاق المحلي يكفي لإنهاء الرنين.
+      _close('انتهت المكالمة دون رد');
+    });
+  }
+
+  void _stopIncomingMonitor() {
+    _incomingPoll?.cancel();
+    _incomingPoll = null;
+    _incomingTimeout?.cancel();
+    _incomingTimeout = null;
+  }
+
+  Future<void> _checkIncomingStatus() async {
+    if (_closed ||
+        !mounted ||
+        widget.isCaller ||
+        _accepting ||
+        _uiState != 'incoming' ||
+        _incomingCheckBusy) {
+      return;
+    }
+    _incomingCheckBusy = true;
+    try {
+      final rows = await ApiClient.getRows('calls', {
+        'select': 'status',
+        'id': 'eq.${widget.callId}',
+        'limit': '1',
+      });
+      if (_closed ||
+          !mounted ||
+          _accepting ||
+          _uiState != 'incoming' ||
+          rows.isEmpty) {
+        return;
+      }
+      final st = '${rows.first['status'] ?? ''}';
+      if (st.isEmpty || st == 'ringing') return;
+      _status = st;
+      if (st == 'cancelled') {
+        _close('ألغى المتصل الطلب');
+      } else if (st == 'ended' ||
+          st == 'missed' ||
+          st == 'failed' ||
+          st == 'rejected') {
+        _close(_statusText(st));
+      }
+    } catch (_) {
+      // انقطاع مؤقت لا يغلق شاشة رنين صحيحة؛ المهلة تحمي من التعليق.
+    } finally {
+      _incomingCheckBusy = false;
+    }
+  }
+
   Future<void> _accept() async {
+    if (_closed || _accepting || _uiState != 'incoming') return;
+    _accepting = true;
+    _stopIncomingMonitor();
+    try {
+      // تحقق أخير قبل القبول حتى لا نكتب accepted فوق cancelled.
+      final rows = await ApiClient.getRows('calls', {
+        'select': 'status',
+        'id': 'eq.${widget.callId}',
+        'limit': '1',
+      });
+      if (_closed || !mounted) return;
+      final st = rows.isEmpty ? '' : '${rows.first['status'] ?? ''}';
+      if (st != 'ringing') {
+        _status = st;
+        _close(st == 'cancelled' ? 'ألغى المتصل الطلب' : _statusText(st));
+        return;
+      }
+    } catch (_) {
+      // عند تعذر الفحص نكمل مسار القبول الحالي بدل رفض مكالمة صحيحة.
+    }
     await CallRing.stop();
+    if (_closed || !mounted) return;
     setState(() {
       _uiState = 'wait';
       _note = 'جاري الاتصال...';
     });
     await _beginWebRtc(asCaller: false);
-    _startPoll();
+    if (!_closed && mounted) _startPoll();
   }
 
   Future<void> _reject() async {
+    if (_closed || _accepting) return;
+    _stopIncomingMonitor();
     await CallRing.stop();
     await _setStatus('rejected');
     _close('تم رفض المكالمة');
@@ -639,6 +735,7 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   void _startPoll() {
+    _stopIncomingMonitor();
     _poll?.cancel();
     _poll = Timer.periodic(const Duration(milliseconds: 1300), (_) => _tick());
   }
@@ -783,8 +880,12 @@ class _CallScreenState extends State<CallScreen> {
   void _close(String? note) {
     if (_closed) return;
     _closed = true;
+    _stopIncomingMonitor();
     CallWatcher.cancelIncomingNotification();
     CallRing.stop();
+    try {
+      Vibration.cancel();
+    } catch (_) {}
     _poll?.cancel();
     _clock?.cancel();
     try {
@@ -815,8 +916,12 @@ class _CallScreenState extends State<CallScreen> {
   @override
   void dispose() {
     _closed = true;
+    _stopIncomingMonitor();
     CallWatcher.cancelIncomingNotification();
     CallRing.stop();
+    try {
+      Vibration.cancel();
+    } catch (_) {}
     _poll?.cancel();
     _clock?.cancel();
     try {
