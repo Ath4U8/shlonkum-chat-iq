@@ -777,6 +777,16 @@ Future<void> main() async {
 }
 
 // ===================== الاشعارات (Firebase) =====================
+// رد الضغط على إشعار المكالمة المحلي عندما يكون التطبيق في الخلفية.
+// لا نحاول التوجيه من isolate الخلفية؛ عند فتح التطبيق تقرأ التهيئة
+// payload من getNotificationAppLaunchDetails وتمره لمسار المكالمة الحالي.
+@pragma('vm:entry-point')
+void iqCallNotificationBackgroundResponse(
+  lnotif.NotificationResponse response,
+) {
+  DartPluginRegistrant.ensureInitialized();
+}
+
 @pragma('vm:entry-point')
 Future<void> iqBackgroundHandler(RemoteMessage message) async {
   // تهيئة الاضافات في عالم الخلفية حتى تعمل الاشعارات المحلية
@@ -789,6 +799,7 @@ Future<void> iqBackgroundHandler(RemoteMessage message) async {
     final d = message.data;
     final type = '${d['type'] ?? d['kind'] ?? ''}'.trim().toLowerCase();
     if (!type.contains('call')) return;
+    await CallWatcher.initializeNotifications();
     await CallWatcher.showIncomingNotification(
       callId: '${d['call_id'] ?? d['cid'] ?? ''}',
       sender: '${d['sender_number'] ?? d['from'] ?? ''}',
@@ -866,6 +877,11 @@ class Push {
       FirebaseMessaging.onBackgroundMessage(iqBackgroundHandler);
       final fm = FirebaseMessaging.instance;
       await fm.requestPermission(alert: true, badge: true, sound: true);
+      // تهيئة الإشعارات المحلية في الواجهة وطلب صلاحية ملء الشاشة مرة
+      // واحدة فقط (داخل CallWatcher) حتى لا تتكرر شاشة الإعدادات.
+      await CallWatcher.initializeNotifications(
+        requestFullScreenPermission: true,
+      );
       if (!_listenersReady) {
         _listenersReady = true;
         FirebaseMessaging.onMessage.listen((m) {
@@ -4627,11 +4643,18 @@ class _Screen4ContactsState extends State<Screen4Contacts>
             'id': 'eq.$callId',
             'limit': '1',
           });
-          if (rows.isEmpty) return;
+          if (rows.isEmpty) {
+            await CallWatcher.cancelIncomingNotification();
+            return;
+          }
           final row = rows.first as Map;
-          if ('${row['status'] ?? ''}' != 'ringing') return;
-          if ('${row['callee'] ?? ''}' != LocalStore.personalNumber) return;
+          if ('${row['status'] ?? ''}' != 'ringing' ||
+              '${row['callee'] ?? ''}' != LocalStore.personalNumber) {
+            await CallWatcher.cancelIncomingNotification();
+            return;
+          }
           CallWatcher.dismissed.add(callId);
+          await CallWatcher.cancelIncomingNotification();
           String name = '${row['caller']}';
           String photo = '';
           for (final f in LocalStore.contacts) {
