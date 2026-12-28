@@ -5294,6 +5294,11 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         _notifyNew();
       }
       _prevUnread = total;
+      if (total == 0) {
+        // No unread direct/group messages remain: remove stale tray
+        // notifications so Android clears the launcher badge too.
+        await CallWatcher.clearMessageNotifications();
+      }
     }
 
     _busy = false;
@@ -9383,7 +9388,7 @@ class _Screen5ChatState extends State<Screen5Chat>
           (m) => m['sender_number'] == peer && m['is_read'] != true,
         );
         if (hasUnread) {
-          _markRead();
+          await _markRead();
           // نعتبرها مقروءة محلياً حتى لا نكرر الطلب في كل دورة خفيفة
           for (final m in res) {
             if (m['sender_number'] == peer) m['is_read'] = true;
