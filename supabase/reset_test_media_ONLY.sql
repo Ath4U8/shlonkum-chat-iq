@@ -1,13 +1,14 @@
 -- Shlonkum Chat-IQ — reset TEST media references only
 -- STATUS: REVIEW ONLY. This file was NOT applied to production by the PR.
 --
--- أثير said current files are disposable because the app is unpublished and
--- still in testing. That is not, by itself, approval to run this file: the
--- exact production deletion step still needs its own explanation/approval.
+-- أثير approved the test-media reset, but the 2026-12-28 production attempt
+-- stopped safely before any deletion because this script assumed a group
+-- photo column that production does not have. This corrected script is
+-- still unapplied and must be rechecked against live counts before use.
 --
 -- IMPORTANT STORAGE LIMIT:
 -- Deleting rows from storage.objects does not delete the underlying bytes
--- and can orphan them. Empty iq-images, iq-files, iq-media and iq-profiles
+-- and can orphan them. Empty iq-images, iq-files, iq-voice, iq-media and iq-profiles
 -- through the Supabase Storage API/dashboard first, in the approved step.
 -- This SQL then refuses to run while object metadata remains, clears only
 -- database references, and reports before/after counts. It does not delete
@@ -37,8 +38,7 @@ begin
     select 1 from pg_trigger
     where tgname in (
       'iq_guard_message_destination_trg',
-      'iq_guard_profile_photo_trg',
-      'iq_guard_group_photo_trg'
+      'iq_guard_profile_photo_trg'
     ) and not tgisinternal
   ) then
     raise exception 'reset blocked: phase-one triggers already exist; use a separately reviewed reset';
@@ -46,7 +46,7 @@ begin
 
   select count(*) into v_objects
   from storage.objects
-  where bucket_id in ('iq-images', 'iq-files', 'iq-media', 'iq-profiles');
+  where bucket_id in ('iq-images', 'iq-files', 'iq-voice', 'iq-media', 'iq-profiles');
   if v_objects > 0 then
     raise exception 'reset blocked: % storage object rows remain; empty buckets via Storage API/dashboard, do not delete metadata directly', v_objects;
   end if;
@@ -56,12 +56,11 @@ end $$;
 select
   (select count(*) from public.iq_messages where image_path is not null) as media_messages_before,
   (select count(*) from public.iq_profiles where photo_name is not null and btrim(photo_name) <> '') as profile_photos_before,
-  (select count(*) from public.iq_groups where photo_name is not null and btrim(photo_name) <> '') as group_photos_before,
-  (select count(*) from storage.objects where bucket_id in ('iq-images','iq-files','iq-media','iq-profiles')) as storage_objects_before;
+  (select count(*) from storage.objects where bucket_id in ('iq-images','iq-files','iq-voice','iq-media','iq-profiles')) as storage_objects_before;
 
 -- Exact scope:
 -- 1) Delete messages that carry a test attachment reference.
--- 2) Clear profile/group photo references.
+-- 2) Clear profile photo references only (production has no group photo).
 -- 3) Nothing else.
 delete from public.iq_messages
 where image_path is not null;
@@ -70,15 +69,11 @@ update public.iq_profiles
 set photo_name = null
 where photo_name is not null;
 
-update public.iq_groups
-set photo_name = null
-where photo_name is not null;
 
--- After counts; all four must be zero before commit is accepted by operator.
+-- After counts; all three must be zero before commit is accepted by operator.
 select
   (select count(*) from public.iq_messages where image_path is not null) as media_messages_after,
   (select count(*) from public.iq_profiles where photo_name is not null and btrim(photo_name) <> '') as profile_photos_after,
-  (select count(*) from public.iq_groups where photo_name is not null and btrim(photo_name) <> '') as group_photos_after,
-  (select count(*) from storage.objects where bucket_id in ('iq-images','iq-files','iq-media','iq-profiles')) as storage_objects_after;
+  (select count(*) from storage.objects where bucket_id in ('iq-images','iq-files','iq-voice','iq-media','iq-profiles')) as storage_objects_after;
 
 commit;

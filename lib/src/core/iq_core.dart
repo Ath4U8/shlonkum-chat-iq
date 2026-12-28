@@ -183,7 +183,7 @@ String iqBaghdadDay(DateTime utcNow) {
 
 /// Phase-one private-media contract.
 ///
-/// Chat attachments and profile/group photos live in different private
+/// Chat attachments and profile photos live in different private
 /// buckets. A stored value is always `<bucket>/<owner>/<random>.<ext>`;
 /// legacy bare names and the old public buckets are deliberately rejected.
 const String iqChatMediaBucket = 'iq-media';

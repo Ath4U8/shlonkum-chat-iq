@@ -4,8 +4,17 @@
 -- Apply only in the approved production step, after the separate test-data
 -- reset decision and with the new client ready. Applying it intentionally
 -- breaks legacy public-bucket media/profile paths: chat media must be
--- iq-media/<sender>/<random.ext> and profile/group photos must be
--- iq-profiles/<owner>/<random.ext>. This is access control, not E2EE.
+-- iq-media/<sender>/<random.ext> and profile photos must be
+-- iq-profiles/<owner>/<random.ext>. Production has no group-photo column
+-- or client feature, so none is invented here. This is access control,
+-- not E2EE.
+--
+-- Schema correction (2026-12-28): production iq_groups uses
+-- creator_number (no created_by/photo_name), iq_group_members uses
+-- member_number, and iq_messages has hidden_for_sender but no
+-- hidden_for_receiver. The approved production attempt stopped safely
+-- before any deletion when these mismatches were found; this corrected
+-- file remains unapplied.
 --
 -- Rollback is not "make the old buckets public again" by default. Restore
 -- the previous policy/function definitions from a pre-change dump and keep
@@ -45,13 +54,6 @@ begin
     raise exception 'phase1 preflight: % legacy/non-owner profile photo paths remain', v_count;
   end if;
 
-  select count(*) into v_count
-  from public.iq_groups
-  where photo_name is not null and btrim(photo_name) <> ''
-    and photo_name !~ ('^iq-profiles/' || coalesce(created_by, '') || '/[A-Za-z0-9_-]{22}\.[a-z0-9]{2,8}$');
-  if v_count > 0 then
-    raise exception 'phase1 preflight: % legacy/non-owner group photo paths remain', v_count;
-  end if;
 
   select count(*) into v_count
   from (
@@ -67,9 +69,9 @@ begin
 
   select count(*) into v_count
   from (
-    select group_id, personal_number
+    select group_id, member_number
     from public.iq_group_members
-    group by group_id, personal_number
+    group by group_id, member_number
     having count(*) > 1
   ) d;
   if v_count > 0 then
@@ -78,7 +80,7 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------------
--- Buckets: chat media and profile/group photos are separate and private.
+-- Buckets: chat media and profile photos are separate and private.
 -- ---------------------------------------------------------------------------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
@@ -122,7 +124,7 @@ set public = false,
 -- deletion belongs to the separate reset script and approval.
 update storage.buckets
 set public = false
-where id in ('iq-images', 'iq-files');
+where id in ('iq-images', 'iq-files', 'iq-voice');
 
 -- ---------------------------------------------------------------------------
 -- Storage identity helpers. Owner is the first folder and must be iq_me().
@@ -190,7 +192,7 @@ as $$
                   select 1
                   from public.iq_group_members gm
                   where gm.group_id = m.group_id
-                    and gm.personal_number = p_me
+                    and gm.member_number = p_me
                 )
               )
             )
@@ -204,12 +206,6 @@ as $$
             from public.iq_profiles pr
             where pr.photo_name = p_bucket || '/' || p_name
               and pr.personal_number = public.iq_storage_owner(p_name)
-          )
-          or exists (
-            select 1
-            from public.iq_groups g
-            where g.photo_name = p_bucket || '/' || p_name
-              and g.created_by = public.iq_storage_owner(p_name)
           )
         )
       )
@@ -293,6 +289,20 @@ drop policy if exists iq_media_delete on storage.objects;
 drop policy if exists iq_profiles_insert on storage.objects;
 drop policy if exists iq_profiles_select on storage.objects;
 drop policy if exists iq_profiles_delete on storage.objects;
+-- Actual legacy production policy names verified 2026-12-28. Dropping them
+-- is essential: closing public=false alone would leave permissive RLS.
+drop policy if exists iq_files_delete on storage.objects;
+drop policy if exists iq_files_insert on storage.objects;
+drop policy if exists iq_files_read on storage.objects;
+drop policy if exists iq_images_delete on storage.objects;
+drop policy if exists iq_images_insert on storage.objects;
+drop policy if exists iq_images_read on storage.objects;
+drop policy if exists iq_voice_delete on storage.objects;
+drop policy if exists iq_voice_insert on storage.objects;
+drop policy if exists iq_voice_read on storage.objects;
+-- Defensive fallbacks for names used by earlier drafts of this PR.
+drop policy if exists iq_media_update on storage.objects;
+drop policy if exists iq_profiles_update on storage.objects;
 
 create policy iq_media_insert
 on storage.objects
@@ -397,6 +407,12 @@ begin
     if not exists (
       select 1 from public.iq_profiles p
       where p.personal_number = new.sender_number
+    ) and not (
+      -- The official system sender may not have a normal profile row.
+      -- Direct client spoofing is still blocked by iq_msg_insert RLS and
+      -- the sender-mismatch check above.
+      new.sender_number = '072000000001'
+      and (v_me is null or new.receiver_number = v_me or public.iq_is_admin())
     ) then
       raise exception 'sender_not_found' using errcode = '23503';
     end if;
@@ -414,7 +430,7 @@ begin
         from public.iq_groups g
         join public.iq_group_members gm on gm.group_id = g.id
         where g.id = new.group_id
-          and gm.personal_number = new.sender_number
+          and gm.member_number = new.sender_number
       ) and not (
         new.sender_number = '072000000001'
         and (v_me is null or public.iq_is_admin())
@@ -490,14 +506,14 @@ begin
     ];
   elsif old.receiver_number = v_me then
     v_allowed := array[
-      'is_read','deleted_for_receiver','hidden_for_receiver'
+      'is_read','deleted_for_receiver'
     ];
   elsif old.group_id is not null and exists (
     select 1 from public.iq_group_members gm
     where gm.group_id = old.group_id
-      and gm.personal_number = v_me
+      and gm.member_number = v_me
   ) then
-    v_allowed := array['is_read','deleted_for_receiver','hidden_for_receiver'];
+    v_allowed := array['is_read','deleted_for_receiver'];
   else
     raise exception 'message_update_not_participant' using errcode = '42501';
   end if;
@@ -520,7 +536,9 @@ create trigger iq_guard_message_destination_trg
 before insert or update on public.iq_messages
 for each row execute function public.iq_guard_message_destination();
 
--- Profile/group photo references must point at the owner's private object.
+-- Profile photo references must point at the owner's private object.
+-- There is deliberately no group-photo guard: production iq_groups has
+-- creator_number and no photo_name column.
 create or replace function public.iq_guard_profile_photo()
 returns trigger
 language plpgsql
@@ -549,47 +567,13 @@ begin
 end;
 $$;
 
-create or replace function public.iq_guard_group_photo()
-returns trigger
-language plpgsql
-security definer
-set search_path = public, storage, pg_temp
-as $$
-begin
-  if new.photo_name is null or btrim(new.photo_name) = '' then
-    new.photo_name := null;
-    return new;
-  end if;
-  if tg_op = 'UPDATE' and new.photo_name is not distinct from old.photo_name then
-    return new;
-  end if;
-  if new.created_by is null
-     or new.photo_name !~ ('^iq-profiles/' || new.created_by || '/[A-Za-z0-9_-]{22}\.[a-z0-9]{2,8}$') then
-    raise exception 'group_photo_not_owned_by_creator' using errcode = '42501';
-  end if;
-  if not exists (
-    select 1 from storage.objects o
-    where o.bucket_id = 'iq-profiles'
-      and o.name = substring(new.photo_name from length('iq-profiles/') + 1)
-  ) then
-    raise exception 'group_photo_object_not_found' using errcode = '23503';
-  end if;
-  return new;
-end;
-$$;
-
 revoke all on function public.iq_guard_profile_photo() from public, anon, authenticated;
-revoke all on function public.iq_guard_group_photo() from public, anon, authenticated;
 
 drop trigger if exists iq_guard_profile_photo_trg on public.iq_profiles;
 create trigger iq_guard_profile_photo_trg
 before insert or update of photo_name, personal_number on public.iq_profiles
 for each row execute function public.iq_guard_profile_photo();
 
-drop trigger if exists iq_guard_group_photo_trg on public.iq_groups;
-create trigger iq_guard_group_photo_trg
-before insert or update of photo_name, created_by on public.iq_groups
-for each row execute function public.iq_guard_group_photo();
 
 -- ---------------------------------------------------------------------------
 -- Message RLS/grants. No UPDATE grant is added here: current production
@@ -654,7 +638,7 @@ create index if not exists iq_messages_image_path_idx
   on public.iq_messages (image_path)
   where image_path is not null;
 create unique index if not exists iq_group_members_group_person_phase1_uq
-  on public.iq_group_members (group_id, personal_number);
+  on public.iq_group_members (group_id, member_number);
 
 do $$
 begin

@@ -55,16 +55,16 @@ from iq_phase1_test_ctx;
 
 -- A+B group; C is the third account outside it.
 with g as (
-  insert into public.iq_groups (name, created_by)
+  insert into public.iq_groups (name, creator_number)
   select 'phase1-test-group', a from iq_phase1_test_ctx
   returning id
 )
 update iq_phase1_test_ctx set group_id = (select id from g);
 
-insert into public.iq_group_members (group_id, personal_number, role)
-select group_id, a, 'admin' from iq_phase1_test_ctx
+insert into public.iq_group_members (group_id, member_number)
+select group_id, a from iq_phase1_test_ctx
 union all
-select group_id, b, 'member' from iq_phase1_test_ctx;
+select group_id, b from iq_phase1_test_ctx;
 
 -- Storage metadata for A-owned direct/group objects and B-owned object.
 insert into storage.objects (bucket_id, name, metadata)
@@ -276,6 +276,41 @@ begin
     if sqlerrm like 'FAIL:%' then raise; end if;
   end;
 end $$;
+
+-- 8) Real-schema update fields: receiver may mark read, sender may hide
+-- for self; a third account may not update, and receiver may not edit text.
+-- Production has hidden_for_sender and no hidden_for_receiver.
+do $$
+declare v record;
+begin
+  select * into v from iq_phase1_test_ctx;
+  perform pg_temp.iq_test_as('phase1-test-b');
+  update public.iq_messages set is_read = true where id = v.direct_message_id;
+  begin
+    update public.iq_messages set content = 'receiver edit' where id = v.direct_message_id;
+    raise exception 'FAIL: receiver edited sender content';
+  exception when others then
+    if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  perform pg_temp.iq_test_as('phase1-test-c');
+  begin
+    update public.iq_messages set is_read = false where id = v.direct_message_id;
+    raise exception 'FAIL: third account updated direct message';
+  exception when others then
+    if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  perform pg_temp.iq_test_as('phase1-test-a');
+  update public.iq_messages set hidden_for_sender = true where id = v.direct_message_id;
+end $$;
+
+-- 9) Trusted official-system text announcement still works without a
+-- normal system profile row; it cannot carry a foreign media path.
+select pg_temp.iq_test_as('');
+insert into public.iq_messages (
+  sender_number, receiver_number, content, message_type, client_id
+)
+select '072000000001', b, 'system test', 'text', 'phase1-system-' || b
+from iq_phase1_test_ctx;
 
 select 'phase1 recipient-isolation SQL tests passed (staging only)' as result;
 

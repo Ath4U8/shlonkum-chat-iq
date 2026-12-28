@@ -1537,7 +1537,8 @@ class ApiClient {
     );
   }
 
-  /// Profile/group photo: private `iq-profiles` only, separate from chat.
+  /// Profile photo only: private `iq-profiles`, separate from chat.
+  /// The current production schema/client has no group-photo feature.
   static Future<String> uploadProfileImage(
     File file, {
     IqAccountScope? scope,
