@@ -1017,16 +1017,38 @@ class ApiClient {
             .where((i) => i != _preferred),
       ];
 
-  static Map<String, String> _headers({String? idempotencyKey}) => {
-        'apikey': kApiAnonKey,
-        'Authorization': 'Bearer $kApiAnonKey',
-        'Content-Type': 'application/json',
-        'Prefer': 'return=representation',
-        if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
-        if (idempotencyKey != null && idempotencyKey.isNotEmpty)
-          'Idempotency-Key': idempotencyKey,
-        'X-Request-Id': iqSecureId(),
-      };
+  static IqAccountScope get currentScope => LocalStore.currentScope;
+
+  static void requireScope(IqAccountScope scope) {
+    if (!scope.matches(
+      LocalStore.personalNumber,
+      LocalStore.sessionGeneration,
+    )) {
+      throw const IqApiException('account_changed', statusCode: 409);
+    }
+    if (LocalStore.token.isEmpty) {
+      throw const IqApiException('invalid_session', statusCode: 401);
+    }
+  }
+
+  static void clearSignedCache() => _signedCache.clear();
+
+  static Map<String, String> _headers({
+    String? idempotencyKey,
+    IqAccountScope? scope,
+  }) {
+    if (scope != null) requireScope(scope);
+    return {
+      'apikey': kApiAnonKey,
+      'Authorization': 'Bearer $kApiAnonKey',
+      'Content-Type': 'application/json',
+      'Prefer': 'return=representation',
+      if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
+      if (idempotencyKey != null && idempotencyKey.isNotEmpty)
+        'Idempotency-Key': idempotencyKey,
+      'X-Request-Id': iqSecureId(),
+    };
+  }
 
   static void _noteResponse(int index, http.Response res) {
     if (res.statusCode >= 200 && res.statusCode < 300) _preferred = index;
@@ -1183,9 +1205,6 @@ class ApiClient {
     return u.replace(queryParameters: query);
   }
 
-  static String imageUrl(String name, int baseIndex) =>
-      '${kApiBaseUrls[baseIndex]}/storage/v1/object/public/iq-images/$name';
-
   static Future<http.Response> _hedgedGet(
       String table, Map<String, String>? query) async {
     final order = _order;
@@ -1246,7 +1265,9 @@ class ApiClient {
     bool retrySafe = false,
     bool returnRepresentation = true,
     String? idempotencyKey,
+    IqAccountScope? scope,
   }) async {
+    if (scope != null) requireScope(scope);
     if (method == 'GET' && _order.length > 1) {
       return _hedgedGet(table, query);
     }
@@ -1256,7 +1277,7 @@ class ApiClient {
       try {
         final uri = _uri(kApiBaseUrls[i], table, query);
         final headers = {
-          ..._headers(idempotencyKey: key),
+          ..._headers(idempotencyKey: key, scope: scope),
           'Prefer': returnRepresentation ? 'return=representation' : 'return=minimal',
         };
         final Future<http.Response> req;
@@ -1326,7 +1347,9 @@ class ApiClient {
     String table,
     Object body, {
     bool? retrySafe,
+    IqAccountScope? scope,
   }) async {
+    if (scope != null) requireScope(scope);
     final hasClientId = body is Map && body['client_id'] != null;
     final safe = retrySafe ?? hasClientId;
     final res = await _request(
@@ -1335,17 +1358,35 @@ class ApiClient {
       null,
       body: body,
       retrySafe: safe,
+      scope: scope,
     );
+    if (scope != null) requireScope(scope);
     if (res.statusCode == 409 && hasClientId) {
-      try {
-        final rows = await getRows(table, {
-          'select': '*',
-          'client_id': 'eq.${body['client_id']}',
-          'limit': '1',
-        });
-        if (rows.isNotEmpty) return rows;
-      } catch (_) {}
-      return <dynamic>[];
+      final rows = await getRows(table, {
+        'select': '*',
+        'client_id': 'eq.${body['client_id']}',
+        'limit': '1',
+      });
+      if (rows.isEmpty || rows.first is! Map) {
+        throw const IqApiException('client_id_conflict', statusCode: 409);
+      }
+      final row = Map.from(rows.first as Map);
+      final expected = Map.from(body as Map);
+      for (final field in const [
+        'sender_number',
+        'receiver_number',
+        'group_id',
+        'image_path',
+        'client_id',
+      ]) {
+        if ('${row[field] ?? ''}' != '${expected[field] ?? ''}') {
+          throw const IqApiException(
+            'recipient_mismatch',
+            statusCode: 409,
+          );
+        }
+      }
+      return rows;
     }
     return _decodeList(res);
   }
@@ -1356,6 +1397,7 @@ class ApiClient {
     Map<String, dynamic> body, {
     bool retrySafe = false,
     bool returnRepresentation = false,
+    IqAccountScope? scope,
   }) async {
     final res = await _request(
       'PATCH',
@@ -1364,7 +1406,9 @@ class ApiClient {
       body: body,
       retrySafe: retrySafe,
       returnRepresentation: returnRepresentation,
+      scope: scope,
     );
+    if (scope != null) requireScope(scope);
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw IqApiException(_errorCode(res), statusCode: res.statusCode);
     }
@@ -1374,15 +1418,18 @@ class ApiClient {
 
   static Future<void> deleteRows(
     String table,
-    Map<String, String> query,
-  ) async {
+    Map<String, String> query, {
+    IqAccountScope? scope,
+  }) async {
     final res = await _request(
       'DELETE',
       table,
       query,
       retrySafe: true,
       returnRepresentation: false,
+      scope: scope,
     );
+    if (scope != null) requireScope(scope);
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw IqApiException(_errorCode(res), statusCode: res.statusCode);
     }
@@ -1409,43 +1456,107 @@ class ApiClient {
     return null;
   }
 
-  static Future<String> uploadImage(File file) async {
+  static Future<String> _uploadPrivate({
+    required String bucket,
+    required File file,
+    required String ext,
+    required String mime,
+    required int maxBytes,
+    required Duration timeout,
+    IqAccountScope? scope,
+  }) async {
+    final account = scope ?? currentScope;
+    requireScope(account);
     final length = await file.length();
-    if (length <= 0 || length > 10 * 1024 * 1024) {
+    if (length <= 0 || length > maxBytes) {
       throw const IqApiException('payload_too_large', statusCode: 413);
     }
     final bytes = await file.readAsBytes();
-    final kind = _imageKind(bytes);
-    if (kind == null) throw const IqApiException('bad_image');
-    final name = _secureObjectName(kind.ext);
+    requireScope(account);
+    final objectPath = '${account.personalNumber}/${_secureObjectName(ext)}';
+    final fullPath = '$bucket/$objectPath';
     IqApiException? last;
     for (final i in _order) {
+      requireScope(account);
       try {
         final res = await _http
             .post(
-              Uri.parse('${kApiBaseUrls[i]}/storage/v1/object/iq-images/$name'),
+              Uri.parse(
+                '${kApiBaseUrls[i]}/storage/v1/object/$bucket/$objectPath',
+              ),
               headers: {
                 'apikey': kApiAnonKey,
                 'Authorization': 'Bearer $kApiAnonKey',
-                'Content-Type': kind.mime,
-                if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
+                'Content-Type': mime,
+                'x-iq-token': LocalStore.token,
+                // Never overwrite an existing object. A collision/retry is
+                // handled below only inside this account's owner folder.
+                'x-upsert': 'false',
               },
               body: bytes,
             )
-            .timeout(const Duration(seconds: 45));
+            .timeout(timeout);
         _noteResponse(i, res);
-        if (res.statusCode >= 200 && res.statusCode < 300) return name;
+        requireScope(account);
+        if (res.statusCode >= 200 && res.statusCode < 300) return fullPath;
         final code = _errorCode(res);
-        if (res.statusCode == 409 || code.toLowerCase().contains('duplicate')) {
-          return name;
+        if (res.statusCode == 409 ||
+            code.toLowerCase().contains('duplicate')) {
+          return fullPath;
         }
         last = IqApiException(code, statusCode: res.statusCode);
         if (res.statusCode < 500) break;
+      } on IqApiException {
+        rethrow;
       } catch (_) {
         last = const IqApiException('network_error');
       }
     }
     throw last ?? const IqApiException('upload_failed');
+  }
+
+  /// Chat image: private `iq-media` only.
+  static Future<String> uploadImage(
+    File file, {
+    IqAccountScope? scope,
+  }) async {
+    final length = await file.length();
+    if (length <= 0 || length > 10 * 1024 * 1024) {
+      throw const IqApiException('payload_too_large', statusCode: 413);
+    }
+    final kind = _imageKind(await file.readAsBytes());
+    if (kind == null) throw const IqApiException('bad_image');
+    return _uploadPrivate(
+      bucket: iqChatMediaBucket,
+      file: file,
+      ext: kind.ext,
+      mime: kind.mime,
+      maxBytes: 10 * 1024 * 1024,
+      timeout: const Duration(seconds: 45),
+      scope: scope,
+    );
+  }
+
+  /// Profile/group photo: private `iq-profiles` only, separate from chat.
+  static Future<String> uploadProfileImage(
+    File file, {
+    IqAccountScope? scope,
+  }) async {
+    final length = await file.length();
+    if (length <= 0 || length > 10 * 1024 * 1024) {
+      throw const IqApiException('payload_too_large', statusCode: 413);
+    }
+    final kind = _imageKind(await file.readAsBytes());
+    if (kind == null) throw const IqApiException('bad_image');
+    return _uploadPrivate(
+      bucket: iqProfileMediaBucket,
+      file: file,
+      ext: kind.ext,
+      mime: kind.mime,
+      maxBytes: 10 * 1024 * 1024,
+      timeout: const Duration(seconds: 45),
+      scope: scope,
+    );
   }
 
   static const int maxFileBytes = 50 * 1024 * 1024;
@@ -1478,93 +1589,87 @@ class ApiClient {
       'jpeg': 'image/jpeg',
       'png': 'image/png',
       'webp': 'image/webp',
+      'gif': 'image/gif',
     };
     return m[ext] ?? 'application/octet-stream';
   }
 
-  static Future<String> uploadFile(File file, String originalName) async {
-    final length = await file.length();
-    if (length <= 0 || length > maxFileBytes) {
-      throw const IqApiException('payload_too_large', statusCode: 413);
-    }
-    final bytes = await file.readAsBytes();
+  static const Set<String> _allowedChatFileExtensions = {
+    'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'zip',
+    'mp3', 'm4a', 'aac', 'wav', 'ogg', 'opus', 'amr',
+    'mp4', 'mov', 'mkv', '3gp', 'webm',
+    'jpg', 'jpeg', 'png', 'webp', 'gif',
+  };
+
+  /// Chat file/audio/video: private `iq-media` only; no public fallback.
+  static Future<String> uploadFile(
+    File file,
+    String originalName, {
+    IqAccountScope? scope,
+  }) async {
     var ext = originalName.contains('.')
         ? originalName.split('.').last.toLowerCase()
-        : 'bin';
+        : '';
     ext = ext.replaceAll(RegExp(r'[^a-z0-9]'), '');
-    if (ext.isEmpty || ext.length > 8) ext = 'bin';
-    final name = _secureObjectName(ext);
-    IqApiException? last;
-    for (final bucket in ['iq-files', 'iq-images']) {
-      var bucketMissing = false;
-      for (final i in _order) {
-        try {
-          final res = await _http
-              .post(
-                Uri.parse('${kApiBaseUrls[i]}/storage/v1/object/$bucket/$name'),
-                headers: {
-                  'apikey': kApiAnonKey,
-                  'Authorization': 'Bearer $kApiAnonKey',
-                  'Content-Type': _mime(ext),
-                  if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
-                },
-                body: bytes,
-              )
-              .timeout(const Duration(seconds: 180));
-          _noteResponse(i, res);
-          if (res.statusCode >= 200 && res.statusCode < 300) {
-            return '$bucket/$name';
-          }
-          final code = _errorCode(res);
-          if (res.statusCode == 409 || code.toLowerCase().contains('duplicate')) {
-            return '$bucket/$name';
-          }
-          last = IqApiException(code, statusCode: res.statusCode);
-          if (res.statusCode == 404) {
-            bucketMissing = true;
-            break;
-          }
-          if (res.statusCode < 500) break;
-        } catch (_) {
-          last = const IqApiException('network_error');
-        }
-      }
-      if (!bucketMissing) break;
+    if (!_allowedChatFileExtensions.contains(ext)) {
+      throw const IqApiException('unsupported_file_type', statusCode: 415);
     }
-    throw last ?? const IqApiException('upload_failed');
+    return _uploadPrivate(
+      bucket: iqChatMediaBucket,
+      file: file,
+      ext: ext,
+      mime: _mime(ext),
+      maxBytes: maxFileBytes,
+      timeout: const Duration(seconds: 180),
+      scope: scope,
+    );
   }
 
-  static String _storagePath(String path) {
-    final clean = path.trim().replaceAll('\\', '/');
-    if (clean.startsWith('iq-files/') || clean.startsWith('iq-images/')) {
-      return clean;
+  static IqPrivateStoragePath _privateStoragePath(String path) {
+    final parsed = iqParsePrivateStoragePath(path);
+    if (parsed == null) {
+      throw const IqApiException('invalid_storage_path', statusCode: 400);
     }
-    return 'iq-images/$clean';
+    return parsed;
   }
 
-  static Future<void> deleteStorageFile(String path) async {
-    final full = _storagePath(path);
+  static Future<void> deleteStorageFile(
+    String path, {
+    IqAccountScope? scope,
+  }) async {
+    final account = scope ?? currentScope;
+    requireScope(account);
+    final parsed = _privateStoragePath(path);
+    if (parsed.owner != account.personalNumber) {
+      throw const IqApiException('storage_not_owner', statusCode: 403);
+    }
     IqApiException? last;
     for (final i in _order) {
+      requireScope(account);
       try {
         final res = await _http
             .delete(
-              Uri.parse('${kApiBaseUrls[i]}/storage/v1/object/$full'),
+              Uri.parse(
+                '${kApiBaseUrls[i]}/storage/v1/object/${parsed.fullPath}',
+              ),
               headers: {
                 'apikey': kApiAnonKey,
                 'Authorization': 'Bearer $kApiAnonKey',
-                if (LocalStore.token.isNotEmpty) 'x-iq-token': LocalStore.token,
+                'x-iq-token': LocalStore.token,
               },
             )
             .timeout(const Duration(seconds: 15));
         _noteResponse(i, res);
+        requireScope(account);
         if ((res.statusCode >= 200 && res.statusCode < 300) ||
             res.statusCode == 404) {
-          _signedCache.remove(full);
+          _signedCache.remove(account.cacheKey(parsed.fullPath));
           return;
         }
         last = IqApiException(_errorCode(res), statusCode: res.statusCode);
         if (res.statusCode < 500) break;
+      } on IqApiException {
+        rethrow;
       } catch (_) {
         last = const IqApiException('network_error');
       }
@@ -1572,62 +1677,74 @@ class ApiClient {
     throw last ?? const IqApiException('delete_failed');
   }
 
+  /// Returns a short-lived signed URL or throws. There is intentionally
+  /// no public-object fallback: a signing refusal is a hard failure.
   static Future<String> resolveStorageUrl(
     String path, {
-    Duration ttl = const Duration(hours: 1),
+    Duration ttl = const Duration(seconds: iqSignedUrlTtlSeconds),
+    IqAccountScope? scope,
   }) async {
-    final full = _storagePath(path);
-    final cached = _signedCache[full];
+    final account = scope ?? currentScope;
+    requireScope(account);
+    final parsed = _privateStoragePath(path);
+    final effectiveTtl = Duration(
+      seconds: ttl.inSeconds.clamp(60, 900).toInt(),
+    );
+    final cacheKey = account.cacheKey(parsed.fullPath);
+    final cached = _signedCache[cacheKey];
     if (cached != null && cached.until.isAfter(DateTime.now())) {
       return cached.url;
     }
+    IqApiException? last;
     for (final i in _order) {
+      requireScope(account);
       try {
         final res = await _http
             .post(
-              Uri.parse('${kApiBaseUrls[i]}/storage/v1/object/sign/$full'),
-              headers: _headers(),
-              body: jsonEncode({'expiresIn': ttl.inSeconds}),
+              Uri.parse(
+                '${kApiBaseUrls[i]}/storage/v1/object/sign/${parsed.fullPath}',
+              ),
+              headers: _headers(scope: account),
+              body: jsonEncode({'expiresIn': effectiveTtl.inSeconds}),
             )
             .timeout(const Duration(seconds: 8));
         _noteResponse(i, res);
-        if (res.statusCode < 200 || res.statusCode >= 300) continue;
+        requireScope(account);
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          last = IqApiException(
+            'storage_sign_failed',
+            statusCode: res.statusCode,
+          );
+          continue;
+        }
         final d = jsonDecode(utf8.decode(res.bodyBytes));
         if (d is! Map) continue;
         var signed = '${d['signedURL'] ?? d['signedUrl'] ?? ''}';
-        if (signed.isEmpty) continue;
+        if (signed.isEmpty || signed.contains('/object/public/')) continue;
         if (signed.startsWith('/object/')) {
           signed = '${kApiBaseUrls[i]}/storage/v1$signed';
         } else if (signed.startsWith('/storage/v1/')) {
           signed = '${kApiBaseUrls[i]}$signed';
         } else if (!signed.startsWith('http')) {
-          signed = '${kApiBaseUrls[i]}/storage/v1/object/sign/$full$signed';
+          signed =
+              '${kApiBaseUrls[i]}/storage/v1/object/sign/${parsed.fullPath}$signed';
         }
-        _signedCache[full] = (
+        if (signed.contains('/object/public/')) continue;
+        requireScope(account);
+        _signedCache[cacheKey] = (
           url: signed,
-          until: DateTime.now().add(ttl - const Duration(minutes: 2)),
+          until: DateTime.now().add(
+            effectiveTtl - const Duration(seconds: 30),
+          ),
         );
         return signed;
-      } catch (_) {}
+      } on IqApiException {
+        rethrow;
+      } catch (_) {
+        last = const IqApiException('storage_sign_failed');
+      }
     }
-    return resolveFileUrl(full);
-  }
-
-  static Future<String> resolveFileUrl(String path) async {
-    final full = _storagePath(path);
-    var first = '';
-    for (final i in _order) {
-      final url = '${kApiBaseUrls[i]}/storage/v1/object/public/$full';
-      if (first.isEmpty) first = url;
-      try {
-        final r = await _http
-            .get(Uri.parse(url), headers: {'Range': 'bytes=0-0'})
-            .timeout(const Duration(seconds: 8));
-        _noteResponse(i, r);
-        if (r.statusCode == 200 || r.statusCode == 206) return url;
-      } catch (_) {}
-    }
-    return first;
+    throw last ?? const IqApiException('storage_sign_failed');
   }
 }
 
@@ -1927,39 +2044,55 @@ class ConvPrefs {
 }
 
 class DraftStore {
-  static String _key(String convId) =>
-      'draft_${LocalStore.personalNumber}_$convId';
+  static String _key(IqAccountScope scope, String convId) =>
+      'draft_${scope.personalNumber}_$convId';
+
+  static bool _stillCurrent(IqAccountScope scope) => scope.matches(
+        LocalStore.personalNumber,
+        LocalStore.sessionGeneration,
+      );
 
   static Future<String> get(String convId) async {
+    final scope = LocalStore.currentScope;
+    if (!_stillCurrent(scope)) return '';
     try {
       final p = await SharedPreferences.getInstance();
-      return p.getString(_key(convId)) ?? '';
+      if (!_stillCurrent(scope)) return '';
+      return p.getString(_key(scope, convId)) ?? '';
     } catch (_) {
       return '';
     }
   }
 
   static Future<Map<String, String>> all() async {
+    final scope = LocalStore.currentScope;
     final out = <String, String>{};
+    if (!_stillCurrent(scope)) return out;
     try {
       final p = await SharedPreferences.getInstance();
-      final prefix = 'draft_${LocalStore.personalNumber}_';
+      if (!_stillCurrent(scope)) return out;
+      final prefix = 'draft_${scope.personalNumber}_';
       for (final k in p.getKeys()) {
         if (!k.startsWith(prefix)) continue;
         final v = p.getString(k) ?? '';
         if (v.trim().isNotEmpty) out[k.substring(prefix.length)] = v;
       }
     } catch (_) {}
-    return out;
+    return _stillCurrent(scope) ? out : <String, String>{};
   }
 
   static Future<void> set(String convId, String text) async {
+    final scope = LocalStore.currentScope;
+    if (!_stillCurrent(scope)) return;
     try {
       final p = await SharedPreferences.getInstance();
+      // If logout/account switch happened while preferences loaded, do not
+      // resurrect the old draft and never write it under the new account.
+      if (!_stillCurrent(scope)) return;
       if (text.trim().isEmpty) {
-        await p.remove(_key(convId));
+        await p.remove(_key(scope, convId));
       } else {
-        await p.setString(_key(convId), text);
+        await p.setString(_key(scope, convId), text);
       }
     } catch (_) {}
   }
@@ -1971,6 +2104,32 @@ class LocalStore {
   static String name = '';
   static String personalNumber = '';
   static String token = '';
+  static int sessionGeneration = 0;
+
+  static IqAccountScope get currentScope => IqAccountScope(
+        personalNumber: personalNumber,
+        generation: sessionGeneration,
+      );
+
+  static void beginSession({
+    required String personalNumberValue,
+    required String tokenValue,
+  }) {
+    sessionGeneration++;
+    ApiClient.clearSignedCache();
+    ProfilePhoto.resetMemory();
+    personalNumber = personalNumberValue;
+    token = tokenValue;
+    photoPath = '';
+    photoName = '';
+    photoSyncedPath = '';
+    contacts = [];
+    messages = [];
+    GroupSeen.resetMemory();
+    ConvPrefs.resetMemory();
+    PrivacyPrefs.resetMemory();
+    kSeenInvites.clear();
+  }
   static String status = '';
   static String photoPath = '';
   static String photoName = '';
@@ -2090,6 +2249,13 @@ class LocalStore {
 
   static Future<void> clearSession() async {
     final me = personalNumber;
+    sessionGeneration++;
+    ApiClient.clearSignedCache();
+    ProfilePhoto.resetMemory();
+    try {
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+    } catch (_) {}
     try {
       final p = await SharedPreferences.getInstance();
       final keys = p.getKeys().where((k) {
@@ -3298,8 +3464,7 @@ class _Screen1RegisterState extends State<Screen1Register> {
         } catch (_) {}
       }
       LocalStore.name = storedName;
-      LocalStore.personalNumber = pn;
-      LocalStore.token = tk;
+      LocalStore.beginSession(personalNumberValue: pn, tokenValue: tk);
       LocalStore.status = '${m['status'] ?? ''}';
       final tokenSaved = await LocalStore.save();
       if (!mounted) return;
@@ -3816,8 +3981,10 @@ class _RecoverScreenState extends State<RecoverScreen> {
       final tk = '${m['token'] ?? ''}';
       if (tk.isEmpty) throw const FormatException('no_token');
       LocalStore.name = name;
-      LocalStore.personalNumber = '${m['personal_number']}';
-      LocalStore.token = tk;
+      LocalStore.beginSession(
+        personalNumberValue: '${m['personal_number']}',
+        tokenValue: tk,
+      );
       LocalStore.status = '${m['status'] ?? ''}';
       await LocalStore.save();
       if (!mounted) return;
@@ -4272,11 +4439,19 @@ class _Screen3ProfileState extends State<Screen3Profile> {
   }
 }
 
-// رفع صورتي الشخصية الى الخادم حتى تظهر عند اصدقائي
+// رفع صورتي الشخصية إلى bucket خاص منفصل عن مرفقات المحادثات.
 class ProfilePhoto {
   static bool _running = false;
+  static IqAccountScope? _runningScope;
   static String _lastPath = '';
   static String _lastName = '';
+  static IqAccountScope? _lastScope;
+
+  static void resetMemory() {
+    _lastPath = '';
+    _lastName = '';
+    _lastScope = null;
+  }
 
   static bool get pending =>
       LocalStore.photoPath.isNotEmpty &&
@@ -4284,23 +4459,34 @@ class ProfilePhoto {
 
   static Future<bool> sync() async {
     if (!pending) return true;
+    final scope = LocalStore.currentScope;
     if (_running) return false;
     _running = true;
+    _runningScope = scope;
     try {
+      ApiClient.requireScope(scope);
       final path = LocalStore.photoPath;
       final f = File(path);
       if (!await f.exists()) return false;
-      String name = _lastName;
-      if (_lastPath != path || name.isEmpty) {
-        name = await ApiClient.uploadImage(f);
+      ApiClient.requireScope(scope);
+      String name = _lastScope == scope ? _lastName : '';
+      if (_lastScope != scope || _lastPath != path || name.isEmpty) {
+        name = await ApiClient.uploadProfileImage(f, scope: scope);
+        ApiClient.requireScope(scope);
+        _lastScope = scope;
         _lastPath = path;
         _lastName = name;
       }
+      if (!iqIsProfileMediaPathFor(name, scope.personalNumber)) {
+        return false;
+      }
       await ApiClient.updateRows(
         'profiles',
-        {'personal_number': 'eq.${LocalStore.personalNumber}'},
+        {'personal_number': 'eq.${scope.personalNumber}'},
         {'photo_name': name},
+        scope: scope,
       );
+      ApiClient.requireScope(scope);
       LocalStore.photoName = name;
       LocalStore.photoSyncedPath = path;
       await LocalStore.save();
@@ -4308,7 +4494,10 @@ class ProfilePhoto {
     } catch (_) {
       return false;
     } finally {
-      _running = false;
+      if (_runningScope == scope) {
+        _running = false;
+        _runningScope = null;
+      }
     }
   }
 }
@@ -4345,6 +4534,9 @@ class UserAvatar extends StatelessWidget {
   }
 }
 
+/// Every remote image is private and signed for the current account.
+/// [privateImage] is retained only for call-site compatibility; there is
+/// no public-image mode anymore.
 class RemoteImage extends StatefulWidget {
   final String name;
   final double? width;
@@ -4358,7 +4550,7 @@ class RemoteImage extends StatefulWidget {
     this.width,
     this.height,
     this.fit = BoxFit.cover,
-    this.privateImage = false,
+    this.privateImage = true,
   });
 
   @override
@@ -4366,32 +4558,49 @@ class RemoteImage extends StatefulWidget {
 }
 
 class _RemoteImageState extends State<RemoteImage> {
-  int _tries = 0;
-  late final int _start = ApiClient.preferredIndex;
   String? _signedUrl;
-  bool _signing = false;
+  bool _failed = false;
+  IqAccountScope? _scope;
+  int _requestSerial = 0;
 
   @override
   void initState() {
     super.initState();
-    if (widget.privateImage) _resolveSigned();
+    _resolveSigned();
   }
 
   @override
   void didUpdateWidget(covariant RemoteImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.privateImage && oldWidget.name != widget.name) {
+    if (oldWidget.name != widget.name) {
       _signedUrl = null;
+      _failed = false;
       _resolveSigned();
     }
   }
 
   Future<void> _resolveSigned() async {
-    if (_signing) return;
-    _signing = true;
-    final url = await ApiClient.resolveStorageUrl(widget.name);
-    _signing = false;
-    if (mounted) setState(() => _signedUrl = url);
+    final serial = ++_requestSerial;
+    final scope = LocalStore.currentScope;
+    _scope = scope;
+    try {
+      final url = await ApiClient.resolveStorageUrl(
+        widget.name,
+        scope: scope,
+      );
+      if (!mounted || serial != _requestSerial) return;
+      ApiClient.requireScope(scope);
+      setState(() {
+        _signedUrl = url;
+        _failed = false;
+      });
+    } catch (_) {
+      if (!mounted || serial != _requestSerial) return;
+      setState(() {
+        _signedUrl = null;
+        _failed = true;
+      });
+    }
   }
 
   Widget _box(Widget child) => SizedBox(
@@ -4400,45 +4609,47 @@ class _RemoteImageState extends State<RemoteImage> {
         child: Center(child: child),
       );
 
+  Widget _broken() => Container(
+        width: widget.width,
+        height: widget.height ?? 100,
+        color: Colors.black12,
+        child: const Center(child: Icon(Icons.broken_image)),
+      );
+
   @override
   Widget build(BuildContext context) {
-    final idx = (_start + _tries) % kApiBaseUrls.length;
+    final scope = LocalStore.currentScope;
+    if (_scope != scope) {
+      // Account changed while this widget survived navigation. Discard the
+      // old signed URL and resolve again under the new account only.
+      _scope = scope;
+      _signedUrl = null;
+      _failed = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _resolveSigned();
+      });
+    }
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final cw = widget.width == null
         ? 1600
         : (widget.width! * dpr).round().clamp(96, 1600);
-    if (widget.privateImage && _signedUrl == null) {
+    if (_failed) return _broken();
+    if (_signedUrl == null) {
       return _box(const CircularProgressIndicator(strokeWidth: 2));
     }
     return Image.network(
-      widget.privateImage ? _signedUrl! : ApiClient.imageUrl(widget.name, idx),
-      key: ValueKey('${widget.name}_$idx'),
+      _signedUrl!,
+      key: ValueKey('${scope.cacheKey(widget.name)}|$_signedUrl'),
       width: widget.width,
       height: widget.height,
       fit: widget.fit,
       cacheWidth: cw,
       loadingBuilder: (c, child, p) =>
           p == null ? child : _box(const CircularProgressIndicator(strokeWidth: 2)),
-      errorBuilder: (c, e, s) {
-        if (_tries < kApiBaseUrls.length - 1) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _tries < kApiBaseUrls.length - 1) {
-              setState(() => _tries++);
-            }
-          });
-          return _box(const CircularProgressIndicator(strokeWidth: 2));
-        }
-        return Container(
-          width: widget.width,
-          height: widget.height ?? 100,
-          color: Colors.black12,
-          child: const Center(child: Icon(Icons.broken_image)),
-        );
-      },
+      errorBuilder: (c, e, s) => _broken(),
     );
   }
 }
-
 // ===================== شاشة الاصدقاء والمجموعات =====================
 
 class Screen4Contacts extends StatefulWidget {
@@ -6243,9 +6454,12 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       _snack('اكتب كلمة السر');
       return;
     }
+    final scope = LocalStore.currentScope;
     try {
+      ApiClient.requireScope(scope);
       // 1) تحقق من كلمة السر قبل حذف اي شيء
       final ok = await ApiClient.rpc('iq_check_password', {'p_pass': pass});
+      ApiClient.requireScope(scope);
       if (ok != true) {
         _snack('كلمة السر غير صحيحة', seconds: 4);
         return;
@@ -6262,12 +6476,17 @@ class _Screen4ContactsState extends State<Screen4Contacts>
         }
         if (LocalStore.photoName.isNotEmpty) paths.add(LocalStore.photoName);
         for (final f in paths) {
+          final parsed = iqParsePrivateStoragePath(f);
+          if (parsed == null || parsed.owner != scope.personalNumber) {
+            continue;
+          }
           try {
-            await ApiClient.deleteStorageFile(f);
+            await ApiClient.deleteStorageFile(f, scope: scope);
           } catch (_) {}
         }
       } catch (_) {}
       // 3) احذف الحساب
+      ApiClient.requireScope(scope);
       await ApiClient.rpc('iq_delete_account', {'p_pass': pass});
     } on FormatException catch (e) {
       if (e.message.contains('wrong_password')) {
@@ -7108,6 +7327,12 @@ class AttachmentBubble extends StatefulWidget {
 
 class _AttachmentBubbleState extends State<AttachmentBubble> {
   static _AttachmentBubbleState? _active; // رسالة صوتية واحدة تعمل في كل مرة
+  final IqAccountScope _scope = LocalStore.currentScope;
+
+  bool get _scopeCurrent => _scope.matches(
+        LocalStore.personalNumber,
+        LocalStore.sessionGeneration,
+      );
   AudioPlayer? _p;
   bool _playing = false;
   bool _loading = false;
@@ -7148,7 +7373,7 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
     if (_remote.isEmpty) return;
     setState(() => _loading = true);
     try {
-      final url = await ApiClient.resolveStorageUrl(_remote);
+      final url = await ApiClient.resolveStorageUrl(_remote, scope: _scope);
       final ok = await launchUrl(
         Uri.parse(url),
         mode: LaunchMode.externalApplication,
@@ -7165,7 +7390,7 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
     if (_remote.isEmpty) return;
     setState(() => _loading = true);
     try {
-      final url = await ApiClient.resolveStorageUrl(_remote);
+      final url = await ApiClient.resolveStorageUrl(_remote, scope: _scope);
       if (!mounted) return;
       await Navigator.push(
         context,
@@ -7180,7 +7405,10 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
   }
 
   Future<void> _toggleAudio() async {
-    if (_remote.isEmpty) return;
+    if (_remote.isEmpty || !_scopeCurrent) {
+      await _p?.pause();
+      return;
+    }
     try {
       final other = _active;
       if (other != null && other != this) {
@@ -7191,7 +7419,7 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
       _active = this;
       if (_p == null) {
         setState(() => _loading = true);
-        final url = await ApiClient.resolveStorageUrl(_remote);
+        final url = await ApiClient.resolveStorageUrl(_remote, scope: _scope);
         final p = AudioPlayer();
         _p = p;
         p.onPlayerStateChanged.listen((st) {
@@ -8702,6 +8930,25 @@ class _Screen5ChatState extends State<Screen5Chat>
   List _msgs = [];
   final List _pending = [];
   final Map<Object, int> _pbase = {}; // اكبر رقم رسالة كان معروفا وقت ارسال كل رسالة معلّقة
+  final IqAccountScope _chatScope = LocalStore.currentScope;
+
+  bool get _scopeCurrent => _chatScope.matches(
+        LocalStore.personalNumber,
+        LocalStore.sessionGeneration,
+      );
+
+  bool _requireChatScope({bool notify = true}) {
+    if (_scopeCurrent) return true;
+    _pending.clear();
+    _pbase.clear();
+    _msgs = [];
+    _raw = [];
+    if (notify && mounted) {
+      _snack('تغير الحساب، أُلغي الإرسال المعلّق حتى لا يذهب من حساب آخر');
+      setState(() {});
+    }
+    return false;
+  }
   bool _forceFull = false;
   String _lastSig = '';
   DateTime? _lastEditPoll;
@@ -8730,6 +8977,7 @@ class _Screen5ChatState extends State<Screen5Chat>
   int _recSecs = 0;
   DateTime _recStart = DateTime.now();
   Timer? _recTimer;
+  IqAccountScope? _recordingScope;
 
   bool get _isGroup => widget.groupId != null;
   bool get _isSystem => !_isGroup && widget.friendNumber == kSystemNumber;
@@ -8746,6 +8994,7 @@ class _Screen5ChatState extends State<Screen5Chat>
     _ctrl.addListener(_onDraftChanged);
     if (!_isGroup && !_isSystem) _ctrl.addListener(_onTypingChanged);
     DraftStore.get(_convId).then((draft) {
+      if (!_scopeCurrent) return;
       if (mounted && draft.isNotEmpty && _ctrl.text.isEmpty) {
         _ctrl.text = draft;
         _ctrl.selection = TextSelection.collapsed(offset: draft.length);
@@ -8767,7 +9016,7 @@ class _Screen5ChatState extends State<Screen5Chat>
   void _onDraftChanged() {
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 350), () {
-      DraftStore.set(_convId, _ctrl.text);
+      if (_scopeCurrent) DraftStore.set(_convId, _ctrl.text);
     });
   }
 
@@ -8968,6 +9217,7 @@ class _Screen5ChatState extends State<Screen5Chat>
   }
 
   Future<void> _load() async {
+    if (!_requireChatScope(notify: false)) return;
     if (_busy) return;
     _busy = true;
     final me = LocalStore.personalNumber;
@@ -9150,7 +9400,7 @@ class _Screen5ChatState extends State<Screen5Chat>
   }
 
   Map<String, dynamic> _base(String type, String content) => {
-        'sender_number': LocalStore.personalNumber,
+        'sender_number': _chatScope.personalNumber,
         if (_isGroup)
           'group_id': widget.groupId
         else
@@ -9160,7 +9410,8 @@ class _Screen5ChatState extends State<Screen5Chat>
         'is_read': false,
         // معرّف فريد لكل رسالة: إذا أعاد التطبيق الارسال بعد تأخر الشبكة
         // يرفضه الخادم (409) فلا تتكرر الرسالة
-        'client_id': '${LocalStore.personalNumber}-${iqSecureId()}',
+        'client_id': '${_chatScope.personalNumber}-${iqSecureId()}',
+        '_account_scope': _chatScope,
       };
 
   int _maxKnownId() {
@@ -9221,6 +9472,12 @@ class _Screen5ChatState extends State<Screen5Chat>
   }
 
   Future<void> _deliverPending(Map<String, dynamic> msg) async {
+    final scope = msg['_account_scope'] as IqAccountScope? ?? _chatScope;
+    if (scope != _chatScope || !_requireChatScope()) {
+      _pending.remove(msg);
+      _pbase.remove(msg);
+      return;
+    }
     _pbase[msg] = _maxKnownId();
     if (!_pending.contains(msg)) {
       setState(() {
@@ -9235,8 +9492,12 @@ class _Screen5ChatState extends State<Screen5Chat>
     try {
       final toSend = Map<String, dynamic>.from(msg)
         ..remove('local_path')
-        ..remove('failed');
-      _mergeSent(await ApiClient.insertReturning('messages', toSend));
+        ..remove('failed')
+        ..remove('_account_scope');
+      ApiClient.requireScope(scope);
+      _mergeSent(
+        await ApiClient.insertReturning('messages', toSend, scope: scope),
+      );
       _pending.remove(msg);
       _pbase.remove(msg);
     } catch (e) {
@@ -9250,6 +9511,7 @@ class _Screen5ChatState extends State<Screen5Chat>
   }
 
   Future<void> _sendText(String text) async {
+    if (!_requireChatScope()) return;
     final t = text.trim();
     if (t.isEmpty) return;
     if (t.length > 4000) {
@@ -9274,13 +9536,15 @@ class _Screen5ChatState extends State<Screen5Chat>
   }
 
   Future<void> _sendImage() async {
+    if (!_requireChatScope()) return;
+    final scope = _chatScope;
     final picker = ImagePicker();
     final f = await picker.pickImage(
       source: ImageSource.gallery,
       imageQuality: 60,
       maxWidth: 1280,
     );
-    if (f == null) return;
+    if (f == null || !_requireChatScope()) return;
     final msg = {
       ..._base('image', '[صورة]'),
       'local_path': f.path,
@@ -9288,10 +9552,18 @@ class _Screen5ChatState extends State<Screen5Chat>
     setState(() => _pending.add(msg));
     _scrollToEnd();
     try {
-      final name = await ApiClient.uploadImage(File(f.path));
-      final toSend = Map<String, dynamic>.from(msg)..remove('local_path');
+      final name = await ApiClient.uploadImage(File(f.path), scope: scope);
+      if (!iqIsChatMediaPathFor(name, scope.personalNumber)) {
+        throw const IqApiException('invalid_storage_path');
+      }
+      ApiClient.requireScope(scope);
+      final toSend = Map<String, dynamic>.from(msg)
+        ..remove('local_path')
+        ..remove('_account_scope');
       toSend['image_path'] = name;
-      _mergeSent(await ApiClient.insertReturning('messages', toSend));
+      _mergeSent(
+        await ApiClient.insertReturning('messages', toSend, scope: scope),
+      );
     } catch (e) {
       _snack(iqErrorText(e), seconds: 8);
     }
@@ -9417,7 +9689,9 @@ class _Screen5ChatState extends State<Screen5Chat>
   }
 
   Future<void> _startRecording() async {
+    if (!_requireChatScope()) return;
     if (_recording || _recBusy) return;
+    _recordingScope = _chatScope;
     _recBusy = true;
     try {
       final r = _recorder ??= rec.AudioRecorder();
@@ -9501,6 +9775,14 @@ class _Screen5ChatState extends State<Screen5Chat>
   }
 
   Future<void> _sendVoice(File file, int secs, int size) async {
+    final scope = _recordingScope ?? _chatScope;
+    _recordingScope = null;
+    if (scope != _chatScope || !_requireChatScope()) {
+      try {
+        await file.delete();
+      } catch (_) {}
+      return;
+    }
     final name = 'voice_$secs.m4a';
     final content = '$name||$size';
     final msg = {
@@ -9513,10 +9795,18 @@ class _Screen5ChatState extends State<Screen5Chat>
     });
     _scrollToEnd();
     try {
-      final stored = await ApiClient.uploadFile(file, name);
-      final toSend = Map<String, dynamic>.from(msg)..remove('local_path');
+      final stored = await ApiClient.uploadFile(file, name, scope: scope);
+      if (!iqIsChatMediaPathFor(stored, scope.personalNumber)) {
+        throw const IqApiException('invalid_storage_path');
+      }
+      ApiClient.requireScope(scope);
+      final toSend = Map<String, dynamic>.from(msg)
+        ..remove('local_path')
+        ..remove('_account_scope');
       toSend['image_path'] = stored;
-      _mergeSent(await ApiClient.insertReturning('messages', toSend));
+      _mergeSent(
+        await ApiClient.insertReturning('messages', toSend, scope: scope),
+      );
       WidgetsBinding.instance
           .addPostFrameCallback((_) => Sfx.play(SfxKind.send));
     } catch (e) {
@@ -9585,6 +9875,8 @@ class _Screen5ChatState extends State<Screen5Chat>
   }
 
   Future<void> _sendPicked(String kind) async {
+    if (!_requireChatScope()) return;
+    final scope = _chatScope;
     FilePickerResult? r;
     try {
       if (kind == 'audio') {
@@ -9599,6 +9891,7 @@ class _Screen5ChatState extends State<Screen5Chat>
       return;
     }
     if (r == null || r.files.isEmpty) return;
+    if (!_requireChatScope()) return;
     final f = r.files.first;
     final path = f.path;
     if (path == null) {
@@ -9622,10 +9915,22 @@ class _Screen5ChatState extends State<Screen5Chat>
     });
     _scrollToEnd();
     try {
-      final stored = await ApiClient.uploadFile(File(path), cleanName);
-      final toSend = Map<String, dynamic>.from(msg)..remove('local_path');
+      final stored = await ApiClient.uploadFile(
+        File(path),
+        cleanName,
+        scope: scope,
+      );
+      if (!iqIsChatMediaPathFor(stored, scope.personalNumber)) {
+        throw const IqApiException('invalid_storage_path');
+      }
+      ApiClient.requireScope(scope);
+      final toSend = Map<String, dynamic>.from(msg)
+        ..remove('local_path')
+        ..remove('_account_scope');
       toSend['image_path'] = stored;
-      _mergeSent(await ApiClient.insertReturning('messages', toSend));
+      _mergeSent(
+        await ApiClient.insertReturning('messages', toSend, scope: scope),
+      );
     } catch (e) {
       _snack(iqErrorText(e), seconds: 8);
     }
@@ -17098,6 +17403,7 @@ Future<void> openInviteFlow(
   required String oppNumber,
   required String oppName,
 }) async {
+  final scope = LocalStore.currentScope;
   final type = '${c['game_type']}';
   final ok = await showDialog<bool>(
     context: context,
@@ -17121,6 +17427,7 @@ Future<void> openInviteFlow(
   final messenger = ScaffoldMessenger.of(context);
   final nav = Navigator.of(context);
   try {
+    ApiClient.requireScope(scope);
     final cur = await Challenges.get(c['id']);
     if (cur == null || '${cur['status']}' != 'pending') {
       messenger.showSnackBar(
@@ -17385,6 +17692,7 @@ Future<void> startChallengeFlow(
   required String number,
   required String name,
 }) async {
+  final scope = LocalStore.currentScope;
   final nav = Navigator.of(context);
   final messenger = ScaffoldMessenger.of(context);
   void say(String t) => messenger.showSnackBar(SnackBar(content: Text(t)));
@@ -17411,14 +17719,19 @@ Future<void> startChallengeFlow(
     }
     // رسالة في الدردشة حتى يصل اشعار للصديق
     try {
-      await ApiClient.insertReturning('messages', {
-        'sender_number': LocalStore.personalNumber,
-        'receiver_number': number,
-        'content': '🎮 تحداك بلعبة ${gameTitleOf(type)} - افتح التطبيق وقبل التحدي',
-        'message_type': 'text',
-        'is_read': false,
-        'client_id': '${LocalStore.personalNumber}-${iqSecureId()}',
-      });
+      ApiClient.requireScope(scope);
+      await ApiClient.insertReturning(
+        'messages',
+        {
+          'sender_number': scope.personalNumber,
+          'receiver_number': number,
+          'content': '🎮 تحداك بلعبة ${gameTitleOf(type)} - افتح التطبيق وقبل التحدي',
+          'message_type': 'text',
+          'is_read': false,
+          'client_id': '${scope.personalNumber}-${iqSecureId()}',
+        },
+        scope: scope,
+      );
     } catch (_) {}
     nav.push(
       MaterialPageRoute(
