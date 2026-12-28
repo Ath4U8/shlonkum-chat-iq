@@ -609,9 +609,9 @@ for each row execute function public.iq_guard_profile_photo();
 
 
 -- ---------------------------------------------------------------------------
--- Message RLS/grants. No UPDATE grant is added here: current production
--- grants do not include it, and enabling direct PATCH needs its own review.
--- The trigger still constrains trusted/server updates.
+-- Message RLS/grants. Direct PATCH is limited to the four mutable columns
+-- below; iq_guard_message_destination() further limits which participant may
+-- change which field and keeps sender/recipient/group/attachment immutable.
 -- ---------------------------------------------------------------------------
 alter table public.iq_messages enable row level security;
 
@@ -620,6 +620,7 @@ drop policy if exists iq_msg_select on public.iq_messages;
 drop policy if exists iq_msg_delete on public.iq_messages;
 drop policy if exists iq_msg_edit on public.iq_messages;
 drop policy if exists iq_msg_update on public.iq_messages;
+drop policy if exists iq_msg_update_limited on public.iq_messages;
 
 create policy iq_msg_insert
 on public.iq_messages
@@ -660,8 +661,34 @@ for delete
 to anon, authenticated
 using (sender_number = public.iq_me());
 
+-- Mark-read/edit/hide path used by the client. Row access is participant-only;
+-- column grants plus the guard trigger prevent changing destination,
+-- attachment, identity, timestamps, or another participant's fields.
+create policy iq_msg_update_limited
+on public.iq_messages
+for update
+to anon, authenticated
+using (
+  public.iq_me() is not null
+  and (
+    sender_number = public.iq_me()
+    or receiver_number = public.iq_me()
+    or (group_id is not null and public.iq_in_group(group_id))
+  )
+)
+with check (
+  public.iq_me() is not null
+  and (
+    sender_number = public.iq_me()
+    or receiver_number = public.iq_me()
+    or (group_id is not null and public.iq_in_group(group_id))
+  )
+);
+
 revoke update, truncate, references, trigger on public.iq_messages from anon, authenticated;
 grant select, insert, delete on public.iq_messages to anon, authenticated;
+grant update (content, edited_at, hidden_for_sender, is_read)
+  on public.iq_messages to anon, authenticated;
 
 -- Constraints/indexes after preflight. client_id already had a unique index
 -- in production; this is idempotent by name and harmless if equivalent.

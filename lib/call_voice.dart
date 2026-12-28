@@ -391,6 +391,29 @@ class CallWatcher {
     } catch (_) {}
   }
 
+  /// Clears tray notifications for messages after the user opens the app or
+  /// a conversation, so Android also removes the launcher badge. The
+  /// incoming-call notification/channel is deliberately preserved.
+  static Future<void> clearMessageNotifications() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await initializeNotifications();
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          lnotif.AndroidFlutterLocalNotificationsPlugin>();
+      if (android == null) return;
+      final active = await android.getActiveNotifications();
+      for (final notification in active) {
+        final id = notification.id;
+        if (id == null ||
+            id == _notificationId ||
+            notification.channelId == _channelId) {
+          continue;
+        }
+        await _plugin.cancel(id, tag: notification.tag);
+      }
+    } catch (_) {}
+  }
+
   static void start() {
 
     if (_t != null) return;
