@@ -318,7 +318,7 @@ async function handleCall(env, rec) {
         priority: "HIGH",
         ttl: "60s",
         notification: {
-          channel_id: "iq_calls",
+          channel_id: "iq_calls_v2", // يطابق القناة المسجلة في التطبيق (call_voice.dart)
           sound: "default",
           tag: "call_" + callId,
         },
