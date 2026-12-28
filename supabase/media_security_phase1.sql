@@ -1,8 +1,17 @@
 -- Shlonkum Chat-IQ — Phase 1 private media + recipient isolation
--- STATUS: REVIEW ONLY. This file was NOT applied to production by the PR.
+-- STATUS: REVIEW ONLY. This corrected file has NOT been applied to
+-- production yet.
 --
--- Apply only in the approved production step, after the separate test-data
--- reset decision and with the new client ready. Applying it intentionally
+-- The separately approved test-media reset completed on 2026-12-28:
+-- 49 iq-files and 14 iq-images objects were emptied through Storage UI;
+-- 80 attachment messages were deleted and 4 profile-photo references were
+-- cleared, leaving 1,135 text messages, 7 accounts, and 2 groups. The
+-- first phase-one SQL attempt was then withheld before application because
+-- it referenced nonexistent delete-for columns, which do not
+-- exist in production. Do not rerun the reset.
+--
+-- Apply only in a separately approved production step with the new client
+-- ready. Applying it intentionally
 -- breaks legacy public-bucket media/profile paths: chat media must be
 -- iq-media/<sender>/<random.ext> and profile photos must be
 -- iq-profiles/<owner>/<random.ext>. Production has no group-photo column
@@ -10,11 +19,12 @@
 -- not E2EE.
 --
 -- Schema correction (2026-12-28): production iq_groups uses
--- creator_number (no created_by/photo_name), iq_group_members uses
--- member_number, and iq_messages has hidden_for_sender but no
--- hidden_for_receiver. The approved production attempt stopped safely
--- before any deletion when these mismatches were found; this corrected
--- file remains unapplied.
+-- creator_number (no created_by/photo_name); iq_group_members has
+-- group_id/member_number/role/joined_at; iq_messages has
+-- content/message_type/hidden_for_sender/image_path/is_read/edited_at/
+-- client_id and no delete-for columns. At the second
+-- production check iq-voice and iq-profiles buckets did not exist, while
+-- empty iq-files/iq-images remained public=true pending this SQL.
 --
 -- Rollback is not "make the old buckets public again" by default. Restore
 -- the previous policy/function definitions from a pre-change dump and keep
@@ -120,8 +130,10 @@ set public = false,
     file_size_limit = excluded.file_size_limit,
     allowed_mime_types = excluded.allowed_mime_types;
 
--- Legacy buckets are closed, not deleted, by this migration. Object/data
--- deletion belongs to the separate reset script and approval.
+-- Legacy buckets are closed, not deleted, by this migration. The reset
+-- already emptied iq-images/iq-files. iq-voice did not exist at the second
+-- production check; including it here is only a safe no-op if absent and
+-- closes it if a legacy row is later found.
 update storage.buckets
 set public = false
 where id in ('iq-images', 'iq-files', 'iq-voice');
@@ -502,18 +514,16 @@ begin
 
   if old.sender_number = v_me then
     v_allowed := array[
-      'content','edited_at','deleted_for_sender','hidden_for_sender','is_read'
+      'content','edited_at','hidden_for_sender','is_read'
     ];
   elsif old.receiver_number = v_me then
-    v_allowed := array[
-      'is_read','deleted_for_receiver'
-    ];
+    v_allowed := array['is_read'];
   elsif old.group_id is not null and exists (
     select 1 from public.iq_group_members gm
     where gm.group_id = old.group_id
       and gm.member_number = v_me
   ) then
-    v_allowed := array['is_read','deleted_for_receiver'];
+    v_allowed := array['is_read'];
   else
     raise exception 'message_update_not_participant' using errcode = '42501';
   end if;

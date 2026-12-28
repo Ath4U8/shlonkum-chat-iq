@@ -277,9 +277,10 @@ begin
   end;
 end $$;
 
--- 8) Real-schema update fields: receiver may mark read, sender may hide
--- for self; a third account may not update, and receiver may not edit text.
--- Production has hidden_for_sender and no hidden_for_receiver.
+-- 8) Real-schema update fields: sender may edit content/edited_at,
+-- hide for self, or mark read; receiver/group member may only mark read.
+-- A third account may not update, and receiver may not edit text.
+-- Production has hidden_for_sender and no delete-for columns.
 do $$
 declare v record;
 begin
@@ -301,6 +302,34 @@ begin
   end;
   perform pg_temp.iq_test_as('phase1-test-a');
   update public.iq_messages set hidden_for_sender = true where id = v.direct_message_id;
+end $$;
+
+-- 8b) Group member B may mark the group message read, but may not hide
+-- or edit it; outsider C may not mark it read.
+do $$
+declare
+  v record;
+  v_group_message_id bigint;
+begin
+  select * into v from iq_phase1_test_ctx;
+  select id into v_group_message_id
+  from public.iq_messages
+  where client_id = 'phase1-group-' || v.a;
+  perform pg_temp.iq_test_as('phase1-test-b');
+  update public.iq_messages set is_read = true where id = v_group_message_id;
+  begin
+    update public.iq_messages set hidden_for_sender = true where id = v_group_message_id;
+    raise exception 'FAIL: group member hid sender message';
+  exception when others then
+    if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
+  perform pg_temp.iq_test_as('phase1-test-c');
+  begin
+    update public.iq_messages set is_read = false where id = v_group_message_id;
+    raise exception 'FAIL: outsider updated group message';
+  exception when others then
+    if sqlerrm like 'FAIL:%' then raise; end if;
+  end;
 end $$;
 
 -- 9) Trusted official-system text announcement still works without a

@@ -1,20 +1,23 @@
 -- Shlonkum Chat-IQ — reset TEST media references only
--- STATUS: REVIEW ONLY. This file was NOT applied to production by the PR.
---
--- أثير approved the test-media reset, but the 2026-12-28 production attempt
--- stopped safely before any deletion because this script assumed a group
--- photo column that production does not have. This corrected script is
--- still unapplied and must be rechecked against live counts before use.
+-- STATUS: HISTORICAL / DO NOT RERUN. أثير approved this reset and it
+-- completed in production on 2026-12-28 after 49 iq-files and 14
+-- iq-images objects were emptied through Storage UI. It deleted 80
+-- attachment messages and cleared 4 profile-photo references, leaving
+-- 1,135 text messages, 7 accounts, and 2 groups. Running it again would
+-- delete any newer test media and needs a fresh, explicit approval.
 --
 -- IMPORTANT STORAGE LIMIT:
 -- Deleting rows from storage.objects does not delete the underlying bytes
--- and can orphan them. Empty iq-images, iq-files, iq-voice, iq-media and iq-profiles
--- through the Supabase Storage API/dashboard first, in the approved step.
+-- and can orphan them. In the completed run, iq-images/iq-files were
+-- emptied through Storage UI; iq-voice and iq-profiles buckets did not
+-- exist at the second production check. Bucket IDs below are only safe
+-- object-metadata checks if a legacy bucket/object is present.
 -- This SQL then refuses to run while object metadata remains, clears only
 -- database references, and reports before/after counts. It does not delete
 -- accounts, profiles, groups, contacts, or text messages.
 --
--- Required session settings in the approved run, after recounting live data:
+-- Required session settings in any future separately approved run, after
+-- recounting live data:
 --   set iq.confirm_test_reset = 'DELETE_ALL_TEST_MEDIA';
 --   set iq.storage_buckets_emptied = 'yes';
 -- Run before media_security_phase1.sql. If phase-one triggers already exist,
