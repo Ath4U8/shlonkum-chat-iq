@@ -403,11 +403,13 @@ class CallWatcher {
       if (android == null) return;
       final active = await android.getActiveNotifications();
       for (final notification in active) {
-        if (notification.id == _notificationId ||
+        final id = notification.id;
+        if (id == null ||
+            id == _notificationId ||
             notification.channelId == _channelId) {
           continue;
         }
-        await _plugin.cancel(notification.id, tag: notification.tag);
+        await _plugin.cancel(id, tag: notification.tag);
       }
     } catch (_) {}
   }
