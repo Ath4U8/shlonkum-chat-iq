@@ -180,3 +180,98 @@ String iqBaghdadDay(DateTime utcNow) {
   final d = baghdad.day.toString().padLeft(2, '0');
   return '$y-$m-$d';
 }
+
+/// Phase-one private-media contract.
+///
+/// Chat attachments and profile photos live in different private
+/// buckets. A stored value is always `<bucket>/<owner>/<random>.<ext>`;
+/// legacy bare names and the old public buckets are deliberately rejected.
+const String iqChatMediaBucket = 'iq-media';
+const String iqProfileMediaBucket = 'iq-profiles';
+const int iqSignedUrlTtlSeconds = 600;
+
+class IqPrivateStoragePath {
+  final String bucket;
+  final String owner;
+  final String objectName;
+
+  const IqPrivateStoragePath({
+    required this.bucket,
+    required this.owner,
+    required this.objectName,
+  });
+
+  String get fullPath => '$bucket/$owner/$objectName';
+  String get objectPath => '$owner/$objectName';
+}
+
+IqPrivateStoragePath? iqParsePrivateStoragePath(String? raw) {
+  if (raw == null) return null;
+  final clean = raw.trim().replaceAll('\\', '/');
+  final parts = clean.split('/');
+  if (parts.length != 3) return null;
+  final bucket = parts[0];
+  if (bucket != iqChatMediaBucket && bucket != iqProfileMediaBucket) {
+    return null;
+  }
+  final owner = parts[1];
+  if (!iqIsPersonalNumber(owner)) return null;
+  final objectName = parts[2];
+  if (!RegExp(r'^[A-Za-z0-9_-]{22}\.[a-z0-9]{2,8}$')
+      .hasMatch(objectName)) {
+    return null;
+  }
+  return IqPrivateStoragePath(
+    bucket: bucket,
+    owner: owner,
+    objectName: objectName,
+  );
+}
+
+bool iqIsChatMediaPathFor(String? raw, String owner) {
+  final parsed = iqParsePrivateStoragePath(raw);
+  return parsed != null &&
+      parsed.bucket == iqChatMediaBucket &&
+      parsed.owner == owner;
+}
+
+bool iqIsProfileMediaPathFor(String? raw, String owner) {
+  final parsed = iqParsePrivateStoragePath(raw);
+  return parsed != null &&
+      parsed.bucket == iqProfileMediaBucket &&
+      parsed.owner == owner;
+}
+
+/// Identity captured when an upload/send/draft operation starts.
+///
+/// [generation] changes on logout/account replacement, so a pending
+/// operation from the previous account cannot complete under a new one
+/// even if the same personal number signs in again.
+class IqAccountScope {
+  final String personalNumber;
+  final int generation;
+
+  const IqAccountScope({
+    required this.personalNumber,
+    required this.generation,
+  });
+
+  bool get isValid => iqIsPersonalNumber(personalNumber);
+
+  bool matches(String currentPersonalNumber, int currentGeneration) =>
+      isValid &&
+      personalNumber == currentPersonalNumber &&
+      generation == currentGeneration;
+
+  String cacheKey(String storagePath) =>
+      '$generation|$personalNumber|$storagePath';
+
+  @override
+  bool operator ==(Object other) =>
+      other is IqAccountScope &&
+      other.personalNumber == personalNumber &&
+      other.generation == generation;
+
+  @override
+  int get hashCode => Object.hash(personalNumber, generation);
+}

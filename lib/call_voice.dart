@@ -204,23 +204,118 @@ class CallRing {
 class CallWatcher {
   static Timer? _t;
   static bool _busy = false;
+  static bool _initialized = false;
   static bool _channelReady = false;
+  static String _activeCallId = '';
   static final Set<String> dismissed = <String>{};
+  static final Set<String> _shownCallIds = <String>{};
+  static final lnotif.FlutterLocalNotificationsPlugin _plugin =
+      lnotif.FlutterLocalNotificationsPlugin();
 
-  // انشاء قناة اشعارات المكالمات (رنين + اهتزاز) — يجب ان تكون موجودة
-  // قبل وصول اي اشعار مكالمة من الـ Worker (channel_id = iq_calls)
-  static Future<void> _setupChannel() async {
-    if (_channelReady) return;
-    _channelReady = true;
+  static const String _channelId = 'iq_calls_v2';
+  static const int _notificationId = 9001;
+  static const String _fullScreenPermissionRequestedKey =
+      'iq_fullscreen_intent_permission_requested_v1';
+
+  // تهيئة flutter_local_notifications في كل isolate قبل إنشاء القناة أو
+  // عرض الإشعار. في الخلفية لا نطلب صلاحيات؛ الطلب يكون من الواجهة فقط.
+  static Future<void> initializeNotifications({
+    bool requestFullScreenPermission = false,
+  }) async {
     if (!Platform.isAndroid) return;
     try {
-      final plugin = lnotif.FlutterLocalNotificationsPlugin();
-      final android = plugin
-          .resolvePlatformSpecificImplementation<
-              lnotif.AndroidFlutterLocalNotificationsPlugin>();
+      if (!_initialized) {
+        const androidSettings =
+            lnotif.AndroidInitializationSettings('@mipmap/ic_launcher');
+        const settings = lnotif.InitializationSettings(
+          android: androidSettings,
+        );
+        await _plugin.initialize(
+          settings,
+          onDidReceiveNotificationResponse: _onNotificationResponse,
+          onDidReceiveBackgroundNotificationResponse:
+              iqCallNotificationBackgroundResponse,
+        );
+        _initialized = true;
+
+        // إذا فُتح التطبيق من إشعار مكالمة محلي بعد إغلاقه، مرّر نفس
+        // payload إلى مسار المكالمة الحالي بدل الاعتماد على FCM فقط.
+        final launchDetails =
+            await _plugin.getNotificationAppLaunchDetails();
+        final payload = launchDetails?.notificationResponse?.payload;
+        if (launchDetails?.didNotificationLaunchApp == true &&
+            payload != null &&
+            payload.isNotEmpty) {
+          _routeFromPayload(payload);
+        }
+      }
+      await _setupChannel();
+      if (requestFullScreenPermission) {
+        await _requestFullScreenIntentPermissionOnce();
+      }
+    } catch (_) {}
+  }
+
+  static void _onNotificationResponse(lnotif.NotificationResponse response) {
+    final payload = response.payload;
+    if (payload == null || payload.isEmpty) return;
+    _routeFromPayload(payload);
+  }
+
+  static void _routeFromPayload(String payload) {
+    try {
+      final decoded = jsonDecode(payload);
+      if (decoded is! Map) return;
+      final callId = '${decoded['call_id'] ?? decoded['cid'] ?? ''}'.trim();
+      if (callId.isEmpty) return;
+      dismissed.add(callId);
+      cancelIncomingNotification();
+      Push.pendingRoute.value = {
+        'kind': 'call',
+        'call_id': callId,
+        'sender': '${decoded['sender_number'] ?? decoded['sender'] ?? ''}',
+        'name': '${decoded['name'] ?? ''}',
+      };
+    } catch (_) {
+      // توافق مع payload القديم الذي كان call_id فقط.
+      final callId = payload.trim();
+      if (callId.isEmpty) return;
+      dismissed.add(callId);
+      cancelIncomingNotification();
+      Push.pendingRoute.value = {
+        'kind': 'call',
+        'call_id': callId,
+        'sender': '',
+        'name': '',
+      };
+    }
+  }
+
+  // Android 14+ لا يمنح USE_FULL_SCREEN_INTENT تلقائياً لكل التطبيقات.
+  // نطلبها مرة واحدة من الواجهة بعد تسجيل الدخول حتى لا نزعج المستخدم
+  // كل تشغيل؛ إذا رفضها يبقى بإمكانه تفعيلها من إعدادات النظام.
+  static Future<void> _requestFullScreenIntentPermissionOnce() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(_fullScreenPermissionRequestedKey) == true) return;
+      await prefs.setBool(_fullScreenPermissionRequestedKey, true);
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          lnotif.AndroidFlutterLocalNotificationsPlugin>();
+      await android?.requestFullScreenIntentPermission();
+    } catch (_) {}
+  }
+
+  // قناة جديدة لأن Android لا يسمح برفع أهمية قناة موجودة برمجياً بعد
+  // إنشائها على جهاز المستخدم. iq_calls القديمة تبقى دون حذف في هذا الباتش.
+  static Future<void> _setupChannel() async {
+    if (_channelReady) return;
+    if (!Platform.isAndroid) return;
+    try {
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          lnotif.AndroidFlutterLocalNotificationsPlugin>();
       await android?.createNotificationChannel(
         const lnotif.AndroidNotificationChannel(
-          'iq_calls',
+          _channelId,
           'مكالمات شلونكم',
           description: 'رنين المكالمات الواردة',
           importance: lnotif.Importance.max,
@@ -228,9 +323,9 @@ class CallWatcher {
           enableVibration: true,
         ),
       );
+      _channelReady = true;
     } catch (_) {}
   }
-
 
   // اظهار اشعار ملء الشاشة للمكالمة الواردة (يعمل حتى والتطبيق مغلق)
   static Future<void> showIncomingNotification({
@@ -239,20 +334,28 @@ class CallWatcher {
     String name = '',
   }) async {
     if (!Platform.isAndroid) return;
+    final id = callId.trim();
+    if (id.isEmpty || _shownCallIds.contains(id)) return;
+    _shownCallIds.add(id);
+    if (_shownCallIds.length > 30) {
+      _shownCallIds.remove(_shownCallIds.first);
+    }
+    _activeCallId = id;
     try {
-      await _setupChannel();
+      await initializeNotifications();
       String who = name.trim();
       if (who.isEmpty) who = sender;
-      await lnotif.FlutterLocalNotificationsPlugin().show(
-        9001,
+      await _plugin.show(
+        _notificationId,
         '\ud83d\udcde \u0645\u0643\u0627\u0644\u0645\u0629 \u0648\u0627\u0631\u062f\u0629',
         '\u0645\u0643\u0627\u0644\u0645\u0629 \u0635\u0648\u062a\u064a\u0629 \u0645\u0646 $who',
         const lnotif.NotificationDetails(
           android: lnotif.AndroidNotificationDetails(
-            'iq_calls',
+            _channelId,
             '\u0645\u0643\u0627\u0644\u0645\u0627\u062a \u0634\u0644\u0648\u0646\u0643\u0645',
             channelDescription:
                 '\u0631\u0646\u064a\u0646 \u0627\u0644\u0645\u0643\u0627\u0644\u0645\u0627\u062a \u0627\u0644\u0648\u0627\u0631\u062f\u0629',
+            icon: '@mipmap/ic_launcher',
             importance: lnotif.Importance.max,
             priority: lnotif.Priority.max,
             category: lnotif.AndroidNotificationCategory.call,
@@ -264,15 +367,50 @@ class CallWatcher {
             timeoutAfter: 60000,
           ),
         ),
-        payload: callId,
+        payload: jsonEncode({
+          'kind': 'call',
+          'call_id': id,
+          'cid': id,
+          'sender_number': sender,
+          'name': who,
+        }),
       );
-    } catch (_) {}
+    } catch (_) {
+      // اسمح بمحاولة لاحقة إذا فشل العرض نفسه، لكن لا تكرر إشعاراً ناجحاً.
+      _shownCallIds.remove(id);
+      if (_activeCallId == id) _activeCallId = '';
+    }
   }
 
   static Future<void> cancelIncomingNotification() async {
     if (!Platform.isAndroid) return;
+    _activeCallId = '';
     try {
-      await lnotif.FlutterLocalNotificationsPlugin().cancel(9001);
+      await initializeNotifications();
+      await _plugin.cancel(_notificationId);
+    } catch (_) {}
+  }
+
+  /// Clears tray notifications for messages after the user opens the app or
+  /// a conversation, so Android also removes the launcher badge. The
+  /// incoming-call notification/channel is deliberately preserved.
+  static Future<void> clearMessageNotifications() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await initializeNotifications();
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          lnotif.AndroidFlutterLocalNotificationsPlugin>();
+      if (android == null) return;
+      final active = await android.getActiveNotifications();
+      for (final notification in active) {
+        final id = notification.id;
+        if (id == null ||
+            id == _notificationId ||
+            notification.channelId == _channelId) {
+          continue;
+        }
+        await _plugin.cancel(id, tag: notification.tag);
+      }
     } catch (_) {}
   }
 
@@ -280,7 +418,7 @@ class CallWatcher {
 
     if (_t != null) return;
     _t = Timer.periodic(const Duration(seconds: 4), (_) => _tick());
-    _setupChannel();
+    initializeNotifications();
   }
 
   static Future<void> _tick() async {
@@ -372,7 +510,11 @@ class _CallScreenState extends State<CallScreen> {
   String _note = '';
   int _seconds = 0;
   Timer? _poll;
+  Timer? _incomingPoll;
+  Timer? _incomingTimeout;
   Timer? _clock;
+  bool _incomingCheckBusy = false;
+  bool _accepting = false;
   bool _micOn = true;
   bool _speaker = true;
   bool _closed = false;
@@ -405,11 +547,14 @@ class _CallScreenState extends State<CallScreen> {
     } catch (_) {}
     _status = 'ringing';
     if (!widget.isCaller) {
+      if (!mounted || _closed) return;
       setState(() => _uiState = 'incoming');
       CallWatcher.cancelIncomingNotification();
       CallRing.start();
-      return; // ننتظر قرار المستخدم (قبول/رفض)
+      _startIncomingMonitor();
+      return; // ننتظر قرار المستخدم، مع مراقبة إلغاء المتصل
     }
+    if (!mounted || _closed) return;
     setState(() {
       _uiState = 'wait';
       _note = 'جاري الاتصال...';
@@ -425,17 +570,106 @@ class _CallScreenState extends State<CallScreen> {
     });
   }
 
+  // مراقبة خفيفة أثناء الرنين فقط: إذا ألغى المتصل قبل الرد،
+  // تغلق شاشة المستقبل بدل بقائها مفتوحة وترن.
+  void _startIncomingMonitor() {
+    _stopIncomingMonitor();
+    _checkIncomingStatus();
+    _incomingPoll = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _checkIncomingStatus(),
+    );
+    _incomingTimeout = Timer(CallEngine.ringTimeout, () {
+      if (_closed || !mounted || widget.isCaller || _accepting) return;
+      if (_uiState != 'incoming' || _status != 'ringing') return;
+      // لا نكتب missed من المستقبل؛ المتصل مسؤول عنها، حتى لا
+      // يحدث سباق مع cancelled. الإغلاق المحلي يكفي لإنهاء الرنين.
+      _close('انتهت المكالمة دون رد');
+    });
+  }
+
+  void _stopIncomingMonitor() {
+    _incomingPoll?.cancel();
+    _incomingPoll = null;
+    _incomingTimeout?.cancel();
+    _incomingTimeout = null;
+  }
+
+  Future<void> _checkIncomingStatus() async {
+    if (_closed ||
+        !mounted ||
+        widget.isCaller ||
+        _accepting ||
+        _uiState != 'incoming' ||
+        _incomingCheckBusy) {
+      return;
+    }
+    _incomingCheckBusy = true;
+    try {
+      final rows = await ApiClient.getRows('calls', {
+        'select': 'status',
+        'id': 'eq.${widget.callId}',
+        'limit': '1',
+      });
+      if (_closed ||
+          !mounted ||
+          _accepting ||
+          _uiState != 'incoming' ||
+          rows.isEmpty) {
+        return;
+      }
+      final st = '${rows.first['status'] ?? ''}';
+      if (st.isEmpty || st == 'ringing') return;
+      _status = st;
+      if (st == 'cancelled') {
+        _close('ألغى المتصل الطلب');
+      } else if (st == 'ended' ||
+          st == 'missed' ||
+          st == 'failed' ||
+          st == 'rejected') {
+        _close(_statusText(st));
+      }
+    } catch (_) {
+      // انقطاع مؤقت لا يغلق شاشة رنين صحيحة؛ المهلة تحمي من التعليق.
+    } finally {
+      _incomingCheckBusy = false;
+    }
+  }
+
   Future<void> _accept() async {
+    if (_closed || _accepting || _uiState != 'incoming') return;
+    _accepting = true;
+    _stopIncomingMonitor();
+    try {
+      // تحقق أخير قبل القبول حتى لا نكتب accepted فوق cancelled.
+      final rows = await ApiClient.getRows('calls', {
+        'select': 'status',
+        'id': 'eq.${widget.callId}',
+        'limit': '1',
+      });
+      if (_closed || !mounted) return;
+      final st = rows.isEmpty ? '' : '${rows.first['status'] ?? ''}';
+      if (st != 'ringing') {
+        _status = st;
+        _close(st == 'cancelled' ? 'ألغى المتصل الطلب' : _statusText(st));
+        return;
+      }
+    } catch (_) {
+      // عند تعذر الفحص نكمل مسار القبول الحالي بدل رفض مكالمة صحيحة.
+    }
     await CallRing.stop();
+    if (_closed || !mounted) return;
     setState(() {
       _uiState = 'wait';
       _note = 'جاري الاتصال...';
     });
     await _beginWebRtc(asCaller: false);
-    _startPoll();
+    if (!_closed && mounted) _startPoll();
   }
 
   Future<void> _reject() async {
+    if (_closed || _accepting) return;
+    _stopIncomingMonitor();
     await CallRing.stop();
     await _setStatus('rejected');
     _close('تم رفض المكالمة');
@@ -524,6 +758,7 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   void _startPoll() {
+    _stopIncomingMonitor();
     _poll?.cancel();
     _poll = Timer.periodic(const Duration(milliseconds: 1300), (_) => _tick());
   }
@@ -668,7 +903,12 @@ class _CallScreenState extends State<CallScreen> {
   void _close(String? note) {
     if (_closed) return;
     _closed = true;
+    _stopIncomingMonitor();
+    CallWatcher.cancelIncomingNotification();
     CallRing.stop();
+    try {
+      Vibration.cancel();
+    } catch (_) {}
     _poll?.cancel();
     _clock?.cancel();
     try {
@@ -699,7 +939,12 @@ class _CallScreenState extends State<CallScreen> {
   @override
   void dispose() {
     _closed = true;
+    _stopIncomingMonitor();
+    CallWatcher.cancelIncomingNotification();
     CallRing.stop();
+    try {
+      Vibration.cancel();
+    } catch (_) {}
     _poll?.cancel();
     _clock?.cancel();
     try {
