@@ -1,6 +1,6 @@
 -- Shlonkum Chat-IQ — Phase 1 private media + recipient isolation
--- STATUS: REVIEW ONLY. This corrected file has NOT been applied to
--- production yet.
+-- STATUS: APPLIED to production on 2026-12-28 in four controlled
+-- transactions after أثير approval, then schema-verified.
 --
 -- The separately approved test-media reset completed on 2026-12-28:
 -- 49 iq-files and 14 iq-images objects were emptied through Storage UI;
@@ -10,8 +10,7 @@
 -- it referenced nonexistent delete-for columns, which do not
 -- exist in production. Do not rerun the reset.
 --
--- Apply only in a separately approved production step with the new client
--- ready. Applying it intentionally
+-- Reapplying requires a separately approved production step. It intentionally
 -- breaks legacy public-bucket media/profile paths: chat media must be
 -- iq-media/<sender>/<random.ext> and profile photos must be
 -- iq-profiles/<owner>/<random.ext>. Production has no group-photo column
@@ -20,11 +19,13 @@
 --
 -- Schema correction (2026-12-28): production iq_groups uses
 -- creator_number (no created_by/photo_name); iq_group_members has
--- group_id/member_number/role/joined_at; iq_messages has
+-- id/group_id/member_number/created_at; iq_messages has
 -- content/message_type/hidden_for_sender/image_path/is_read/edited_at/
 -- client_id and no delete-for columns. At the second
 -- production check iq-voice and iq-profiles buckets did not exist, while
--- empty iq-files/iq-images remained public=true pending this SQL.
+-- iq-files/iq-images/iq-media/iq-profiles are private and empty after a
+-- partial earlier attempt; iq_messages also has a destination column,
+-- iq_messages_set_destination trigger and destination_nonempty constraint.
 --
 -- Rollback is not "make the old buckets public again" by default. Restore
 -- the previous policy/function definitions from a pre-change dump and keep
@@ -200,11 +201,19 @@ as $$
               or m.receiver_number = p_me
               or (
                 m.group_id is not null
-                and exists (
-                  select 1
-                  from public.iq_group_members gm
-                  where gm.group_id = m.group_id
-                    and gm.member_number = p_me
+                and (
+                  exists (
+                    select 1
+                    from public.iq_group_members gm
+                    where gm.group_id = m.group_id
+                      and gm.member_number = p_me
+                  )
+                  or exists (
+                    select 1
+                    from public.iq_groups g
+                    where g.id = m.group_id
+                      and g.creator_number = p_me
+                  )
                 )
               )
             )
@@ -289,8 +298,8 @@ grant execute on function public.iq_in_group(bigint) to anon, authenticated, ser
 -- ---------------------------------------------------------------------------
 -- Storage RLS: INSERT/SELECT/DELETE only. No client UPDATE policy.
 -- ---------------------------------------------------------------------------
-alter table storage.objects enable row level security;
-alter table storage.buckets enable row level security;
+-- Supabase owns storage.objects/storage.buckets and RLS is already enabled;
+-- ALTER TABLE ... ENABLE RLS fails in SQL Editor with must-be-owner.
 
 drop policy if exists iq_delete_own_files on storage.objects;
 drop policy if exists iq_select_own_files on storage.objects;
@@ -440,9 +449,15 @@ begin
       if not exists (
         select 1
         from public.iq_groups g
-        join public.iq_group_members gm on gm.group_id = g.id
         where g.id = new.group_id
-          and gm.member_number = new.sender_number
+          and (
+            g.creator_number = new.sender_number
+            or exists (
+              select 1 from public.iq_group_members gm
+              where gm.group_id = g.id
+                and gm.member_number = new.sender_number
+            )
+          )
       ) and not (
         new.sender_number = '072000000001'
         and (v_me is null or public.iq_is_admin())
@@ -495,6 +510,7 @@ begin
      or new.group_id is distinct from old.group_id
      or new.image_path is distinct from old.image_path
      or new.message_type is distinct from old.message_type
+     or new.destination is distinct from old.destination
      or new.created_at is distinct from old.created_at then
     raise exception 'message_destination_immutable' using errcode = '42501';
   end if;
@@ -518,10 +534,17 @@ begin
     ];
   elsif old.receiver_number = v_me then
     v_allowed := array['is_read'];
-  elsif old.group_id is not null and exists (
-    select 1 from public.iq_group_members gm
-    where gm.group_id = old.group_id
-      and gm.member_number = v_me
+  elsif old.group_id is not null and (
+    exists (
+      select 1 from public.iq_group_members gm
+      where gm.group_id = old.group_id
+        and gm.member_number = v_me
+    )
+    or exists (
+      select 1 from public.iq_groups g
+      where g.id = old.group_id
+        and g.creator_number = v_me
+    )
   ) then
     v_allowed := array['is_read'];
   else
@@ -624,6 +647,10 @@ using (
     sender_number = public.iq_me()
     or receiver_number = public.iq_me()
     or (group_id is not null and public.iq_in_group(group_id))
+  )
+  and (
+    sender_number = public.iq_me()
+    or not public.iq_is_blocked(sender_number)
   )
 );
 
