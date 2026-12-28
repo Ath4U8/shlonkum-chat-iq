@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shlonkum_chat_iq/src/core/iq_core.dart';
 
 void main() {
+  mediaSecurityTests();
   group('search normalization', () {
     test('matches Arabic variants and Arabic-Indic digits', () {
       expect(iqMatchesSearch('أحمد 123456789', 'احمد ١٢٣'), isTrue);
@@ -79,5 +80,69 @@ void main() {
   test('Baghdad day rolls over at UTC+3', () {
     expect(iqBaghdadDay(DateTime.utc(2026, 12, 16, 20, 59)), '2026-12-16');
     expect(iqBaghdadDay(DateTime.utc(2026, 12, 16, 21, 0)), '2026-12-17');
+  });
+}
+
+void mediaSecurityTests() {
+  group('private media paths', () {
+    const owner = '072012345678';
+    const objectName = 'abcdefghijklmnopqrstuv.jpg';
+
+    test('accepts only owner-bound private chat/profile paths', () {
+      expect(
+        iqIsChatMediaPathFor('iq-media/$owner/$objectName', owner),
+        isTrue,
+      );
+      expect(
+        iqIsProfileMediaPathFor('iq-profiles/$owner/$objectName', owner),
+        isTrue,
+      );
+      expect(
+        iqIsChatMediaPathFor('iq-media/$owner/$objectName', '072087654321'),
+        isFalse,
+      );
+      expect(
+        iqIsProfileMediaPathFor('iq-media/$owner/$objectName', owner),
+        isFalse,
+      );
+    });
+
+    test('rejects legacy/public/ambiguous paths', () {
+      for (final path in [
+        objectName,
+        'iq-images/$objectName',
+        'iq-files/$owner/$objectName',
+        'iq-media/$objectName',
+        'iq-media/$owner/../$objectName',
+        'iq-media/$owner/short.jpg',
+        'https://example.invalid/iq-media/$owner/$objectName',
+      ]) {
+        expect(iqParsePrivateStoragePath(path), isNull, reason: path);
+      }
+    });
+
+    test('signed URL TTL stays short', () {
+      expect(iqSignedUrlTtlSeconds, inInclusiveRange(300, 900));
+    });
+  });
+
+  group('account scope isolation', () {
+    test('pending work cannot cross logout or account switch', () {
+      const before = IqAccountScope(
+        personalNumber: '072012345678',
+        generation: 4,
+      );
+      expect(before.matches('072012345678', 4), isTrue);
+      expect(before.matches('072087654321', 5), isFalse);
+      expect(before.matches('072012345678', 5), isFalse);
+      expect(before.matches('', 6), isFalse);
+    });
+
+    test('signed-url cache keys are account and generation scoped', () {
+      const a = IqAccountScope(personalNumber: '072012345678', generation: 1);
+      const b = IqAccountScope(personalNumber: '072087654321', generation: 2);
+      const path = 'iq-media/072012345678/abcdefghijklmnopqrstuv.jpg';
+      expect(a.cacheKey(path), isNot(b.cacheKey(path)));
+    });
   });
 }
