@@ -565,6 +565,7 @@ class _CallScreenState extends State<CallScreen> {
   int _iceRestarts = 0;
   String _lastRemoteSdp = '';
   Timer? _connectTimer;
+  Timer? _icePublishTimer;
   Future<void> _icePatchChain = Future<void>.value();
   final rec.AudioRecorder _micProbe = rec.AudioRecorder();
 
@@ -731,6 +732,11 @@ class _CallScreenState extends State<CallScreen> {
           _patchIce();
         } catch (_) {}
       };
+      pc.onIceGatheringState = (s) {
+        if (s == fw.RTCIceGatheringState.RTCIceGatheringStateComplete) {
+          _patchIce();
+        }
+      };
       pc.onTrack = (event) {
         if (event.streams.isEmpty) return;
         _remote = event.streams[0];
@@ -787,9 +793,12 @@ class _CallScreenState extends State<CallScreen> {
       if (asCaller) {
         final offer = await pc.createOffer({'offerToReceiveAudio': 1});
         await pc.setLocalDescription(offer);
+        await _waitForIceCandidates();
         await _patch({
           'offer': jsonEncode(offer.toMap()),
+          'caller_ice': List<dynamic>.from(_myIce),
         });
+        _startIcePublishRetry();
       } else {
         final offerRaw = '${row['offer'] ?? ''}';
         if (offerRaw.isEmpty) {
@@ -805,10 +814,13 @@ class _CallScreenState extends State<CallScreen> {
         await _flushPendingRemoteIce();
         final answer = await pc.createAnswer({'offerToReceiveAudio': 1});
         await pc.setLocalDescription(answer);
+        await _waitForIceCandidates();
         await _patch({
           'status': 'accepted',
           'answer': jsonEncode(answer.toMap()),
+          'callee_ice': List<dynamic>.from(_myIce),
         });
+        _startIcePublishRetry();
         _status = 'accepted';
         _startConnectTimeout();
       }
@@ -878,10 +890,13 @@ class _CallScreenState extends State<CallScreen> {
               final answer =
                   await pc.createAnswer({'offerToReceiveAudio': 1});
               await pc.setLocalDescription(answer);
+              await _waitForIceCandidates();
               await _patch({
                 'status': 'accepted',
                 'answer': jsonEncode(answer.toMap()),
+                'callee_ice': List<dynamic>.from(_myIce),
               });
+              _startIcePublishRetry();
               _status = 'accepted';
             }
           }
@@ -935,6 +950,24 @@ class _CallScreenState extends State<CallScreen> {
     }
   }
 
+  Future<void> _waitForIceCandidates() async {
+    final deadline = DateTime.now().add(const Duration(seconds: 3));
+    while (!_closed && _myIce.isEmpty && DateTime.now().isBefore(deadline)) {
+      await Future.delayed(const Duration(milliseconds: 100));
+    }
+  }
+
+  void _startIcePublishRetry() {
+    _icePublishTimer?.cancel();
+    _icePublishTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (_closed || _uiState == 'active') {
+        _icePublishTimer?.cancel();
+        return;
+      }
+      if (_myIce.isNotEmpty) _patchIce();
+    });
+  }
+
   Future<void> _patchIce() {
     // Serialize full-list PATCHes so an older request cannot overwrite a
     // newer candidate list when requests complete out of order.
@@ -952,6 +985,7 @@ class _CallScreenState extends State<CallScreen> {
   void _startConnectTimeout() {
     if (_closed || _uiState == 'active') return;
     _connectTimer?.cancel();
+    _icePublishTimer?.cancel();
     _connectTimer = Timer(CallEngine.connectTimeout, () {
       if (_closed || _uiState == 'active') return;
       if (_iceRestarts < 1) {
@@ -971,6 +1005,7 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   void _handleIceFailure() {
+    _icePublishTimer?.cancel();
     if (_closed || _uiState == 'ended') return;
     if (_iceRestarts < 1) {
       _restartIce();
@@ -996,7 +1031,12 @@ class _CallScreenState extends State<CallScreen> {
           'iceRestart': true,
         });
         await pc.setLocalDescription(offer);
-        await _patch({'offer': jsonEncode(offer.toMap())});
+        await _waitForIceCandidates();
+        await _patch({
+          'offer': jsonEncode(offer.toMap()),
+          'caller_ice': List<dynamic>.from(_myIce),
+        });
+        _startIcePublishRetry();
       }
     } catch (_) {
     } finally {
@@ -1020,6 +1060,7 @@ class _CallScreenState extends State<CallScreen> {
   void _onConnected() {
     if (!mounted) return;
     _connectTimer?.cancel();
+    _icePublishTimer?.cancel();
     if (_uiState == 'active') {
       if (_note != 'متصل') setState(() => _note = 'متصل');
       return;
@@ -1039,6 +1080,7 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   void _fail(String msg) {
+    _icePublishTimer?.cancel();
     if (_closed) return;
     if (widget.isCaller && _status == 'ringing') {
       _setStatus('missed');
@@ -1084,6 +1126,7 @@ class _CallScreenState extends State<CallScreen> {
     } catch (_) {}
     _poll?.cancel();
     _connectTimer?.cancel();
+    _icePublishTimer?.cancel();
     _clock?.cancel();
     try {
       _local?.getTracks().forEach((t) {
@@ -1121,6 +1164,7 @@ class _CallScreenState extends State<CallScreen> {
     } catch (_) {}
     _poll?.cancel();
     _connectTimer?.cancel();
+    _icePublishTimer?.cancel();
     _clock?.cancel();
     try {
       _pc?.close();
