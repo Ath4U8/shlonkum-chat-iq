@@ -977,7 +977,9 @@ class _CallScreenState extends State<CallScreen> {
         await _patch(widget.isCaller
             ? {'caller_ice': snapshot}
             : {'callee_ice': snapshot});
-      } catch (_) {}
+      } catch (e, st) {
+        debugPrint('[ICE] _patchIce failed: $e\n$st');
+      }
     });
     return _icePatchChain;
   }
@@ -985,7 +987,6 @@ class _CallScreenState extends State<CallScreen> {
   void _startConnectTimeout() {
     if (_closed || _uiState == 'active') return;
     _connectTimer?.cancel();
-    _icePublishTimer?.cancel();
     _connectTimer = Timer(CallEngine.connectTimeout, () {
       if (_closed || _uiState == 'active') return;
       if (_iceRestarts < 1) {
