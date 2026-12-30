@@ -156,13 +156,40 @@ function seenRecently(key, ttlMs) {
 }
 
 // ===== حماية: إعادة جلب الصف من قاعدة البيانات =====
+// نميّز خطأ الاستعلام (عمود/صلاحية/شبكة) عن غياب الصف فعلاً:
+// الخطأ لا يُبتلع بصمت كـ row_not_found، بل يظهر في الرد والسجل.
 async function fetchRowById(env, table, id, fields) {
   try {
     const r = await sb(env, table + "?select=" + fields + "&id=eq." + encodeURIComponent(id) + "&limit=1");
+    if (!r.ok) {
+      console.log("fetchRowById error", table, r.status);
+      return { row: null, error: "db_error_" + r.status };
+    }
     const a = await r.json();
-    return Array.isArray(a) ? a[0] || null : null;
+    if (!Array.isArray(a)) {
+      console.log("fetchRowById bad shape", table);
+      return { row: null, error: "db_bad_shape" };
+    }
+    return { row: a[0] || null, error: null };
   } catch (e) {
-    return null;
+    console.log("fetchRowById exception", table);
+    return { row: null, error: "db_exception" };
+  }
+}
+
+async function fetchTokens(env, query) {
+  try {
+    const r = await sb(env, "iq_devices?" + query);
+    if (!r.ok) {
+      console.log("iq_devices error", r.status);
+      return { tokens: null, error: "devices_error_" + r.status };
+    }
+    const a = await r.json();
+    if (!Array.isArray(a)) return { tokens: null, error: "devices_bad_shape" };
+    return { tokens: a, error: null };
+  } catch (e) {
+    console.log("iq_devices exception");
+    return { tokens: null, error: "devices_exception" };
   }
 }
 
@@ -224,8 +251,10 @@ async function handle(env, rec) {
 
   if (!NUM_RE.test(sender)) return { skipped: "sender_format" };
 
-  const fresh = await fetchRowById(env, "iq_messages", rec.id,
+  const fetched = await fetchRowById(env, "iq_messages", rec.id,
     "id,sender_number,receiver_number,group_id,message_type");
+  if (fetched.error) return { skipped: fetched.error };
+  const fresh = fetched.row;
   if (!fresh) return { skipped: "row_not_found" };
   if (String(fresh.sender_number || "") !== sender) return { skipped: "sender_mismatch" };
   rec = fresh;
@@ -258,9 +287,10 @@ async function handle(env, rec) {
   recipients = recipients.filter((n) => NUM_RE.test(n) && n !== sender);
   if (recipients.length === 0) return { skipped: "no_recipients" };
 
-  const tr = await sb(env, "iq_devices?select=token,personal_number&personal_number=in.(" + recipients.join(",") + ")");
-  const tokens = await tr.json();
-  if (!Array.isArray(tokens) || tokens.length === 0) return { skipped: "no_tokens" };
+  const dev = await fetchTokens(env, "select=token,personal_number&personal_number=in.(" + recipients.join(",") + ")");
+  if (dev.error) return { skipped: dev.error };
+  const tokens = dev.tokens;
+  if (tokens.length === 0) return { skipped: "no_tokens" };
 
   const sa = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT);
 
@@ -288,8 +318,10 @@ async function handle(env, rec) {
 async function handleCall(env, rec) {
   const callId = String(rec.id || "");
 
-  const fresh = await fetchRowById(env, "iq_calls", callId,
+  const fetched = await fetchRowById(env, "iq_calls", callId,
     "id,caller,callee,status,channel");
+  if (fetched.error) return { skipped: fetched.error };
+  const fresh = fetched.row;
   if (!fresh) return { skipped: "row_not_found" };
   rec = fresh;
 
@@ -301,9 +333,10 @@ async function handleCall(env, rec) {
 
   const callerName = (await nameFor(env, caller)) || "شلونكم چات";
 
-  const tr = await sb(env, "iq_devices?select=token&personal_number=eq." + encodeURIComponent(callee));
-  const tokens = await tr.json();
-  if (!Array.isArray(tokens) || tokens.length === 0) return { skipped: "no_tokens" };
+  const dev = await fetchTokens(env, "select=token&personal_number=eq." + encodeURIComponent(callee));
+  if (dev.error) return { skipped: dev.error };
+  const tokens = dev.tokens;
+  if (tokens.length === 0) return { skipped: "no_tokens" };
 
   const sa = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT);
 
