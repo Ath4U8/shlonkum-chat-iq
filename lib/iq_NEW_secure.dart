@@ -71,6 +71,10 @@ class IqApiException extends FormatException {
 String iqErrorText(Object e) {
   final raw = e is FormatException ? e.message : '$e';
   final c = raw.toLowerCase();
+  if (c.contains('not_admin')) return 'هذا الحساب ليس حساب إدارة';
+  if (c.contains('42501') || c.contains('permission denied')) {
+    return 'لا تملك صلاحية تنفيذ هذا الإجراء (42501)';
+  }
   if (c.contains('no_coins')) return 'انتهت عملات المساعد لهذا اليوم';
   if (c.contains('wrong_password')) return 'كلمة السر غير صحيحة';
   if (c.contains('too_many') || c.contains('rate_limit') || c.contains('429')) {
@@ -1065,7 +1069,13 @@ class ApiClient {
     try {
       final d = jsonDecode(utf8.decode(res.bodyBytes));
       if (d is Map) {
-        for (final k in ['error', 'code', 'message', 'hint']) {
+        // message يحمل السبب الحقيقي (not_admin) بينما code رمز عام
+        // (P0001)؛ قدّم message وأبقِ code إن كان صلاحيات 42501.
+        final msg = '${d['message'] ?? ''}'.trim();
+        final code = '${d['code'] ?? ''}'.trim();
+        if (msg.isNotEmpty && code == '42501') return '$msg (42501)';
+        if (msg.isNotEmpty) return msg;
+        for (final k in ['error', 'code', 'hint']) {
           final v = '${d[k] ?? ''}'.trim();
           if (v.isNotEmpty) return v;
         }
@@ -4846,6 +4856,16 @@ class _Screen4ContactsState extends State<Screen4Contacts>
       } else if (kind == 'challenge') {
         _tab.animateTo(2);
         _checkInvites();
+      } else if (kind == 'call_reject') {
+        final callId = '${route['call_id'] ?? ''}';
+        if (callId.isNotEmpty) {
+          try {
+            await ApiClient.updateRows('calls', {
+              'id': 'eq.$callId',
+            }, {'status': 'rejected'});
+          } catch (_) {}
+          await CallWatcher.cancelIncomingNotification();
+        }
       } else if (kind == 'call') {
         // فتح شاشة المكالمة الواردة عند الضغط على إشعار المكالمة
         final callId = '${route['call_id'] ?? ''}';
@@ -8319,7 +8339,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
       _err = '';
     });
     try {
-      final r = await ApiClient.rpc('iq_list_reports', {'p_limit': 200});
+      final r = await ApiClient.rpc('iq_list_reports', {'p_limit': 200}, idempotent: true);
       if (!mounted) return;
       setState(() {
         _items = r is List ? r.cast<Map>() : [];
@@ -8598,7 +8618,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
       _signupsErr = '';
     });
     try {
-      final r = await ApiClient.rpc('iq_admin_list_signups', {'p_limit': 200});
+      final r = await ApiClient.rpc('iq_admin_list_signups', {'p_limit': 200}, idempotent: true);
       if (!mounted) return;
       setState(() {
         _signups = r is List ? r.cast<Map>() : [];

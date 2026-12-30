@@ -244,7 +244,7 @@ class CallWatcher {
   static final lnotif.FlutterLocalNotificationsPlugin _plugin =
       lnotif.FlutterLocalNotificationsPlugin();
 
-  static const String _channelId = 'iq_calls_v2';
+  static const String _channelId = 'iq_calls_v3';
   static const int _notificationId = 9001;
   static const String _fullScreenPermissionRequestedKey =
       'iq_fullscreen_intent_permission_requested_v1';
@@ -291,10 +291,10 @@ class CallWatcher {
   static void _onNotificationResponse(lnotif.NotificationResponse response) {
     final payload = response.payload;
     if (payload == null || payload.isEmpty) return;
-    _routeFromPayload(payload);
+    _routeFromPayload(payload, actionId: response.actionId);
   }
 
-  static void _routeFromPayload(String payload) {
+  static void _routeFromPayload(String payload, {String? actionId}) {
     try {
       final decoded = jsonDecode(payload);
       if (decoded is! Map) return;
@@ -303,7 +303,7 @@ class CallWatcher {
       dismissed.add(callId);
       cancelIncomingNotification();
       Push.pendingRoute.value = {
-        'kind': 'call',
+        'kind': actionId == 'reject' ? 'call_reject' : 'call',
         'call_id': callId,
         'sender': '${decoded['sender_number'] ?? decoded['sender'] ?? ''}',
         'name': '${decoded['name'] ?? ''}',
@@ -328,12 +328,14 @@ class CallWatcher {
   // كل تشغيل؛ إذا رفضها يبقى بإمكانه تفعيلها من إعدادات النظام.
   static Future<void> _requestFullScreenIntentPermissionOnce() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      if (prefs.getBool(_fullScreenPermissionRequestedKey) == true) return;
-      await prefs.setBool(_fullScreenPermissionRequestedKey, true);
       final android = _plugin.resolvePlatformSpecificImplementation<
           lnotif.AndroidFlutterLocalNotificationsPlugin>();
-      await android?.requestFullScreenIntentPermission();
+      if (android == null) return;
+      // Android 14+: الإذن غير ممنوح تلقائياً. افحصه كل دخول واطلبه
+      // (يوجّه لإعدادات النظام) فقط إن لم يكن ممنوحاً، بدل طلب واحد
+      // قديم يمنع إعادة الطلب بعد رفض/تجاهل سابق.
+      // الطلب نفسه لا يفتح الإعدادات إن كان الإذن ممنوحاً أصلاً.
+      await android.requestFullScreenIntentPermission();
     } catch (_) {}
   }
 
@@ -392,6 +394,21 @@ class CallWatcher {
             priority: lnotif.Priority.max,
             category: lnotif.AndroidNotificationCategory.call,
             fullScreenIntent: true,
+            visibility: lnotif.NotificationVisibility.public,
+            actions: <lnotif.AndroidNotificationAction>[
+              lnotif.AndroidNotificationAction(
+                'answer',
+                'رد',
+                showsUserInterface: true,
+                cancelNotification: true,
+              ),
+              lnotif.AndroidNotificationAction(
+                'reject',
+                'رفض',
+                showsUserInterface: true,
+                cancelNotification: true,
+              ),
+            ],
             ongoing: true,
             autoCancel: false,
             playSound: true,
@@ -438,7 +455,8 @@ class CallWatcher {
         final id = notification.id;
         if (id == null ||
             id == _notificationId ||
-            notification.channelId == _channelId) {
+            notification.channelId == _channelId ||
+            notification.channelId == 'iq_calls_v2') {
           continue;
         }
         await _plugin.cancel(id, tag: notification.tag);
