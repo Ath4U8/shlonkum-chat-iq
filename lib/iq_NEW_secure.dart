@@ -33,6 +33,7 @@ import 'package:video_player/video_player.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as fw;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart' as lnotif;
 
+import 'link_preview.dart';
 import 'src/core/iq_core.dart';
 
 part 'sfx.dart';
@@ -10420,14 +10421,22 @@ class _Screen5ChatState extends State<Screen5Chat>
         return SizedBox(width: 150, height: 130, child: stickerCard(s));
       }
     }
-    final body = Text(
-      content,
-      style: GoogleFonts.notoSansArabic(
-        color: Colors.black87,
-        fontSize: 16,
-        height: 1.5,
-      ),
+    final textStyle = GoogleFonts.notoSansArabic(
+      color: Colors.black87,
+      fontSize: 16,
+      height: 1.5,
     );
+    final preview = chatLinkPreview(context, content);
+    final Widget body = preview == null
+        ? LinkifiedMessageText(text: content, style: textStyle)
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              LinkifiedMessageText(text: content, style: textStyle),
+              preview,
+            ],
+          );
     if (!(!isMine && !_isGroup && content.startsWith('🎮'))) return body;
     return GestureDetector(
       onTap: _openGameInvite,
