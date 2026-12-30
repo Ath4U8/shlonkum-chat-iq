@@ -377,6 +377,12 @@ class CallWatcher {
     _activeCallId = id;
     try {
       await initializeNotifications();
+      // إلغاء أي إشعار مكالمة سابق بنفس الرقم قبل العرض: تحديث إشعار
+      // قائم لا يطلق fullScreenIntent من جديد على Android، فتظهر
+      // المكالمة الثانية إشعاراً فقط. العرض الجديد بعد الإلغاء يطلقه.
+      try {
+        await _plugin.cancel(_notificationId);
+      } catch (_) {}
       String who = name.trim();
       if (who.isEmpty) who = sender;
       await _plugin.show(
@@ -411,6 +417,7 @@ class CallWatcher {
             ],
             ongoing: true,
             autoCancel: false,
+            onlyAlertOnce: false,
             playSound: true,
             enableVibration: true,
             timeoutAfter: 60000,
@@ -437,6 +444,18 @@ class CallWatcher {
     try {
       await initializeNotifications();
       await _plugin.cancel(_notificationId);
+      // إلغاء إشعارات مكالمة نظامية من FCM (قنوات قديمة) حتى لا تبقى
+      // أو ترجع فوق شاشة القفل بعد انتهاء المكالمة.
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          lnotif.AndroidFlutterLocalNotificationsPlugin>();
+      final active = await android?.getActiveNotifications() ?? [];
+      for (final n in active) {
+        if (n.channelId == _channelId ||
+            n.channelId == 'iq_calls_v2' ||
+            n.channelId == 'iq_calls') {
+          if (n.id != null) await _plugin.cancel(n.id!, tag: n.tag);
+        }
+      }
     } catch (_) {}
   }
 
@@ -581,6 +600,9 @@ class _CallScreenState extends State<CallScreen> {
   bool _tickBusy = false;
   bool _restartingIce = false;
   int _iceRestarts = 0;
+  static const int _maxIceRestarts = 3;
+  Timer? _disconnectGrace;
+  String _lastRestartSignal = '';
   String _lastRemoteSdp = '';
   Timer? _connectTimer;
   Timer? _icePublishTimer;
@@ -866,6 +888,14 @@ class _CallScreenState extends State<CallScreen> {
       if (rows.isEmpty) return;
       final row = rows.first as Map;
       final st = '${row['status'] ?? ''}';
+      final restartSignal = '${row['channel'] ?? ''}';
+      if (widget.isCaller &&
+          restartSignal.startsWith('restart:') &&
+          restartSignal != _lastRestartSignal &&
+          _uiState != 'ended') {
+        _lastRestartSignal = restartSignal;
+        _scheduleIceRestart();
+      }
       if (st != _status) {
         _status = st;
         if (st == 'accepted' && _uiState != 'active') {
@@ -1007,7 +1037,7 @@ class _CallScreenState extends State<CallScreen> {
     _connectTimer?.cancel();
     _connectTimer = Timer(CallEngine.connectTimeout, () {
       if (_closed || _uiState == 'active') return;
-      if (_iceRestarts < 1) {
+      if (_iceRestarts < _maxIceRestarts) {
         _restartIce();
         _startConnectTimeout();
       } else {
@@ -1016,34 +1046,45 @@ class _CallScreenState extends State<CallScreen> {
     });
   }
 
+  // انقطاع قصير (تبديل Wi-Fi/بيانات) لا ينهي المكالمة: مهلة 8 ثوانٍ
+  // للتعافي الذاتي، وبعدها ICE restart حتى أثناء المكالمة النشطة.
   void _scheduleIceRestart() {
-    if (_closed || _restartingIce || _iceRestarts >= 1) return;
-    Future.delayed(const Duration(seconds: 3), () {
-      if (!_closed && _uiState != 'active') _restartIce();
+    if (_closed || _restartingIce || _iceRestarts >= _maxIceRestarts) return;
+    _disconnectGrace?.cancel();
+    _disconnectGrace = Timer(const Duration(seconds: 8), () {
+      if (!_closed && _uiState != 'ended') _restartIce();
     });
   }
 
   void _handleIceFailure() {
-    _icePublishTimer?.cancel();
     if (_closed || _uiState == 'ended') return;
-    if (_iceRestarts < 1) {
+    if (_iceRestarts < _maxIceRestarts) {
       _restartIce();
     } else {
+      _icePublishTimer?.cancel();
       _fail('تعذر اكتمال الاتصال — الشبكة ضعيفة عند أحد الطرفين');
     }
   }
 
   Future<void> _restartIce() async {
     final pc = _pc;
-    if (_closed || pc == null || _restartingIce || _iceRestarts >= 1) return;
+    if (_closed || pc == null || _restartingIce || _iceRestarts >= _maxIceRestarts) return;
     _restartingIce = true;
     _iceRestarts++;
     try {
-      if (mounted && _uiState != 'active') {
-        setState(() => _note = 'جاري إعادة محاولة الاتصال...');
+      if (mounted) {
+        setState(() => _note = 'ضعف الاتصال، جاري إعادة الربط...');
       }
       // Only the caller creates a restart offer. The callee answers it when
-      // the changed offer arrives through _tick.
+      // the changed offer arrives through _tick. If the callee's network
+      // changed, it signals the caller through the unused channel column.
+      if (!widget.isCaller) {
+        await _patch({
+          'channel':
+              'restart:${DateTime.now().millisecondsSinceEpoch}',
+        });
+        _startIcePublishRetry();
+      }
       if (widget.isCaller) {
         final offer = await pc.createOffer({
           'offerToReceiveAudio': 1,
@@ -1080,6 +1121,8 @@ class _CallScreenState extends State<CallScreen> {
     if (!mounted) return;
     _connectTimer?.cancel();
     _icePublishTimer?.cancel();
+    _disconnectGrace?.cancel();
+    _iceRestarts = 0;
     if (_uiState == 'active') {
       if (_note != 'متصل') setState(() => _note = 'متصل');
       return;
@@ -1144,6 +1187,7 @@ class _CallScreenState extends State<CallScreen> {
       Vibration.cancel();
     } catch (_) {}
     _poll?.cancel();
+    _disconnectGrace?.cancel();
     _connectTimer?.cancel();
     _icePublishTimer?.cancel();
     _clock?.cancel();
@@ -1182,6 +1226,7 @@ class _CallScreenState extends State<CallScreen> {
       Vibration.cancel();
     } catch (_) {}
     _poll?.cancel();
+    _disconnectGrace?.cancel();
     _connectTimer?.cancel();
     _icePublishTimer?.cancel();
     _clock?.cancel();
