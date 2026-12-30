@@ -19,6 +19,12 @@ final RegExp _urlPattern = RegExp(
 
 const String _trailingPunctuation = '.,;:!?،؛؟…';
 
+// Hidden direction/control marks can make a link display as a different
+// destination than it opens (BiDi spoofing); such links are never tappable.
+final RegExp _bidiControls = RegExp(
+  '[\u202A-\u202E\u2066-\u2069\u200E\u200F]',
+);
+
 class ChatLink {
   const ChatLink(this.start, this.end, this.uri);
   final int start;
@@ -27,6 +33,7 @@ class ChatLink {
 }
 
 Uri? _safeUri(String raw) {
+  if (_bidiControls.hasMatch(raw)) return null;
   var text = raw;
   while (text.isNotEmpty &&
       _trailingPunctuation.contains(text[text.length - 1])) {
@@ -188,7 +195,7 @@ String? _youtubeVideoId(Uri uri) {
     candidate = uri.pathSegments[1];
   }
   if (candidate == null) return null;
-  return RegExp(r'^[A-Za-z0-9_-]{6,20}$').hasMatch(candidate)
+  return RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(candidate)
       ? candidate
       : null;
 }
