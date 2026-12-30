@@ -334,11 +334,7 @@ class CallWatcher {
       // Android 14+: الإذن غير ممنوح تلقائياً. افحصه كل دخول واطلبه
       // (يوجّه لإعدادات النظام) فقط إن لم يكن ممنوحاً، بدل طلب واحد
       // قديم يمنع إعادة الطلب بعد رفض/تجاهل سابق.
-      bool? granted;
-      try {
-        granted = await android.canUseFullScreenIntent();
-      } catch (_) {}
-      if (granted == true) return;
+      // الطلب نفسه لا يفتح الإعدادات إن كان الإذن ممنوحاً أصلاً.
       await android.requestFullScreenIntentPermission();
     } catch (_) {}
   }
