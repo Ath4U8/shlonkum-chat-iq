@@ -4734,7 +4734,7 @@ class _Screen4ContactsState extends State<Screen4Contacts>
     _timer?.cancel();
     _inviteTimer?.cancel();
     _watchTimer?.cancel();
-    _watchTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+    _watchTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       if (!_quiet) _watchNew();
     });
     _watchNew();
@@ -9013,7 +9013,7 @@ class _Screen5ChatState extends State<Screen5Chat>
     Push.inbox.addListener(_onPush);
     Activity.chatOpen++;
     Activity.touch();
-    _timer = Timer.periodic(const Duration(seconds: 2), (_) {
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!_bgChat) _load();
     });
   }
@@ -9055,7 +9055,7 @@ class _Screen5ChatState extends State<Screen5Chat>
       if (wasBg && !_busy) _load();
       if (_timer == null || !_timer!.isActive) {
         _load();
-        _timer = Timer.periodic(const Duration(seconds: 2), (_) {
+        _timer = Timer.periodic(const Duration(seconds: 1), (_) {
           if (!_bgChat) _load();
         });
       }
@@ -9235,7 +9235,7 @@ class _Screen5ChatState extends State<Screen5Chat>
           _raw.any((m) => m['sender_number'] == me && m['is_read'] != true);
       final full = _forceFull ||
           _raw.isEmpty ||
-          _tick % 5 == 0 ||
+          _tick % 15 == 0 ||
           (pendingRead && _tick % 2 == 0);
       _forceFull = false;
       final convFilter = <String, String>{
@@ -9264,6 +9264,7 @@ class _Screen5ChatState extends State<Screen5Chat>
         final nu = await ApiClient.getRows('messages', {
           'select': '*',
           'order': 'id.asc',
+          'limit': '20',
           if (_isGroup) ...convFilter,
           if (_isGroup) 'or': editOr,
           if (!_isGroup)

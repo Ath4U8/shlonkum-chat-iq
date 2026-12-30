@@ -1,17 +1,49 @@
 part of 'main.dart';
 
-// المكالمات الصوتية — المرحلة 1 (مجانية بالكامل):
-// WebRTC مباشر بين الجهازين + STUN من Google، والإشارات (رنين/قبول/SDP/ICE)
-// تتبادل عبر جدول iq_calls في Supabase مع استطلاع دوري.
+// المكالمات الصوتية: WebRTC مع STUN، وTURN قصير العمر من الخادم عند توفره.
+// الإشارات (رنين/قبول/SDP/ICE) تتبادل عبر جدول iq_calls في Supabase.
 
 class CallEngine {
   static bool inCall = false;
   static const Duration ringTimeout = Duration(seconds: 45);
+  static const Duration connectTimeout = Duration(seconds: 25);
 
-  static const List<Map<String, dynamic>> iceServers = [
+  static const List<Map<String, dynamic>> _stunServers = [
     {'urls': 'stun:stun.l.google.com:19302'},
     {'urls': 'stun:stun1.l.google.com:19302'},
+    {'urls': 'stun:stun.cloudflare.com:3478'},
   ];
+
+  /// TURN credentials must be minted server-side (short-lived) and returned
+  /// by iq_turn_ice_servers as a list of ICE server maps. Until that RPC is
+  /// configured, calls fall back to STUN-only instead of embedding a shared
+  /// TURN secret in the APK.
+  static Future<List<Map<String, dynamic>>> fetchIceServers() async {
+    try {
+      final result = await ApiClient.rpc(
+        'iq_turn_ice_servers',
+        const {},
+        idempotent: true,
+      ).timeout(const Duration(seconds: 5));
+      final raw = result is Map ? result['iceServers'] : result;
+      if (raw is List) {
+        final servers = <Map<String, dynamic>>[];
+        for (final item in raw) {
+          if (item is! Map) continue;
+          final urls = item['urls'];
+          if (urls == null || '$urls'.isEmpty) continue;
+          servers.add({
+            'urls': urls,
+            if (item['username'] != null) 'username': '${item['username']}',
+            if (item['credential'] != null)
+              'credential': '${item['credential']}',
+          });
+        }
+        if (servers.isNotEmpty) return [..._stunServers, ...servers];
+      }
+    } catch (_) {}
+    return _stunServers;
+  }
 
   // ابدأ مكالمة صوتية من شاشة الدردشة
   static Future<void> startOutgoing(
@@ -524,8 +556,17 @@ class _CallScreenState extends State<CallScreen> {
   fw.MediaStream? _remote;
   final fw.RTCVideoRenderer _remoteRenderer = fw.RTCVideoRenderer();
   final List<dynamic> _myIce = [];
+  final List<Map> _pendingRemoteIce = [];
   int _seenRemoteIce = 0;
   bool _sdpDone = false;
+  bool _remoteDescriptionSet = false;
+  bool _tickBusy = false;
+  bool _restartingIce = false;
+  int _iceRestarts = 0;
+  String _lastRemoteSdp = '';
+  Timer? _connectTimer;
+  Timer? _icePublishTimer;
+  Future<void> _icePatchChain = Future<void>.value();
   final rec.AudioRecorder _micProbe = rec.AudioRecorder();
 
   @override
@@ -677,9 +718,11 @@ class _CallScreenState extends State<CallScreen> {
 
   Future<void> _beginWebRtc({required bool asCaller}) async {
     try {
+      final iceServers = await CallEngine.fetchIceServers();
       final pc = await fw.createPeerConnection({
-        'iceServers': CallEngine.iceServers,
+        'iceServers': iceServers,
         'sdpSemantics': 'unified-plan',
+        'iceCandidatePoolSize': 4,
       });
       _pc = pc;
       pc.onIceCandidate = (c) {
@@ -688,6 +731,11 @@ class _CallScreenState extends State<CallScreen> {
           _myIce.add(c.toMap());
           _patchIce();
         } catch (_) {}
+      };
+      pc.onIceGatheringState = (s) {
+        if (s == fw.RTCIceGatheringState.RTCIceGatheringStateComplete) {
+          _patchIce();
+        }
       };
       pc.onTrack = (event) {
         if (event.streams.isEmpty) return;
@@ -706,7 +754,22 @@ class _CallScreenState extends State<CallScreen> {
         } else if (s ==
                 fw.RTCPeerConnectionState.RTCPeerConnectionStateFailed &&
             _uiState != 'ended') {
-          _fail('تعذر اكتمال الاتصال — الشبكة ضعيفة عند أحد الطرفين');
+          _handleIceFailure();
+        }
+      };
+      pc.onIceConnectionState = (s) {
+        if (!mounted || _closed) return;
+        if (s == fw.RTCIceConnectionState.RTCIceConnectionStateConnected ||
+            s == fw.RTCIceConnectionState.RTCIceConnectionStateCompleted) {
+          _onConnected();
+        } else if (s ==
+            fw.RTCIceConnectionState.RTCIceConnectionStateDisconnected) {
+          if (_uiState == 'active') {
+            setState(() => _note = 'ضعف الاتصال، جاري إعادة الربط...');
+          }
+          _scheduleIceRestart();
+        } else if (s == fw.RTCIceConnectionState.RTCIceConnectionStateFailed) {
+          _handleIceFailure();
         }
       };
 
@@ -730,9 +793,12 @@ class _CallScreenState extends State<CallScreen> {
       if (asCaller) {
         final offer = await pc.createOffer({'offerToReceiveAudio': 1});
         await pc.setLocalDescription(offer);
+        await _waitForIceCandidates();
         await _patch({
           'offer': jsonEncode(offer.toMap()),
+          'caller_ice': List<dynamic>.from(_myIce),
         });
+        _startIcePublishRetry();
       } else {
         final offerRaw = '${row['offer'] ?? ''}';
         if (offerRaw.isEmpty) {
@@ -743,13 +809,20 @@ class _CallScreenState extends State<CallScreen> {
         await pc.setRemoteDescription(
           fw.RTCSessionDescription('${om['sdp']}', '${om['type']}'),
         );
+        _remoteDescriptionSet = true;
+        _lastRemoteSdp = offerRaw;
+        await _flushPendingRemoteIce();
         final answer = await pc.createAnswer({'offerToReceiveAudio': 1});
         await pc.setLocalDescription(answer);
+        await _waitForIceCandidates();
         await _patch({
           'status': 'accepted',
           'answer': jsonEncode(answer.toMap()),
+          'callee_ice': List<dynamic>.from(_myIce),
         });
+        _startIcePublishRetry();
         _status = 'accepted';
+        _startConnectTimeout();
       }
       _sdpDone = true;
     } catch (_) {
@@ -764,7 +837,8 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   Future<void> _tick() async {
-    if (_closed || _pc == null) return;
+    if (_closed || _pc == null || _tickBusy) return;
+    _tickBusy = true;
     try {
       final rows = await ApiClient.getRows('calls', {
         'select': '*',
@@ -776,6 +850,10 @@ class _CallScreenState extends State<CallScreen> {
       final st = '${row['status'] ?? ''}';
       if (st != _status) {
         _status = st;
+        if (st == 'accepted' && _uiState != 'active') {
+          _startConnectTimeout();
+          if (mounted) setState(() => _note = 'جاري الاتصال...');
+        }
         if (st == 'rejected' && widget.isCaller) {
           _close('تم رفض المكالمة');
           return;
@@ -790,50 +868,181 @@ class _CallScreenState extends State<CallScreen> {
           return;
         }
       }
-      // SDP الطرف الآخر
-      if (widget.isCaller && !_sdpDone) return;
-      if (widget.isCaller) {
-        final ansRaw = '${row['answer'] ?? ''}';
-        if (ansRaw.isNotEmpty) {
+
+      // Remote SDP, including a later ICE-restart offer/answer.
+      if (!(widget.isCaller && !_sdpDone)) {
+        final remoteRaw =
+            '${widget.isCaller ? row['answer'] ?? '' : row['offer'] ?? ''}';
+        if (remoteRaw.isNotEmpty && remoteRaw != _lastRemoteSdp) {
           final pc = _pc;
-          final sig = (await pc?.getRemoteDescription())?.sdp;
-          if (sig == null) {
-            final am = jsonDecode(ansRaw) as Map;
-            await pc?.setRemoteDescription(
-              fw.RTCSessionDescription('${am['sdp']}', '${am['type']}'),
+          if (pc != null) {
+            final remote = jsonDecode(remoteRaw) as Map;
+            await pc.setRemoteDescription(
+              fw.RTCSessionDescription(
+                '${remote['sdp']}',
+                '${remote['type']}',
+              ),
             );
+            _remoteDescriptionSet = true;
+            _lastRemoteSdp = remoteRaw;
+            await _flushPendingRemoteIce();
+            if (!widget.isCaller && '${remote['type']}' == 'offer') {
+              final answer =
+                  await pc.createAnswer({'offerToReceiveAudio': 1});
+              await pc.setLocalDescription(answer);
+              await _waitForIceCandidates();
+              await _patch({
+                'status': 'accepted',
+                'answer': jsonEncode(answer.toMap()),
+                'callee_ice': List<dynamic>.from(_myIce),
+              });
+              _startIcePublishRetry();
+              _status = 'accepted';
+            }
           }
         }
       }
-      // ICE الطرف الآخر
-      final remoteIceRaw = widget.isCaller
-          ? row['callee_ice']
-          : row['caller_ice'];
+
+      // Remote ICE. Queue candidates until the remote description exists;
+      // dropping them was one way a call could stay on "connecting".
+      final remoteIceRaw =
+          widget.isCaller ? row['callee_ice'] : row['caller_ice'];
       if (remoteIceRaw is List && remoteIceRaw.length > _seenRemoteIce) {
         for (int i = _seenRemoteIce; i < remoteIceRaw.length; i++) {
           try {
             final m = remoteIceRaw[i];
-            final cand = m is Map
-                ? m
-                : (jsonDecode('$m') as Map);
-            await _pc?.addCandidate(fw.RTCIceCandidate(
-              '${cand['candidate']}',
-              '${cand['sdpMid'] ?? ''}',
-              (cand['sdpMLineIndex'] ?? 0) as int?,
-            ));
+            final cand = m is Map ? m : (jsonDecode('$m') as Map);
+            if (_remoteDescriptionSet) {
+              await _addRemoteCandidate(cand);
+            } else {
+              _pendingRemoteIce.add(cand);
+            }
           } catch (_) {}
         }
         _seenRemoteIce = remoteIceRaw.length;
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _tickBusy = false;
+    }
   }
 
-  Future<void> _patchIce() async {
+  Future<void> _addRemoteCandidate(Map cand) async {
+    final candidate = '${cand['candidate'] ?? ''}';
+    if (candidate.isEmpty) return;
+    await _pc?.addCandidate(
+      fw.RTCIceCandidate(
+        candidate,
+        '${cand['sdpMid'] ?? ''}',
+        int.tryParse('${cand['sdpMLineIndex'] ?? 0}') ?? 0,
+      ),
+    );
+  }
+
+  Future<void> _flushPendingRemoteIce() async {
+    if (!_remoteDescriptionSet || _pendingRemoteIce.isEmpty) return;
+    final pending = List<Map>.from(_pendingRemoteIce);
+    _pendingRemoteIce.clear();
+    for (final cand in pending) {
+      try {
+        await _addRemoteCandidate(cand);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _waitForIceCandidates() async {
+    final deadline = DateTime.now().add(const Duration(seconds: 3));
+    while (!_closed && _myIce.isEmpty && DateTime.now().isBefore(deadline)) {
+      await Future.delayed(const Duration(milliseconds: 100));
+    }
+  }
+
+  void _startIcePublishRetry() {
+    _icePublishTimer?.cancel();
+    _icePublishTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (_closed || _uiState == 'active') {
+        _icePublishTimer?.cancel();
+        return;
+      }
+      if (_myIce.isNotEmpty) _patchIce();
+    });
+  }
+
+  Future<void> _patchIce() {
+    // Serialize full-list PATCHes so an older request cannot overwrite a
+    // newer candidate list when requests complete out of order.
+    final snapshot = List<dynamic>.from(_myIce);
+    _icePatchChain = _icePatchChain.then((_) async {
+      try {
+        await _patch(widget.isCaller
+            ? {'caller_ice': snapshot}
+            : {'callee_ice': snapshot});
+      } catch (e, st) {
+        debugPrint('[ICE] _patchIce failed: $e\n$st');
+      }
+    });
+    return _icePatchChain;
+  }
+
+  void _startConnectTimeout() {
+    if (_closed || _uiState == 'active') return;
+    _connectTimer?.cancel();
+    _connectTimer = Timer(CallEngine.connectTimeout, () {
+      if (_closed || _uiState == 'active') return;
+      if (_iceRestarts < 1) {
+        _restartIce();
+        _startConnectTimeout();
+      } else {
+        _fail('تعذر اكتمال الاتصال — جرّب شبكة أخرى أو أعد المكالمة');
+      }
+    });
+  }
+
+  void _scheduleIceRestart() {
+    if (_closed || _restartingIce || _iceRestarts >= 1) return;
+    Future.delayed(const Duration(seconds: 3), () {
+      if (!_closed && _uiState != 'active') _restartIce();
+    });
+  }
+
+  void _handleIceFailure() {
+    _icePublishTimer?.cancel();
+    if (_closed || _uiState == 'ended') return;
+    if (_iceRestarts < 1) {
+      _restartIce();
+    } else {
+      _fail('تعذر اكتمال الاتصال — الشبكة ضعيفة عند أحد الطرفين');
+    }
+  }
+
+  Future<void> _restartIce() async {
+    final pc = _pc;
+    if (_closed || pc == null || _restartingIce || _iceRestarts >= 1) return;
+    _restartingIce = true;
+    _iceRestarts++;
     try {
-      await _patch(widget.isCaller
-          ? {'caller_ice': _myIce}
-          : {'callee_ice': _myIce});
-    } catch (_) {}
+      if (mounted && _uiState != 'active') {
+        setState(() => _note = 'جاري إعادة محاولة الاتصال...');
+      }
+      // Only the caller creates a restart offer. The callee answers it when
+      // the changed offer arrives through _tick.
+      if (widget.isCaller) {
+        final offer = await pc.createOffer({
+          'offerToReceiveAudio': 1,
+          'iceRestart': true,
+        });
+        await pc.setLocalDescription(offer);
+        await _waitForIceCandidates();
+        await _patch({
+          'offer': jsonEncode(offer.toMap()),
+          'caller_ice': List<dynamic>.from(_myIce),
+        });
+        _startIcePublishRetry();
+      }
+    } catch (_) {
+    } finally {
+      _restartingIce = false;
+    }
   }
 
   Future<void> _patch(Map<String, dynamic> body) async {
@@ -850,7 +1059,13 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   void _onConnected() {
-    if (!mounted || _uiState == 'active') return;
+    if (!mounted) return;
+    _connectTimer?.cancel();
+    _icePublishTimer?.cancel();
+    if (_uiState == 'active') {
+      if (_note != 'متصل') setState(() => _note = 'متصل');
+      return;
+    }
     try {
       fw.Helper.setSpeakerphoneOn(_speaker);
     } catch (_) {}
@@ -866,6 +1081,7 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   void _fail(String msg) {
+    _icePublishTimer?.cancel();
     if (_closed) return;
     if (widget.isCaller && _status == 'ringing') {
       _setStatus('missed');
@@ -910,6 +1126,8 @@ class _CallScreenState extends State<CallScreen> {
       Vibration.cancel();
     } catch (_) {}
     _poll?.cancel();
+    _connectTimer?.cancel();
+    _icePublishTimer?.cancel();
     _clock?.cancel();
     try {
       _local?.getTracks().forEach((t) {
@@ -946,6 +1164,8 @@ class _CallScreenState extends State<CallScreen> {
       Vibration.cancel();
     } catch (_) {}
     _poll?.cancel();
+    _connectTimer?.cancel();
+    _icePublishTimer?.cancel();
     _clock?.cancel();
     try {
       _pc?.close();
