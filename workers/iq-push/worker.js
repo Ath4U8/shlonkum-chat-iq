@@ -96,7 +96,7 @@ function sb(env, path, init = {}) {
   // مفتاح service_role عندما يكون متاحاً: يسمح بإعادة جلب الصفوف للتحقق
   // (جداول الرسائل والمكالمات محمية بـ RLS مبنية على جلسة المستخدم،
   //  والمفتاح العام وحده لا يرى الصفوف).
-  const key = env.SUPABASE_SERVICE_KEY || env.SUPABASE_KEY;
+  const key = env.SUPABASE_SERVICE_KEY;
   return fetch(env.SUPABASE_URL + "/rest/v1/" + path, {
     ...init,
     headers: {
@@ -117,15 +117,12 @@ function secEq(a, b) {
 }
 
 function checkSecret(env, request) {
+  const secret = env.WEBHOOK_SECRET_V2 || null;
+  if (!secret) return { ok: false, status: 500, why: "server_config" };
   const got = request.headers.get("X-Webhook-Secret") || "";
-  const oldS = env.WEBHOOK_SECRET || null;
-  const newS = env.WEBHOOK_SECRET_V2 || null;
-  if (!oldS && !newS) return { ok: false, status: 500, why: "no_secret_configured" };
-  if ((oldS && got.length === oldS.length && secEq(got, oldS)) ||
-      (newS && got.length === newS.length && secEq(got, newS))) {
-    return { ok: true };
-  }
-  return { ok: false, status: 401, why: "unauthorized" };
+  return secEq(got, secret)
+    ? { ok: true }
+    : { ok: false, status: 401, why: "unauthorized" };
 }
 
 // ===== حماية: حد معدل لكل IP (best-effort، ذاكرة العزلة الحالية) =====
@@ -159,13 +156,40 @@ function seenRecently(key, ttlMs) {
 }
 
 // ===== حماية: إعادة جلب الصف من قاعدة البيانات =====
-async function fetchRowById(env, table, id) {
+// نميّز خطأ الاستعلام (عمود/صلاحية/شبكة) عن غياب الصف فعلاً:
+// الخطأ لا يُبتلع بصمت كـ row_not_found، بل يظهر في الرد والسجل.
+async function fetchRowById(env, table, id, fields) {
   try {
-    const r = await sb(env, table + "?select=*&id=eq." + encodeURIComponent(id) + "&limit=1");
+    const r = await sb(env, table + "?select=" + fields + "&id=eq." + encodeURIComponent(id) + "&limit=1");
+    if (!r.ok) {
+      console.log("fetchRowById error", table, r.status);
+      return { row: null, error: "db_error_" + r.status };
+    }
     const a = await r.json();
-    return Array.isArray(a) ? a[0] || null : null;
+    if (!Array.isArray(a)) {
+      console.log("fetchRowById bad shape", table);
+      return { row: null, error: "db_bad_shape" };
+    }
+    return { row: a[0] || null, error: null };
   } catch (e) {
-    return null;
+    console.log("fetchRowById exception", table);
+    return { row: null, error: "db_exception" };
+  }
+}
+
+async function fetchTokens(env, query) {
+  try {
+    const r = await sb(env, "iq_devices?" + query);
+    if (!r.ok) {
+      console.log("iq_devices error", r.status);
+      return { tokens: null, error: "devices_error_" + r.status };
+    }
+    const a = await r.json();
+    if (!Array.isArray(a)) return { tokens: null, error: "devices_bad_shape" };
+    return { tokens: a, error: null };
+  } catch (e) {
+    console.log("iq_devices exception");
+    return { tokens: null, error: "devices_exception" };
   }
 }
 
@@ -191,7 +215,8 @@ async function nameFor(env, number) {
 async function sendToTokens(env, sa, tokens, payloadBuilder) {
   const access = await getAccessToken(sa);
   const url = "https://fcm.googleapis.com/v1/projects/" + sa.project_id + "/messages:send";
-  const results = [];
+  let sent = 0;
+  let failed = 0;
   await Promise.all(
     tokens.map(async (t) => {
       try {
@@ -204,19 +229,20 @@ async function sendToTokens(env, sa, tokens, payloadBuilder) {
           body: JSON.stringify(payloadBuilder(t.token)),
         });
         const txt = await res.text();
-        results.push({ token: String(t.token).slice(0, 12), status: res.status, body: txt.slice(0, 300) });
-        if (!res.ok) {
-          console.log("FCM error", res.status, txt);
+        if (res.ok) sent++;
+        else {
+          failed++;
+          console.log("FCM error", res.status);
           if (res.status === 404 || txt.indexOf("UNREGISTERED") !== -1) {
             await sb(env, "iq_devices?token=eq." + encodeURIComponent(t.token), { method: "DELETE" });
           }
         }
       } catch (e) {
-        results.push({ token: String(t.token).slice(0, 12), status: 0, body: String(e).slice(0, 300) });
+        failed++;
       }
     })
   );
-  return results;
+  return { sent, failed };
 }
 
 // ===== معالجة الرسائل (iq_messages) =====
@@ -225,13 +251,13 @@ async function handle(env, rec) {
 
   if (!NUM_RE.test(sender)) return { skipped: "sender_format" };
 
-  // التحقق من قاعدة البيانات قبل الإرسال (يتطلب SUPABASE_SERVICE_KEY)
-  if (env.SUPABASE_SERVICE_KEY && rec.id) {
-    const fresh = await fetchRowById(env, "iq_messages", rec.id);
-    if (!fresh) return { skipped: "row_not_found" };
-    if (String(fresh.sender_number || "") !== sender) return { skipped: "sender_mismatch" };
-    rec = fresh; // نعتمد قاعدة البيانات لا جسم الطلب
-  }
+  const fetched = await fetchRowById(env, "iq_messages", rec.id,
+    "id,sender_number,receiver_number,group_id,message_type");
+  if (fetched.error) return { skipped: fetched.error };
+  const fresh = fetched.row;
+  if (!fresh) return { skipped: "row_not_found" };
+  if (String(fresh.sender_number || "") !== sender) return { skipped: "sender_mismatch" };
+  rec = fresh;
 
   const groupId = rec.group_id;
   const type = String(rec.message_type || "text");
@@ -241,24 +267,30 @@ async function handle(env, rec) {
   let recipients = [];
   let title = senderName;
   if (groupId) {
-    try {
-      const r = await sb(env, "iq_group_members?select=member_number&group_id=eq." + encodeURIComponent(groupId));
-      const a = await r.json();
-      recipients = (Array.isArray(a) ? a : []).map((x) => String(x.member_number));
-      const g = await sb(env, "iq_groups?select=name&id=eq." + encodeURIComponent(groupId) + "&limit=1");
-      const ga = await g.json();
-      if (Array.isArray(ga) && ga[0] && ga[0].name) title = senderName + " (" + ga[0].name + ")";
-    } catch (e) {}
+    const r = await sb(env, "iq_group_members?select=member_number&group_id=eq." + encodeURIComponent(groupId));
+    if (!r.ok) return { skipped: "group_members_error" };
+    const a = await r.json();
+    recipients = (Array.isArray(a) ? a : []).map((x) => String(x.member_number));
+    const g = await sb(env, "iq_groups?select=name,creator_number&id=eq." + encodeURIComponent(groupId) + "&limit=1");
+    if (!g.ok) return { skipped: "group_error" };
+    const ga = await g.json();
+    const group = Array.isArray(ga) ? ga[0] : null;
+    if (!group) return { skipped: "group_not_found" };
+    if (group.creator_number) recipients.push(String(group.creator_number));
+    recipients = [...new Set(recipients)];
+    if (!recipients.includes(sender)) return { skipped: "not_member" };
+    if (group.name) title = senderName + " (" + group.name + ")";
   } else if (rec.receiver_number) {
     recipients = [String(rec.receiver_number)];
   }
 
   recipients = recipients.filter((n) => NUM_RE.test(n) && n !== sender);
-  if (recipients.length === 0) return { skipped: "no_recipients", recipients: recipients };
+  if (recipients.length === 0) return { skipped: "no_recipients" };
 
-  const tr = await sb(env, "iq_devices?select=token,personal_number&personal_number=in.(" + recipients.join(",") + ")");
-  const tokens = await tr.json();
-  if (!Array.isArray(tokens) || tokens.length === 0) return { skipped: "no_tokens", recipients: recipients };
+  const dev = await fetchTokens(env, "select=token,personal_number&personal_number=in.(" + recipients.join(",") + ")");
+  if (dev.error) return { skipped: dev.error };
+  const tokens = dev.tokens;
+  if (tokens.length === 0) return { skipped: "no_tokens" };
 
   const sa = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT);
 
@@ -277,7 +309,7 @@ async function handle(env, rec) {
       data: { sender_number: sender, group_id: groupId ? String(groupId) : "" },
     },
   }));
-  return { recipients: recipients, results: results };
+  return { results: results };
 }
 
 // ===== معالجة المكالمات (iq_calls) =====
@@ -286,12 +318,12 @@ async function handle(env, rec) {
 async function handleCall(env, rec) {
   const callId = String(rec.id || "");
 
-  // التحقق من قاعدة البيانات قبل الإرسال (يتطلب SUPABASE_SERVICE_KEY)
-  if (env.SUPABASE_SERVICE_KEY && callId) {
-    const fresh = await fetchRowById(env, "iq_calls", callId);
-    if (!fresh) return { skipped: "row_not_found" };
-    rec = fresh; // نعتمد حالة المكالمة الحية لا جسم الطلب
-  }
+  const fetched = await fetchRowById(env, "iq_calls", callId,
+    "id,caller,callee,status,channel");
+  if (fetched.error) return { skipped: fetched.error };
+  const fresh = fetched.row;
+  if (!fresh) return { skipped: "row_not_found" };
+  rec = fresh;
 
   const callee = String(rec.callee || "");
   const caller = String(rec.caller || "");
@@ -301,27 +333,23 @@ async function handleCall(env, rec) {
 
   const callerName = (await nameFor(env, caller)) || "شلونكم چات";
 
-  const tr = await sb(env, "iq_devices?select=token&personal_number=eq." + encodeURIComponent(callee));
-  const tokens = await tr.json();
-  if (!Array.isArray(tokens) || tokens.length === 0) return { skipped: "no_tokens", callee: callee };
+  const dev = await fetchTokens(env, "select=token&personal_number=eq." + encodeURIComponent(callee));
+  if (dev.error) return { skipped: dev.error };
+  const tokens = dev.tokens;
+  if (tokens.length === 0) return { skipped: "no_tokens" };
 
   const sa = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT);
 
   const results = await sendToTokens(env, sa, tokens, (token) => ({
     message: {
       token: token,
-      notification: {
-        title: "📞 مكالمة واردة",
-        body: "مكالمة صوتية من " + callerName,
-      },
+      // data-only: التطبيق يعرض إشعار المكالمة المحلي fullScreenIntent
+      // بنفسه ويلغيه عند الانتهاء. notification+data كان يترك إشعاراً
+      // نظامياً مكرراً لا يلغيه التطبيق فيرجع فوق شاشة القفل.
       android: {
         priority: "HIGH",
         ttl: "60s",
-        notification: {
-          channel_id: "iq_calls_v2", // يطابق القناة المسجلة في التطبيق (call_voice.dart)
-          sound: "default",
-          tag: "call_" + callId,
-        },
+        collapse_key: "call_" + callId,
       },
       data: {
         type: "call",
@@ -333,7 +361,7 @@ async function handleCall(env, rec) {
       },
     },
   }));
-  return { callee: callee, results: results };
+  return { results: results };
 }
 
 export default {
@@ -354,6 +382,9 @@ export default {
     if (!auth.ok) {
       return json({ ok: false, error: auth.why }, auth.status);
     }
+    if (!env.SUPABASE_SERVICE_KEY) {
+      return json({ ok: false, error: "server_config" }, 500);
+    }
 
     let payload;
     try {
@@ -362,7 +393,11 @@ export default {
       return json({ ok: false, error: "bad json" }, 400);
     }
     if (payload.type && payload.type !== "INSERT") return json({ ok: true, skipped: true });
+    if (!["iq_messages", "iq_calls"].includes(payload.table)) {
+      return json({ ok: false, error: "bad_table" }, 400);
+    }
     const rec = payload.record || {};
+    if (!rec.id) return json({ ok: false, error: "missing_id" }, 400);
 
     // منع تكرار نفس الحدث خلال 10 ثوانٍ
     const evKey = (payload.table || "?") + ":" + String(rec.id || "");
@@ -375,7 +410,7 @@ export default {
       try {
         info = await handleCall(env, rec);
       } catch (e) {
-        info = { error: String(e).slice(0, 300) };
+        info = { error: "internal" };
       }
       return json({ ok: true, call: info });
     }
@@ -384,7 +419,7 @@ export default {
     try {
       info = await handle(env, rec);
     } catch (e) {
-      info = { error: String(e).slice(0, 300) };
+      info = { error: "internal" };
     }
     return json({ ok: true, msg: info });
   },
